@@ -132,6 +132,21 @@ again. Hunter will not guess.
 **Hunter's section disappeared from Sellbird.** Retraining Sellbird on a website rewrites the
 knowledge file. Apply the brief again.
 
+**Every cold email says "Hunter has no checks yet".** Choose the checks in chat ("set up the hunt").
+
+**Cold email says "Waiting to be checked" for a long time.** Hunter checks up to five companies
+each Sellbird heartbeat. If `hunter_leads` says checking is paused, the reason is there; most
+often Claude Code is signed out or out of usage.
+
+**"Couldn't confirm: there is no website to check".** Sellbird found the company without a
+website. Release it if you want it emailed anyway.
+
+**"Hunter does not support Sellbird X yet".** Sellbird was updated past the version Hunter was
+tested against. Ask Claude to reinstall the pinned version.
+
+**A company's answers all say Hunter could not check it.** Something went wrong while reading
+that one company. The others were checked. Ask Claude to recheck it.
+
 ## Starting again
 
 Your data is in `~/.hunter`, or the folder named by `HUNTER_HOME`. Deleting a workspace

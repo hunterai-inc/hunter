@@ -1,6 +1,6 @@
 # Tools
 
-Hunter is a Model Context Protocol server with sixteen tools. Claude calls them; you never
+Hunter is a Model Context Protocol server with twenty-one tools. Claude calls them; you never
 have to. This page lists each one, its parameters and what it returns, taken from
 `src/hunter/mcp_server.py` and the modules behind it.
 
@@ -15,6 +15,7 @@ CRM. The one write outside Hunter's own folder is `hunter_sellbird_brief` with a
 | [Read conversations](#read-conversations) | `hunter_next_conversation`, `hunter_record_facts`, `hunter_review_fact` |
 | [Ask](#ask) | `hunter_find_patterns`, `hunter_win_loss`, `hunter_search`, `hunter_get`, `hunter_sql` |
 | [Hand over](#hand-over) | `hunter_report`, `hunter_sellbird_brief` |
+| [The hunt](#the-hunt) | `hunter_leads`, `hunter_lead`, `hunter_record_checks`, `hunter_preview_action`, `hunter_run_action` |
 
 When the server connects, it gives the agent these standing instructions: the person is
 probably not technical, so never ask them to open a terminal; start with `hunter_status` and
@@ -253,3 +254,34 @@ Hands what Hunter learned to Sellbird, as one section in the knowledge file its 
 | `remove` | Takes the section out | `file`, `removed` |
 
 See [Hunter and Sellbird](sellbird.md#the-brief).
+
+## The hunt
+
+These need Sellbird running with Hunter's connector. See [sellbird.md](sellbird.md#the-hunt).
+
+### `hunter_leads`
+
+The companies Sellbird found, ranked by fit: `fits` (every must-have is yes), `unclear`,
+`does not fit` (a must-have is no) and `not checked`. Each count carries a `rows` reference.
+Also returns `results` (reply rates for each check's yes against its no, and for held leads
+the person released against leads that passed, each with a label), `suggestions` (changes
+Hunter proposes to the checks), `pattern_candidates` (winning patterns that could become
+checks) and `checking` (whether background checking is running or paused, and why).
+
+### `hunter_lead`
+
+One company: each check with its answer, quote and page; the saved text of its pages; how many
+people there were emailed and replied; and the person's decisions about it.
+
+### `hunter_record_checks`
+
+Records answers to the active checks for one company, read from its saved pages. A yes or no
+whose quote is not on the named page is kept as unclear.
+
+### `hunter_preview_action` and `hunter_run_action`
+
+Every change is an action: `save_checks`, `release_lead`, `cancel_lead`, `recheck_lead`,
+`accept_check_change`, `decline_check_change`. The preview returns a sentence saying what will
+happen and an id that works once, for 30 minutes. Claude shows the sentence and runs the action
+only after a yes. Every action is logged with its target, so what happened next can be counted
+against it.

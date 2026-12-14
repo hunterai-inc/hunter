@@ -85,3 +85,13 @@ uv run python bench/run.py --seeds 50
 It prints JSON. The run uses fixed seeds, 0 to 49, and a temporary folder for each company.
 If you change `src/hunter/analyze.py` or `src/hunter/sample.py`, run it again and report the
 numbers as printed.
+
+## Check answers
+
+A benchmark for check answers is in [bench/checks](../bench/checks/README.md). It has not been
+run yet, so there is no result to report.
+
+An answer counts as right only when three things hold: it matches the truth, it is on the page
+that holds the fact, and its quote overlaps the sentence that states the fact. A true answer
+without that support counts as unclear. A failure or timeout of the Claude Code CLI counts as
+failed, separately from unclear.

@@ -152,6 +152,53 @@ and leaves the rest of the file.
 Retraining Sellbird on a website rewrites the knowledge file and removes Hunter's section.
 Apply the brief again afterwards.
 
+## The hunt
+
+With Hunter's connector installed, Sellbird runs Hunter inside it.
+
+1. **You choose the checks.** Three to eight questions a company's own website can answer, such
+   as "Is booking done by phone only, with no online booking?". Each is a must-have or a
+   nice-to-have.
+2. **Each heartbeat, Hunter checks up to five new companies.** It reads the home page and up
+   to five pages that look like booking, contact, team, hours, services or prices, and asks
+   Claude through Sellbird's own runtime. Every yes or no must quote one of those pages word for
+   word; otherwise the answer is unclear.
+3. **Before every cold email, Sellbird asks Hunter.** A company that meets every must-have goes.
+   Any other waits in Sellbird's Outbox with the reason, such as "Doesn't fit: Does the practice
+   have more than one dentist?". You release or cancel it.
+4. **Replies are counted against the checks.** Hunter compares reply rates and suggests changes,
+   which you accept or decline.
+
+Saving new checks pauses cold email until every company has been checked again. Replies to
+people who wrote back are never held.
+
+### How a website is read
+
+- Up to six pages, one request a second, a 10 second limit on each whole request, and 2 MB a
+  page. Web pages only.
+- Hunter obeys robots.txt for every site it reads, including a site a redirect leads to. If
+  robots.txt cannot be loaded (a server error, a network error or a timeout), the site is not
+  read. If it is missing (a 4xx answer), there are no rules.
+- Hunter follows redirects itself, at most three, and only within the same site: the domain,
+  its subdomains or its parent. A home page that sends visitors to another site is not read.
+- The request names Hunter and its repository, never you.
+
+### How a heartbeat goes
+
+- Up to five new companies a heartbeat. New companies stop starting after 40 seconds, and the
+  whole step stops at 100 seconds.
+- If one company goes wrong, its answers are recorded as unclear: "Hunter could not check this
+  company (<error type>)". It waits for your recheck, and the others are still checked.
+- If Hunter cannot bring Sellbird's results in, it logs that and goes on with what it already
+  has.
+- If Claude does not reply, checking pauses and says so in `hunter_leads`.
+
+### When something is wrong
+
+- If the send rule itself fails, Sellbird holds the email.
+- On a Sellbird version Hunter was not tested against (anything but 0.5.0), every cold email is
+  held. Replies still go.
+
 ## Limits
 
 - **Unmeasured.** Nobody has measured whether the brief raises reply rates.
@@ -162,11 +209,13 @@ Apply the brief again afterwards.
   one or the other for the same deals.
 - **One checked version.** The table layout was checked against Sellbird 0.5.0. A later
   version that drops a column Hunter reads is refused, not half-read.
-- **No code inside Sellbird.** There is no check that stops an email to a poor-fit company,
-  and no automatic sync. Both are on the [roadmap](roadmap.md) as not built.
+- **Brief and sync.** The brief is still applied only when you say so. Hunter's own heartbeat
+  step brings Sellbird's results in for the hunt; see [The hunt](#the-hunt).
 
 ## Licences
 
 Sellbird is AGPL-3.0 and Hunter is Apache-2.0. Hunter reads the SQLite file Sellbird keeps
 and never imports Sellbird's code, so no AGPL code enters this repository. See
 [What Hunter reuses](open-source-reuse.md).
+
+The connector, `hunter-sellbird`, is Apache-2.0 and runs inside Sellbird's process. Apache-2.0 code may be combined with AGPL-3.0 code; anyone distributing the two together does so under the AGPL. This is the project's reading, not legal advice, and it will be checked with a lawyer before the first release that includes the connector.

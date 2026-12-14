@@ -9,6 +9,13 @@ still change behaviour.
 
 ### Added
 
+- The hunt: check sets, quoted check answers from prospects' own websites, a fit ranking, and
+  a Sellbird send rule that holds cold email to poor fits.
+- Actions with previews and a decision log; reply rates per check and per decision; numbers
+  that open the rows they were counted from.
+- Five MCP tools (`hunter_leads`, `hunter_lead`, `hunter_record_checks`,
+  `hunter_preview_action`, `hunter_run_action`) and the `hunter-hunt` skill.
+- `connector/`, the `hunter-sellbird` Sellbird extension, and a check benchmark.
 - Guides in `docs/`: how Hunter works, connecting your data, facts and quotes, patterns and
   statistics, Sellbird, every tool, privacy and data, the benchmark, troubleshooting and the
   roadmap.
@@ -19,6 +26,7 @@ still change behaviour.
 
 ### Changed
 
+- The store uses SQLite's write-ahead log so the plugin and Sellbird can share it.
 - The README is reorganised and now links to the guides. The measured benchmark numbers are
   unchanged.
 - The report screenshot moved to `docs/screenshots/report.png`.

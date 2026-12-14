@@ -138,7 +138,7 @@ start it themselves from a checkout:
 The server needs no model and no key. It is packaged for Claude Code and Claude Desktop; no
 other MCP client has been tried.
 
-Claude talks to Hunter through sixteen tools.
+Claude talks to Hunter through twenty-one tools.
 
 ### Start here
 
@@ -180,6 +180,16 @@ Claude talks to Hunter through sixteen tools.
 |---|---|
 | `hunter_report` | Writes the win/loss report as HTML and text. |
 | `hunter_sellbird_brief` | Previews, applies or removes Hunter's section in Sellbird's knowledge file. |
+
+### The hunt
+
+| Tool | What it does |
+|---|---|
+| `hunter_leads` | The companies Sellbird found, ranked by fit, with reply rates per check and suggested changes. |
+| `hunter_lead` | One company: each check with its answer, quote and page, and what you decided about it. |
+| `hunter_record_checks` | Records answers to the checks for one company. An answer whose quote is not on its page is kept as unclear. |
+| `hunter_preview_action` | Says what an action will do, before it does it. |
+| `hunter_run_action` | Runs a previewed action, only after your yes. |
 
 Every parameter and return value: [Tools](docs/tools.md).
 
@@ -257,10 +267,16 @@ This measures the counting and statistics only. It does not measure how well an 
 conversations. Full output and caveats: [bench/RESULTS.md](bench/RESULTS.md) and
 [Benchmark](docs/benchmark.md).
 
+## The hunt
+
+With Sellbird installed alongside Hunter's connector, Hunter checks every company Sellbird
+finds against a few questions its website can answer, with a quote behind every answer, and
+holds cold email to the ones that do not fit until you decide. See
+[docs/sellbird.md](docs/sellbird.md#the-hunt). It is built and tested on invented websites, and
+no one has used it on real ones yet.
+
 ## Not built yet
 
-- A check inside Sellbird that stops an email to a poor-fit company.
-- Scoring or ranking new prospects.
 - Writing anything back to a CRM.
 - Shared team workspaces.
 - Matching one deal across two sources. A deal that is in both your CRM and Sellbird is
@@ -284,7 +300,7 @@ The full list, including what has never been tried: [Roadmap](docs/roadmap.md).
 | [Facts and quotes](docs/facts-and-quotes.md) | The six fact types, the quote check, the vocabulary, and correcting a fact |
 | [Patterns and statistics](docs/patterns-and-statistics.md) | What is compared, the test, the four labels, and how to read a result |
 | [Hunter and Sellbird](docs/sellbird.md) | Reading Sellbird's results, how its records map, and the brief |
-| [Tools](docs/tools.md) | All sixteen tools, with parameters and return values |
+| [Tools](docs/tools.md) | All twenty-one tools, with parameters and return values |
 | [Privacy and data](docs/privacy-and-data.md) | Where files live, what Hunter reads and writes, and what leaves your computer |
 | [Benchmark](docs/benchmark.md) | How the pattern finder is graded, the measured results, and what they do not show |
 | [Troubleshooting](docs/troubleshooting.md) · [Roadmap](docs/roadmap.md) | Fixing common problems, and what is built, untried and not built |

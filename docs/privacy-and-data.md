@@ -71,10 +71,20 @@ for Sellbird, the default folder for your system.
 It never writes to a CRM. It never changes the files you import. It never changes Sellbird's
 database.
 
+With the hunt set up, Hunter's connector holds or cancels cold email inside Sellbird through Sellbird's send rule. It never sends an email and never edits one.
+
 ## What leaves your computer
 
-**From Hunter: nothing.** There is no code in `src/hunter` that opens a network connection.
+**From Hunter's own code: nothing.** There is no code in `src/hunter` that opens a network connection.
 There is no telemetry, no crash reporting and no update check.
+
+With the hunt set up, two more things happen, both inside Sellbird's process:
+
+- **Prospects' public web pages are read.** Only the website of a company Sellbird found, up to
+  six pages, obeying its robots.txt, one request a second. The request names Hunter's
+  repository, never you. The page text is saved under `HUNTER_HOME` and cleared after 90 days.
+- **Those pages are sent to Claude** through Sellbird's Claude Code runtime, with your checks,
+  to answer them. This uses your Claude plan, as Sellbird's writer already does.
 
 **Through Claude: what Claude reads.** Hunter returns tool results to Claude, and Claude is a
 hosted model. When Claude reads a conversation to record facts, the text of that conversation

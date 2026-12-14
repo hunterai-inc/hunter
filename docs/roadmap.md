@@ -16,12 +16,16 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 - Reading Sellbird's database, and handing back a brief that is previewed, approved and
   backed up.
 - A demo on an invented company, and a benchmark with planted patterns.
-- A Claude Code plugin with four skills, and a Claude Desktop extension file built from the
+- A Claude Code plugin with five skills, and a Claude Desktop extension file built from the
   same code.
 - 119 tests, run on Python 3.11 and 3.12.
 
 ## Built, not yet tried by anyone
 
+- The hunt: checks with quoted answers for every company Sellbird finds, a fit ranking, a send
+  rule that holds poor fits, actions with a decision log, and reply rates per check. Tested
+  against invented websites and a stand-in for Claude; the check benchmark is in
+  [benchmark.md](benchmark.md).
 - **No company has used Hunter.** Everything above has been run on invented data and test
   fixtures only.
 - **No release is published.** The Claude Desktop extension file is built and its server
@@ -41,8 +45,9 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 
 ## Not built
 
-- A check inside Sellbird that stops an email to a poor-fit company.
-- Scoring or ranking new prospects.
+- The dashboard for the hunt (plan 2).
+- Live read-only connections to a CRM, Gmail, a calendar or Stripe.
+- A next-step suggestion for each open deal.
 - Writing anything back to a CRM.
 - Shared team workspaces.
 - Matching one deal across two sources. A deal that is in both your CRM and Sellbird is
@@ -65,7 +70,7 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 
 ## Not planned
 
-- **Sending.** Hunter never sends an email or a message. Sellbird does that.
+- **Sending by Hunter itself.** Hunter never sends an email or a message. Sellbird does, under its own approval rules and Hunter's gate.
 - **A model of its own.** Hunter stays a tool for the agent you already use.
 - **Being a CRM.** Hunter sits on top of the one you have.
 

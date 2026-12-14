@@ -128,6 +128,15 @@ A workspace is one folder with one database. Hunter uses, in this order: the
 home folder, then `default`. See [Privacy and data](privacy-and-data.md#where-your-files-live)
 for the paths.
 
+## The hunt
+
+When Sellbird runs with Hunter's connector, each company it finds is checked against a few
+questions its own website can answer. Answers are stored as facts with a quote from a saved
+page, so the same rule holds as for conversations: no quote, no fact. A company fits when every
+must-have is yes. Sellbird asks Hunter before every cold email; anything that does not fit, or
+is not yet checked, waits for you. Every decision is an action in the event log, so reply rates
+can be counted per check and per decision. See [sellbird.md](sellbird.md#the-hunt).
+
 ## What is in the repository
 
 ```text
@@ -140,11 +149,15 @@ src/hunter/
   query.py        status and gaps, search, one object in full, read-only SQL
   report.py       the HTML and text report
   sellbird.py     reading Sellbird's database; the brief, its preview and its backup
+  checks.py       check sets, quoted answers, the fit ranking, the send gate
+  actions.py      previewed actions and the decision log
   sample.py       the invented company used by the demo and the benchmark
-  mcp_server.py   the sixteen tools
+  mcp_server.py   the twenty-one tools
   cli.py          the hunter command, for developers
-skills/           four skills: onboard, read calls, analyze, Sellbird
+skills/           five skills: onboard, read calls, analyze, Sellbird, the hunt
+connector/        hunter-sellbird, the Sellbird extension: website reading, checking, the send rule
 bench/            the benchmark and its measured results
+bench/checks/     the benchmark for check answers
 tests/            one test file per module, plus one test per review finding
 ```
 

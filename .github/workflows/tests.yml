@@ -1,5 +1,8 @@
 # The test suite. No secrets, no credentials and no network services: Hunter's code calls
 # neither a model nor the network, and the tests use a temporary home folder.
+# The connector job installs Sellbird from its pinned commit; its tests serve invented websites
+# from memory and use a stand-in for Claude, so they reach no network service beyond installing
+# packages.
 # Windows is left out on purpose. The suite has never been run there; see docs/roadmap.md.
 name: tests
 
@@ -37,3 +40,25 @@ jobs:
         run: uv sync
       - name: Tests
         run: uv run pytest -q
+
+  connector:
+    name: connector, ${{ matrix.os }}, Python ${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install uv and Python ${{ matrix.python }}
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install Sellbird and the connector
+        run: uv sync --project connector
+      - name: Tests
+        run: uv run --project connector pytest -q connector/tests
