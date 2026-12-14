@@ -1,0 +1,141 @@
+import pytest
+from conftest import COMPLEX
+
+from hunter import analyze, facts, ingest
+
+
+@pytest.fixture
+def forty(con):
+    """40 closed deals: 'alpha' wins 18 of 20, 'beta' wins 2 of 20. Plus 3 open deals."""
+    rows = []
+    for i in range(40):
+        won = i < 18 or i in (20, 21)
+        row = {"_id": f"D{i}", "name": f"D{i}", "stage": "Closed Won" if won else "Closed Lost",
+               "industry": "alpha" if i < 20 else "beta", "segment": "even" if i % 2 == 0 else "odd", "ticket": f"T{i}"}
+        if not won:
+            row["lost_reason"] = "no decision"
+        if i in (0, 18, 19):
+            row["tier"] = "gold"
+        rows.append(row)
+    rows += [{"_id": f"O{i}", "name": f"O{i}", "stage": "Proposal", "industry": "alpha"} for i in range(3)]
+    ingest.import_rows(con, "deal", rows, "t")
+    return con
+
+
+def test_fisher_matches_known_values():
+    assert analyze.fisher_exact(3, 1, 1, 3) == pytest.approx(34 / 70)
+    assert analyze.fisher_exact(10, 0, 0, 10) == pytest.approx(2 / 184756)
+    assert analyze.fisher_exact(0, 0, 0, 0) == 1.0
+
+
+def test_benjamini_hochberg_matches_a_worked_example():
+    assert analyze.benjamini_hochberg([0.01, 0.04, 0.03, 0.005]) == pytest.approx([0.02, 0.04, 0.04, 0.02])
+
+
+def test_win_loss_counts_closed_deals_only(forty):
+    result = analyze.win_loss(forty)
+    assert (result["won"], result["lost"], result["open"], result["win_rate"]) == (20, 20, 3, 0.5)
+    assert "industry" in result["dimensions"]
+
+
+def test_win_loss_by_dimension_withholds_a_rate_from_small_groups(forty):
+    groups = {g["value"]: g for g in analyze.win_loss(forty, "industry")["groups"]}
+    assert (groups["alpha"]["won"], groups["alpha"]["n"], groups["alpha"]["win_rate"]) == (18, 20, 0.9)
+    tier = analyze.win_loss(forty, "tier")["groups"][0]
+    assert tier["n"] == 3 and tier["win_rate"] is None and tier["label"] == "insufficient data"
+
+
+def test_patterns_finds_the_real_difference_and_nothing_else(forty):
+    result = analyze.patterns(forty)
+    found = {(p["dimension"], p["value"]): p for p in result["patterns"]}
+    assert set(found) == {("industry", "alpha"), ("industry", "beta")}
+    alpha = found[("industry", "alpha")]
+    assert alpha["label"] == "strong" and alpha["direction"] == "wins more"
+    assert (alpha["won"], alpha["n"], alpha["rest_won"], alpha["rest_lost"]) == (18, 20, 2, 18)
+    assert result["tested"] == 4 and result["no_clear_difference"] == 2
+
+
+def test_a_field_filled_for_one_outcome_is_a_tally_not_a_pattern(forty):
+    one_sided = analyze.patterns(forty)["one_sided"]
+    assert one_sided == [{"dimension": "lost_reason", "only_recorded_for": "lost", "counts": {"no decision": 20}}]
+
+
+def test_a_free_text_field_is_skipped_and_reported(forty):
+    skipped = analyze.patterns(forty)["skipped"]
+    assert skipped == [{"dimension": "ticket", "reason": "40 distinct values, more than 30"}]
+
+
+def test_small_groups_are_listed_as_insufficient(forty):
+    assert {"dimension": "tier", "value": "gold", "n": 3} in analyze.patterns(forty)["insufficient"]
+
+
+def test_fact_patterns_compare_only_deals_whose_calls_were_read(forty, tmp_path):
+    calls = tmp_path / "calls"
+    calls.mkdir()
+    for i in list(range(6)) + list(range(22, 28)):
+        said = f"Buyer: {COMPLEX}" if i >= 22 else "Buyer: this looks like a good fit for us."
+        (calls / f"c{i}.md").write_text(f"deal: D{i}\n\n{said}\n")
+    ingest.import_conversations(forty, calls)
+    for i in list(range(6)) + list(range(22, 28)):
+        interaction = forty.execute("SELECT id FROM object WHERE key=?", (f"files:c{i}.md",)).fetchone()["id"]
+        items = [{"type": "objection", "value": "implementation complexity", "quote": COMPLEX}] if i >= 22 else []
+        facts.record(forty, interaction, items)
+    found = {(p["dimension"], p["value"]): p for p in analyze.patterns(forty)["patterns"]}
+    objection = found[("objection", "implementation complexity")]
+    assert (objection["won"], objection["lost"], objection["rest_won"], objection["rest_lost"]) == (0, 6, 6, 0)
+    assert objection["direction"] == "wins less"
+
+
+def test_account_properties_and_size_bands_become_dimensions(con):
+    ingest.import_rows(con, "account", [{"name": "Harbor", "domain": "harbor.example", "industry": "logistics", "employees": "8"}], "t")
+    ingest.import_rows(con, "deal", [{"_id": "1", "name": "Harbor one", "stage": "Closed Won", "amount": "42000", "account_domain": "harbor.example"}], "t")
+    dims = analyze.deals(con)[0]["dims"]
+    assert dims["industry"] == {"logistics"} and dims["company_size"] == {"1-10"} and dims["amount_band"] == {"10k-50k"}
+
+
+def test_no_closed_deals_gives_a_note_and_no_patterns(con):
+    ingest.import_rows(con, "deal", [{"_id": "1", "name": "Open one", "stage": "Proposal"}], "t")
+    result = analyze.patterns(con)
+    assert result["patterns"] == [] and "No closed deals yet" in result["note"]
+
+
+def test_fact_tallies_count_deals_once_and_carry_quotes(world):
+    interaction = world.execute("SELECT id FROM object WHERE key='files:a.md'").fetchone()["id"]
+    facts.record(world, interaction, [{"type": "objection", "value": "complexity", "quote": COMPLEX}])
+    tally = analyze.fact_tallies(world)["objection"][0]
+    assert (tally["value"], tally["won"], tally["lost"]) == ("complexity", 1, 0)
+    assert tally["quotes"] == [{"quote": COMPLEX, "deal": "Acme expansion", "file": "a.md", "outcome": "won"}]
+
+
+@pytest.fixture
+def outreach(con):
+    """40 people contacted: 'alpha' gets 18 replies of 20, 'beta' 2 of 20. Nine of the repliers booked a meeting."""
+    rows = []
+    for i in range(40):
+        replied = i < 18 or i in (20, 21)
+        row = {"_id": f"P{i}", "name": f"P{i}", "stage": "talking" if replied else "new",
+               "outcome": "open" if replied else "none", "replied": "yes" if replied else "no",
+               "segment": "alpha" if i < 20 else "beta"}
+        if replied:
+            row["meeting"] = "yes" if i < 9 else "no"
+        rows.append(row)
+    ingest.import_rows(con, "deal", rows, "t")
+    return con
+
+
+def test_each_goal_reads_its_own_field(outreach):
+    replied = analyze.win_loss(outreach, goal="replied")
+    assert (replied["won"], replied["lost"], replied["positive"]) == (20, 20, "replied")
+    meeting = analyze.win_loss(outreach, goal="meeting")
+    assert (meeting["won"], meeting["lost"]) == (9, 11)
+    sales = analyze.win_loss(outreach)
+    assert (sales["won"], sales["lost"], sales["open"]) == (0, 0, 20)
+
+
+def test_patterns_for_another_goal_and_an_unknown_goal(outreach):
+    result = analyze.patterns(outreach, goal="replied")
+    alpha = next(p for p in result["patterns"] if (p["dimension"], p["value"]) == ("segment", "alpha"))
+    assert (alpha["won"], alpha["n"], alpha["label"], alpha["direction"]) == (18, 20, "strong", "more often")
+    assert analyze.describe(alpha, result["positive"]) == "alpha (segment): 18 of 20 replied (90%), against 2 of 20 elsewhere (10%)."
+    with pytest.raises(ValueError, match="not a goal"):
+        analyze.patterns(outreach, goal="happy")
