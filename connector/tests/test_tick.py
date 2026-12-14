@@ -299,6 +299,44 @@ async def test_a_company_that_never_finishes_is_held_and_the_next_beat_moves_on(
     assert checks.rank(con)["counts"]["not checked"] == 1
 
 
+async def test_a_second_company_past_the_deadline_gets_no_reading_and_is_first_next_beat(con, world, monkeypatch):
+    monkeypatch.setattr(tick, "STEP_SECONDS", 1.0)
+    prompts = []
+
+    async def second_hangs(prompt):
+        prompts.append(prompt)
+        if len(prompts) == 2:
+            await asyncio.sleep(60)
+        return await think(prompt)
+
+    await beat(world, second_hangs)
+    counts = checks.rank(con)["counts"]
+    assert counts["unclear"] == 0 and counts["not checked"] == 6  # only the first was read
+    assert not [e for e in con.execute("SELECT payload FROM event WHERE type='lead_checked'") if tick.TOO_LONG in e["payload"]]
+    monkeypatch.setattr(tick, "STEP_SECONDS", 100.0)
+    asked = []
+
+    async def counting(prompt):
+        asked.append(prompt)
+        return await think(prompt)
+
+    await beat(world, counting)
+    assert asked[0] == prompts[1]  # the company that ran out of time is first in line, with the full budget
+    assert checks.rank(con)["counts"]["not checked"] == 1
+
+
+def test_saved_pages_from_a_subdomain_of_the_company_are_reused():
+    from datetime import datetime, timezone
+
+    domain = "smile.example"
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    saved = [{"url": f"https://book.{domain}/", "text": "x", "fetched_at": now},
+             {"url": f"https://www.{domain}/", "text": "x", "fetched_at": now},
+             {"url": "https://other.example/", "text": "x", "fetched_at": now}]
+    assert [p["url"] for p in tick._fresh(saved, domain)] == [saved[0]["url"], saved[1]["url"]]
+    assert tick._fresh([{"url": f"https://{domain}/", "text": "x", "fetched_at": now}], "shop." + domain) == []
+
+
 async def test_paused_does_not_stay_shown_once_there_is_nothing_to_wait_for(con, world):
     await beat(world)
     await beat(world)

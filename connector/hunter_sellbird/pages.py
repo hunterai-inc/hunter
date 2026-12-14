@@ -45,20 +45,19 @@ PRIORITY = [re.compile(p, re.I) for p in (
 NOT_USEFUL = re.compile(r"\b(privacy|terms|cookies?|login|log-?in|sign-?in|sign-?up|my-?account|cart|checkout|careers|jobs)\b", re.I)
 
 
-def same_family(a: str, b: str) -> bool:
-    """True when two hosts belong to one site: equal, or one is a subdomain of the other."""
-    a, b = a.lower(), b.lower()
-    return bool(a) and bool(b) and (a == b or a.endswith("." + b) or b.endswith("." + a))
+def on_site(host: str, domain: str) -> bool:
+    """True when a host is the company's domain or one of its subdomains (www counts as one). Never a parent."""
+    host, domain = host.lower(), domain.lower()
+    return bool(host) and bool(domain) and (host == domain or host.endswith("." + domain))
 
 
-def likely_links(html: str, base: str) -> list[str]:
-    """Links on the same site whose words or path suggest booking, contact, team, hours, services or prices, best first."""
-    host = urlparse(base).hostname or ""
+def likely_links(html: str, base: str, domain: str) -> list[str]:
+    """Links on the company's site whose words or path suggest booking, contact, team, hours, services or prices, best first."""
     seen, scored = set(), []
     for anchor in BeautifulSoup(html, "html.parser").find_all("a", href=True):
         url = urljoin(base, anchor["href"]).split("#")[0]
         parsed = urlparse(url)
-        if parsed.scheme not in ("http", "https") or not same_family(host, parsed.hostname or "") \
+        if parsed.scheme not in ("http", "https") or not on_site(parsed.hostname or "", domain) \
                 or parsed.path in ("", "/") or url in seen:
             continue
         seen.add(url)
@@ -84,7 +83,7 @@ class _Reply:
 
 
 class _Reader:
-    """One read_site call: spaces every request, checks robots.txt per host, stays within the site's family of hosts."""
+    """One read_site call: spaces every request, checks robots.txt per host, stays on the company's domain and its subdomains."""
 
     def __init__(self, domain, client, sleep):
         self.domain, self.client, self.sleep = domain.lower(), client, sleep
@@ -93,7 +92,7 @@ class _Reader:
 
     def in_family(self, url: str) -> bool:
         parsed = urlparse(url)
-        return parsed.scheme in ("http", "https") and same_family(parsed.hostname or "", self.domain)
+        return parsed.scheme in ("http", "https") and on_site(parsed.hostname or "", self.domain)
 
     async def send(self, url: str, limit: int, html_only: bool) -> _Reply | None:
         """One request, spaced from the last, under an overall deadline. None when it fails, or is too big."""
@@ -117,7 +116,7 @@ class _Reader:
             return None
 
     async def follow(self, url: str, limit: int, html_only: bool, check: bool) -> _Reply | None:
-        """GET with redirects followed by hand: only within the site's family, each target checked against robots.txt."""
+        """GET with redirects followed by hand: only on the company's domain or its subdomains, each target checked against robots.txt."""
         reply = None
         for _ in range(MAX_REDIRECTS + 1):
             if check and not (await self.robots(url)).can_fetch(USER_AGENT, url):
@@ -167,7 +166,7 @@ async def read_site(domain: str, client: httpx.AsyncClient, sleep=asyncio.sleep)
     except _Skip as skip:
         raise Unreadable(skip.why) from None
     found = [{"url": final, "text": text_of(html)}]
-    for url in likely_links(html, final):
+    for url in likely_links(html, final, reader.domain):
         try:
             page_url, page_html = await reader.page(url)
         except (_Skip, Unreadable):  # one page we may not or cannot read does not spoil the rest

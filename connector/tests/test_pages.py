@@ -55,7 +55,7 @@ async def test_a_site_that_cannot_be_read_says_why(site, why):
 
 def test_reads_at_most_six_pages():
     links = "".join(f'<a href="/services-{i}">Services {i}</a>' for i in range(10))
-    assert len(pages.likely_links(f"<html><body>{links}</body></html>", "https://lakeview.example/")) == pages.MAX_PAGES - 1
+    assert len(pages.likely_links(f"<html><body>{links}</body></html>", "https://lakeview.example/", "lakeview.example")) == pages.MAX_PAGES - 1
 
 
 def test_text_leaves_out_scripts_and_styles():
@@ -140,7 +140,7 @@ def test_likely_links_follow_the_other_host_skip_legal_pages_and_put_booking_fir
             '<a href="/privacy">Privacy</a>'
             '<a href="https://www.smile.example/book">Book now</a>'
             '<a href="https://other.example/contact">Contact</a>')
-    assert pages.likely_links(html, "https://www.smile.example/") == [
+    assert pages.likely_links(html, "https://www.smile.example/", "smile.example") == [
         "https://www.smile.example/book", "https://smile.example/about"]
 
 
@@ -170,4 +170,31 @@ async def test_too_many_redirects_says_so():
     ('<a href="/my-account">Your page</a>', False),
 ])
 def test_link_words_match_whole_so_useful_pages_are_not_dropped(anchor, kept):
-    assert bool(pages.likely_links(anchor, "https://lakeview.example/")) is kept
+    assert bool(pages.likely_links(anchor, "https://lakeview.example/", "lakeview.example")) is kept
+
+
+def test_a_link_to_the_parent_of_a_subdomain_company_is_refused():
+    html = '<a href="https://acme.example/contact">Contact</a><a href="https://shop.acme.example/contact">Contact</a>'
+    assert pages.likely_links(html, "https://shop.acme.example/", "shop.acme.example") == ["https://shop.acme.example/contact"]
+
+
+def test_a_company_accepts_links_to_www_and_its_subdomains():
+    html = '<a href="https://www.acme.example/contact">Contact</a><a href="https://shop.acme.example/book">Book</a>'
+    assert len(pages.likely_links(html, "https://acme.example/", "acme.example")) == 2
+
+
+async def test_a_redirect_from_a_subdomain_company_to_its_parent_is_refused():
+    web = Web({"shop.acme.example": {"robots": None, "redirects": {"/": "https://acme.example/"}}, "acme.example": dental()})
+    async with web.client() as client:
+        with pytest.raises(pages.Unreadable):
+            await pages.read_site("shop.acme.example", client, sleep=Sleeps())
+
+
+async def test_a_redirect_to_www_still_finds_bare_host_links():
+    site = dental()
+    site["pages"]["/"] = site["pages"]["/"].replace('href="/booking"', 'href="https://acme.example/booking"')
+    web = Web({"acme.example": {"robots": None, "redirects": {"/": "https://www.acme.example/"}}, "www.acme.example": site, })
+    web.sites["acme.example"]["pages"] = {"/booking": site["pages"]["/booking"]}
+    async with web.client() as client:
+        found = await pages.read_site("acme.example", client, sleep=Sleeps())
+    assert "https://acme.example/booking" in [p["url"] for p in found]
