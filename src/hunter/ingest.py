@@ -137,7 +137,7 @@ def outcome_of(row: dict) -> str:
     if closed == "true":
         return "lost"
     stage = str(row.get("stage", "")).lower()
-    if re.search(r"\bwon\b(?!['’]t)", stage):
+    if re.search(r"(?<![a-z])(?:closed)?won\b(?!['’]t)", stage):
         return "won"
     if "lost" in stage:
         return "lost"
