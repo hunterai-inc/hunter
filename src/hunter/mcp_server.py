@@ -13,11 +13,12 @@ from contextlib import closing
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import actions, analyze, checks, ingest, query, report, sample, sellbird, store
+from . import __version__, actions, analyze, checks, ingest, query, report, sample, sellbird, store
 from . import facts as fact_store
 
 server = MCPServer(
     "hunter",
+    version=__version__,
     instructions=(
         "Hunter is a local model of a business's revenue: accounts, deals, conversations, and what buyers said, "
         "each fact with a quote. The person you are helping is probably not technical: never ask them to open a "
