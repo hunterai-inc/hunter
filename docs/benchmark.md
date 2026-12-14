@@ -1,0 +1,87 @@
+# Benchmark
+
+Deals close won or lost, so a pattern finder can be graded: plant a pattern on purpose,
+then see whether it is found. `bench/run.py` does that.
+
+## What it does
+
+For each seed it builds an invented company, runs the analysis, and counts two things:
+
+- how often each **planted** pattern is found, and with which label;
+- how often a value with **no planted effect** is labelled strong anyway.
+
+Each invented company has 300 deals across 60 accounts. About four in five deals are closed,
+and about half of the closed deals have a call. Four patterns are planted.
+
+| Planted pattern | How it is planted |
+|---|---|
+| Industry: logistics wins more | The chance of winning is raised for deals with a logistics account |
+| Company size: 1-10 wins less | The chance of winning is lowered for accounts with fewer than 11 employees |
+| Objection: implementation complexity | The buyer says it in 55% of lost deals' calls and 10% of won deals' calls |
+| Buying reason: faster quoting | The buyer says it in 60% of won deals' calls and 15% of lost deals' calls |
+
+Everything else is noise: the deal owner, the lead source, the country, the amount, and
+three other things buyers say (pricing, spreadsheets, manual data entry), which come up
+equally often in won and lost deals.
+
+## Results
+
+Over 50 companies:
+
+| Planted pattern | Found, labelled strong | Found, strong or preliminary |
+|---|---|---|
+| Industry: logistics wins more | 40 of 50 | 49 of 50 |
+| Company size: 1-10 wins less | 43 of 50 | 47 of 50 |
+| Objection: implementation complexity | 49 of 50 | 50 of 50 |
+| Buying reason: faster quoting | 50 of 50 | 50 of 50 |
+
+Of 1450 comparisons on values with no planted effect, 38 were labelled strong. 25 of
+those were other industries, sizes, objections or reasons, which differ from the rest by
+construction. The other 13 were on fields with no planted pattern at all, 9 of them on
+country, which by chance can line up with a planted industry in a company of 60 accounts.
+Hunter does not untangle fields that move together.
+
+The other 4 of those 13 were 2 on `amount_band`, 1 on `lead_source` and 1 on `pain`.
+Counting preliminary labels as well as strong ones, 113 of the 1450 were flagged.
+
+The full output, as printed on 2026-12-13, is in
+[bench/RESULTS.md](../bench/RESULTS.md).
+
+## What this does and does not measure
+
+**It measures** the counting and the statistics: given facts that are already recorded, does
+the analysis find what was planted, and how often does it flag what was not.
+
+**It does not measure:**
+
+- how well an agent reads conversations. The sample's facts are pre-written, then passed
+  through the normal quote check;
+- anything about real companies. Every company here is invented, and no real company's data
+  has been run through Hunter;
+- whether a pattern is a cause;
+- whether a Sellbird brief changes reply rates.
+
+## Why country gets flagged
+
+Country belongs to the account, and each invented company has only 60 accounts. By chance, a
+country can line up with a planted industry or company size. Hunter compares deals as if
+each were independent and does not untangle fields that move together. Read a strong pattern
+on an account-level field with that in mind.
+
+## Speed
+
+20,000 deals imported in about 2 seconds and were analysed in under 1 second on a laptop.
+Nothing larger has been measured.
+
+## Run it yourself
+
+This is for developers. From a checkout:
+
+```bash
+uv sync
+uv run python bench/run.py --seeds 50
+```
+
+It prints JSON. The run uses fixed seeds, 0 to 49, and a temporary folder for each company.
+If you change `src/hunter/analyze.py` or `src/hunter/sample.py`, run it again and report the
+numbers as printed.

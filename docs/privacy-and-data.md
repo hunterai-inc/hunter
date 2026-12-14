@@ -1,0 +1,129 @@
+# Privacy and data
+
+This page says where your data is kept, what Hunter can read and write, and what leaves
+your computer. It separates two things that are easy to blur: what **Hunter** does, and
+what **Claude** does when it uses Hunter.
+
+## The short version
+
+- Hunter keeps everything in one folder on your computer.
+- Hunter's code makes no network calls, calls no model and holds no keys. It sends no usage
+  data.
+- Claude is a hosted model. Whatever Claude reads through Hunter to answer you, such as a
+  transcript, goes to Anthropic in the same way as anything else in your chat.
+- Hunter writes outside its own folder in exactly one case: one marked section in Sellbird's
+  knowledge file, after you approve the text.
+
+## Where your files live
+
+Hunter's home folder is `~/.hunter`. Set the `HUNTER_HOME` environment variable to use
+another folder. It is outside any repository on purpose.
+
+```text
+~/.hunter/
+  active                      the name of the workspace in use
+  ontology.toml               optional: your own types, merged over Hunter's
+  default/                    your workspace
+    hunter.db                 everything Hunter knows, in one SQLite file
+    reports/                  win-loss-<date>.html and .txt
+    sellbird-backups/         copies of Sellbird's knowledge file, taken before each write
+  demo/                       the invented company, kept apart from yours
+    hunter.db
+    sample/                   the invented exports and calls
+    reports/
+```
+
+A folder appears only once something needs it. The `active` file is written when the demo is
+started or stopped.
+
+Which workspace is used, first match wins:
+
+1. the `HUNTER_WORKSPACE` environment variable;
+2. the name saved in `active`;
+3. `default`.
+
+**To start again,** delete the workspace folder. **To remove everything,** delete the home
+folder. There is nothing else to clean up, apart from a section you applied to Sellbird's
+knowledge file, which Hunter can remove for you.
+
+## What Hunter reads
+
+| What | How |
+|---|---|
+| The CSV and text files you point it at | Read once, at import. The rows and the full text of each conversation are copied into Hunter's database |
+| Records Claude passes from a connector | Stored as they arrive. Hunter never contacts the connector and never sees its key |
+| Sellbird's database | A copy is opened read-only. Sellbird's folder is left as it was |
+| Sellbird's `skills/product_knowledge.md` | Read only when you preview, apply or remove a brief |
+
+Hunter does not scan your computer. It reads a path only when a tool is called with it, or,
+for Sellbird, the default folder for your system.
+
+## What Hunter writes
+
+| What | Where |
+|---|---|
+| Its database | The workspace folder |
+| Reports | `reports/` in the workspace |
+| Backups of Sellbird's knowledge file | `sellbird-backups/` in the workspace |
+| The demo's invented files | `sample/` in the demo workspace |
+| One marked section | Sellbird's `skills/product_knowledge.md`, only with the id of a text you previewed |
+
+It never writes to a CRM. It never changes the files you import. It never changes Sellbird's
+database.
+
+## What leaves your computer
+
+**From Hunter: nothing.** There is no code in `src/hunter` that opens a network connection.
+There is no telemetry, no crash reporting and no update check.
+
+**Through Claude: what Claude reads.** Hunter returns tool results to Claude, and Claude is a
+hosted model. When Claude reads a conversation to record facts, the text of that conversation
+is part of your chat and is handled by Anthropic under the terms of your Claude plan. The
+same goes for counts, quotes and anything else a tool returns. Hunter does not change this
+and cannot. If a transcript must not go to a model provider, do not ask Claude to read it.
+
+**Through a connector: that is between Claude and the connector.** When Claude pulls records
+from HubSpot, the request is made by the connector you added to Claude, not by Hunter.
+
+**Through Sellbird: the brief.** If you approve a brief, the buyer quotes in it sit in a
+file that Sellbird's agents read, and so they are sent to whichever model provider Sellbird
+uses. The preview tells Claude to say so before you decide.
+
+**At install: the dependency.** Hunter has one runtime dependency, the Model Context
+Protocol Python SDK. It is downloaded, with its own dependencies, when Hunter is installed or
+first started. That download is done by `uv` or by Claude Desktop, not by Hunter's code.
+
+## What is stored about people
+
+Hunter stores what your exports contain: company names and domains, contact names, email
+addresses and job titles, deal names and amounts, and the full text of the conversations you
+import. Quotes are copied word for word, so a name spoken in a quote is stored in the quote.
+
+The reading skill tells Claude not to record names, phone numbers or other personal details
+as fact values.
+
+You are responsible for having the right to hold this data, as you are for the CRM it came
+from. Hunter has no permissions, no user accounts and no encryption of its own. Anyone who
+can read your home folder can read the database.
+
+## The event log
+
+Hunter logs imports, conversations read, facts reviewed, Sellbird syncs and briefs written
+or removed. The log is append-only: the database refuses updates and deletes on that table.
+It is a record for you, kept in the same file. It is not sent anywhere.
+
+## The demo
+
+The demo company is invented. Its names are made up and its domains end in `.example`. It
+lives in its own workspace, and while it is on Hunter refuses real imports, Sellbird and the
+brief, so the two never mix.
+
+## What has and has not been checked
+
+- The tests use a temporary home folder.
+- A test checks that reading Sellbird leaves no files behind in its folder, and another that
+  backups are kept in Hunter's own folder.
+- A test checks that the SQL tool refuses anything other than a SELECT.
+- No outside security review has been done. No company has used Hunter yet.
+
+To report a security problem, see [SECURITY.md](../SECURITY.md).

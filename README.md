@@ -11,7 +11,7 @@ word-for-word quote. Then you ask questions in chat and get counts, not guesses.
 > and no release is published yet: the install steps work once the first release is out.
 > See [Honesty](#honesty) for what Hunter will and will not claim.
 
-![The win/loss report](docs/report.png)
+![The win/loss report](docs/screenshots/report.png)
 
 ## Install
 

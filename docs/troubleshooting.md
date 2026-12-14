@@ -1,0 +1,139 @@
+# Troubleshooting
+
+Hunter's errors are plain sentences. Most of them say what to do. This page lists the ones
+you are most likely to see, by what Claude tells you, and what fixes each.
+
+Hunter is early. No company has used it yet, so this list comes from the code and the
+tests, not from support requests. If you hit something that is not here, please
+[open an issue](https://github.com/hunterai-inc/hunter/issues/new/choose) and leave out real
+names, email addresses and company data.
+
+## Installing
+
+**The Claude Desktop extension file is not on the releases page.** No release is published
+yet. The file can be built from a checkout by a developer; see
+[CONTRIBUTING.md](../CONTRIBUTING.md).
+
+**The Claude Code plugin is installed but Hunter's tools do not appear.** The plugin starts
+its server with [uv](https://docs.astral.sh/uv/), which has to be installed on the machine.
+Install uv, then start Claude Code again.
+
+## Loading files
+
+**"Could not tell whether ... holds deals, accounts or contacts."** The column names gave
+Hunter nothing to go on. Tell Claude what the file holds, and it imports it again with the
+kind set.
+
+**"Nothing found at ..."** The path does not exist. Check the folder name and give Claude the
+full path.
+
+**"Give a .csv export, or a folder holding exports and conversation files."** A single file
+has to be a `.csv`. Spreadsheet files such as `.xlsx` are not read. Export to CSV first.
+
+**Every deal is open.** Hunter could not tell won from lost. It reads a closed flag, an
+`Outcome` column, or a stage name with "won" or "lost" in it. See
+[how a deal's outcome is decided](connecting-your-data.md#how-a-deals-outcome-is-decided).
+
+**Rows were skipped on import.** Those rows had no id, email, domain or name, so Hunter could
+not tell them apart on a later import. Export again with the record id column included.
+
+**A CSV in a subfolder was not imported.** Hunter imports the CSV files directly inside the
+folder you give. Transcripts are picked up from subfolders; CSV files are not.
+
+**A date came out wrong.** A date with slashes is read month first, so `03/04/2026` is
+4 March. Export dates as `2026-03-04` to be safe.
+
+**A deal shows up twice.** The same deal came from two sources, for example your CRM and
+Sellbird. Hunter does not match one deal across two sources. Load one or the other for the
+same deals.
+
+**"Send at most 200 records per call."** This is a message for Claude, which then sends the
+rest in further calls. For thousands of records, an export file is quicker.
+
+## Conversations
+
+**Conversations are "not linked".** The file does not say which deal it belongs to. Add a
+first line such as `deal: Northwind renewal`, using the deal's name or record id. Tell Claude
+which deal each file belongs to and it can add the lines.
+
+**A conversation names a deal and still is not linked.** Two deals share that name, so Hunter
+links to neither. Use the record id.
+
+**A fact was refused: "The quote does not appear word for word in the conversation."** This
+is Hunter working as intended. Claude should copy the quote again from the text, or drop the
+fact.
+
+**A fact was refused: "The quote must be at least 12 characters, copied from the
+conversation."** The quote was too short to be evidence. A full sentence or clause is needed.
+
+**A fact is wrong.** Tell Claude which one. It marks the fact rejected. The fact stays in the
+record and is left out of every count.
+
+**The same idea shows up under two labels.** Hunter does not merge values. Ask Claude to
+reuse the existing label when it reads the remaining conversations. There is no tool yet to
+rename a value across facts already stored.
+
+## Answers
+
+**Everything is "insufficient data".** A value needs at least five closed deals before it
+gets a rate. With fewer than about 20 closed deals in all, most groups fall below that.
+
+**"No closed deals yet, so there is nothing to compare."** Only won and lost deals are
+compared. Import deals that have closed.
+
+**"Nothing is recorded yet for the goal 'replied'."** The goals `replied` and `meeting` need
+outreach results, such as a connected Sellbird. A CRM export alone does not have them.
+
+**No pattern passed.** That is a real answer. It means no difference in the data was large
+enough, given how many comparisons were made.
+
+**An objection has no pattern even though it came up a lot.** Facts are compared only across
+deals whose conversations have been read. Check the status for unread conversations.
+
+**"Query refused: ... Only a single SELECT is allowed."** The SQL tool is read-only by
+design.
+
+**"The query took too long (over 5 seconds) and was stopped."** Ask a narrower question.
+
+## The demo
+
+**"The demo is on, and its company is invented."** Hunter refuses real imports, Sellbird and
+the brief while the demo is on. Say "Turn the Hunter demo off".
+
+**"The demo cannot start while HUNTER_WORKSPACE is set."** A developer setting is pinning the
+workspace. Unset the `HUNTER_WORKSPACE` environment variable.
+
+## Sellbird
+
+**"Could not find Sellbird's data on this computer."** Tell Claude the folder Sellbird is
+installed in, the one that holds `data/sellbird.db`.
+
+**"This Sellbird stores its data differently from the version Hunter was checked against
+(0.5.0)."** A column Hunter reads is missing. Nothing was imported. Please open an issue and
+name your Sellbird version.
+
+**"Could not read Sellbird's database."** The file could not be opened as a database.
+Nothing was imported.
+
+**"Sellbird has not been taught your product yet."** There is no
+`skills/product_knowledge.md` in Sellbird's folder. Do that step in Sellbird first. Hunter
+adds to that file and never creates it.
+
+**"Nothing is strong enough to tell Sellbird yet."** The brief needs at least one strong
+pattern, or something buyers said in two or more deals.
+
+**"The brief has changed since it was previewed."** The data changed between the preview and
+the approval, so the text would differ from what you read. Ask for a new preview.
+
+**"Hunter's section in Sellbird's knowledge file is damaged."** The start and end markers do
+not match. Open the file, delete the two marker lines and the lines between them, and ask
+again. Hunter will not guess.
+
+**Hunter's section disappeared from Sellbird.** Retraining Sellbird on a website rewrites the
+knowledge file. Apply the brief again.
+
+## Starting again
+
+Your data is in `~/.hunter`, or the folder named by `HUNTER_HOME`. Deleting a workspace
+folder inside it removes that workspace. See
+[Privacy and data](privacy-and-data.md#where-your-files-live).

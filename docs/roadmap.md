@@ -1,0 +1,75 @@
+# Roadmap
+
+Hunter is early. This page lists what is built, what is not, and what has never been tried.
+It carries no dates and no promises. An item under "Not built" may never be built.
+
+## Built and tested
+
+- Storage in one SQLite file, with an append-only event log.
+- Repeatable imports of CSV exports, connector records and conversation files, with account
+  matching. HubSpot and Salesforce column names are recognised.
+- Facts with a word-for-word quote check, a shared vocabulary and human review.
+- Win and loss counts, and pattern finding for three goals (won, meeting, replied), with
+  Fisher's exact test, a correction for the number of comparisons, and four labels.
+- Status with gaps and a next step, search, one object's full trail, and read-only SQL.
+- A report as one HTML page and a text file.
+- Reading Sellbird's database, and handing back a brief that is previewed, approved and
+  backed up.
+- A demo on an invented company, and a benchmark with planted patterns.
+- A Claude Code plugin with four skills, and a Claude Desktop extension file built from the
+  same code.
+- 119 tests, run on Python 3.11 and 3.12.
+
+## Built, not yet tried by anyone
+
+- **No company has used Hunter.** Everything above has been run on invented data and test
+  fixtures only.
+- **No release is published.** The Claude Desktop extension file is built and its server
+  starts from the unpacked file. It has not yet been installed in Claude Desktop by a real
+  user.
+- **Windows.** The test suite has never been run on Windows, and the test workflow covers
+  Linux and macOS only. The extension's manifest lists Windows, and the code has Windows
+  paths for finding Sellbird, but none of it has been tried there.
+- **Other MCP clients.** Hunter is an MCP server over stdio. The tests drive it with the MCP
+  SDK's own client. It is packaged for Claude Code and Claude Desktop, and no other client
+  has been tried.
+- **Reading quality.** How well an agent turns conversations into facts has not been
+  measured.
+- **The brief's effect.** Whether a Sellbird brief raises reply rates has not been measured.
+- **Scale.** 20,000 deals imported in about 2 seconds and were analysed in under 1 second on
+  a laptop. Nothing larger has been measured.
+
+## Not built
+
+- A check inside Sellbird that stops an email to a poor-fit company.
+- Scoring or ranking new prospects.
+- Writing anything back to a CRM.
+- Shared team workspaces.
+- Matching one deal across two sources. A deal that is in both your CRM and Sellbird is
+  counted twice, so load one or the other for the same deals.
+- A live CRM connection that Hunter holds keys for.
+- A setting that maps your own stage names to won and lost.
+- A tool to rename or merge fact values that are already stored.
+- A chat tool for editing your own fact types.
+- A hosted version.
+
+## Known limits of what is built
+
+- Hunter compares deals as if each were independent, and does not untangle fields that move
+  together.
+- In Sellbird, a deal you mark lost for someone who never replied is not counted as a loss,
+  because Sellbird also uses that stage for bounces and opt-outs.
+- Sellbird's table layout was checked against one version, 0.5.0.
+- A date with slashes is read month first.
+- Hunter has no user accounts, no permissions and no encryption of its own.
+
+## Not planned
+
+- **Sending.** Hunter never sends an email or a message. Sellbird does that.
+- **A model of its own.** Hunter stays a tool for the agent you already use.
+- **Being a CRM.** Hunter sits on top of the one you have.
+
+## Suggesting something
+
+Open a [feature request](https://github.com/hunterai-inc/hunter/issues/new/choose). Say what
+you are trying to do and what gets in the way today.

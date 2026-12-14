@@ -1,0 +1,255 @@
+# Tools
+
+Hunter is a Model Context Protocol server with sixteen tools. Claude calls them; you never
+have to. This page lists each one, its parameters and what it returns, taken from
+`src/hunter/mcp_server.py` and the modules behind it.
+
+Every tool reads or writes only the local workspace. None calls a model, the network or a
+CRM. The one write outside Hunter's own folder is `hunter_sellbird_brief` with action
+`apply` or `remove`.
+
+| Group | Tools |
+|---|---|
+| [Start here](#start-here) | `hunter_status`, `hunter_ontology`, `hunter_demo` |
+| [Get data in](#get-data-in) | `hunter_import`, `hunter_add_records`, `hunter_connect_sellbird` |
+| [Read conversations](#read-conversations) | `hunter_next_conversation`, `hunter_record_facts`, `hunter_review_fact` |
+| [Ask](#ask) | `hunter_find_patterns`, `hunter_win_loss`, `hunter_search`, `hunter_get`, `hunter_sql` |
+| [Hand over](#hand-over) | `hunter_report`, `hunter_sellbird_brief` |
+
+When the server connects, it gives the agent these standing instructions: the person is
+probably not technical, so never ask them to open a terminal; start with `hunter_status` and
+follow its `next` line; take every count from the tools and give counts with their
+denominators; repeat each result's label; a pattern is a difference in counts, not a cause;
+and get a clear yes before applying a Sellbird brief.
+
+## Errors
+
+A failed call returns one plain sentence, not a traceback. Examples: "No object has id 42.",
+"The verdict must be confirmed or rejected.", and for a statement that is not a SELECT, a
+sentence that starts "Query refused" and ends "Only a single SELECT is allowed."
+
+## Start here
+
+### `hunter_status`
+
+What is loaded, and what is missing. No parameters.
+
+Returns:
+
+| Field | What it holds |
+|---|---|
+| `workspace` | The folder in use |
+| `demo` | `true` while the invented company is loaded |
+| `objects` | How many accounts, contacts, deals and interactions |
+| `deals` | Deals by outcome: `won`, `lost`, `open` |
+| `facts` | Facts by status |
+| `sources` | For each source and kind: how many records, and the last import time |
+| `gaps` | `conversations_not_read` (a count), `conversations_not_linked` (their names), `deals_without_account` (a count), `possible_duplicate_accounts`, `rows_skipped_on_import` (a count) |
+| `next` | One plain sentence saying what to do next |
+
+### `hunter_ontology`
+
+The object, link and fact types Hunter knows, and the four fact statuses, each with its
+meaning. No parameters. A user's own `ontology.toml` is merged in.
+
+### `hunter_demo`
+
+Shows Hunter on an invented company.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `action` | `start` | `start` switches to the demo workspace and fills it. `stop` returns to the person's own data |
+
+`start` returns the workspace name, the number of deals, accounts and calls, the path of the
+report, its text summary, and a note that the company is invented. `stop` returns the
+workspace name and a note.
+
+While the demo is on, Hunter refuses real imports, Sellbird and the brief. The demo will not
+start while the `HUNTER_WORKSPACE` environment variable is set, because the invented company
+would be loaded into that workspace.
+
+## Get data in
+
+### `hunter_import`
+
+Imports a CSV export, or a folder of CSV exports and conversation files (`.md`, `.txt`).
+Safe to repeat: unchanged rows are skipped.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `path` | required | A `.csv` file or a folder |
+| `kind` | empty | `deal`, `account` or `contact`. Set it only when a single CSV cannot be recognised on its own |
+
+Returns:
+
+| Field | What it holds |
+|---|---|
+| `imported` | For each CSV: `file`, `kind`, `rows`, `new_or_changed`, `skipped_no_identity` |
+| `not_imported` | Each CSV Hunter could not recognise, with the reason |
+| `conversations` | `files`, `new_or_changed`, `linked_to_deal`, `unlinked`, `ambiguous_deal`; or null when the folder holds no text files |
+
+### `hunter_add_records`
+
+Adds records the agent pulled from a connector the person has plugged in.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `kind` | required | `deal`, `account` or `contact` |
+| `records` | required | A list of at most 200 records, with the source's own field names and each record's own id |
+| `source` | required | Where they came from, such as `hubspot` |
+
+Returns `kind`, `source`, `rows`, `new_or_changed`, `skipped_no_identity` and
+`total_from_this_source`, the running total Hunter holds for that source and kind. A
+`warning` is added when no deal record had a stage or a closed flag.
+
+### `hunter_connect_sellbird`
+
+Reads Sellbird's data on this computer into Hunter. Read-only: nothing in Sellbird changes.
+Safe to repeat.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `path` | empty | The folder that holds `data/sellbird.db`. Empty means look in the usual place |
+
+Returns `sellbird_folder`, `people`, and counts of `contacted`, `replied`, `meetings`,
+`won`, `lost` and `not_contacted`; `conversations` with `with_replies` and
+`new_or_changed`; `new_or_changed` for accounts, contacts and deals; and a note that people
+emailed recently may still reply.
+
+## Read conversations
+
+### `hunter_next_conversation`
+
+The next unread conversation. No parameters.
+
+Returns `interaction_id`, `name`, `about` (the deal or account it is linked to, or null),
+`text`, `fact_types` with their meanings, `vocabulary` (the values already in use for each
+type, most used first) and `remaining`. When nothing is unread it returns only
+`remaining: 0`.
+
+### `hunter_record_facts`
+
+Records what a conversation said.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `interaction_id` | required | The conversation's id, from `hunter_next_conversation` |
+| `facts` | required | A list of `{"type", "value", "quote"}`. An empty list means the conversation holds nothing to record |
+
+Each quote must be copied word for word from the conversation, or that fact is refused.
+
+Returns `saved` (type and value of each fact stored), `refused` (each refused fact with its
+`reason`), the updated `vocabulary`, and `remaining`.
+
+### `hunter_review_fact`
+
+Confirms or rejects one fact when the person says it is right or wrong.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `fact_id` | required | The fact's id, as listed by `hunter_get` |
+| `verdict` | required | `confirmed` or `rejected` |
+
+Returns `fact_id` and `status`. A rejected fact stays in the record and is never counted.
+
+## Ask
+
+### `hunter_find_patterns`
+
+Everything that separates deals where a goal happened from deals where it did not.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `min_deals` | 5 | The fewest decided deals a value needs before it is tested |
+| `goal` | `won` | `won` (who buys), `meeting` (who books a meeting) or `replied` (who writes back) |
+
+Returns:
+
+| Field | What it holds |
+|---|---|
+| `goal`, `positive`, `negative` | The goal, and the words for each side |
+| `won`, `lost`, `open`, `closed`, `win_rate` | The overall counts. `won` counts deals where the goal happened |
+| `tested` | How many comparisons were made |
+| `patterns` | Every result labelled strong or preliminary, strongest first. Each has `dimension`, `value`, `won`, `lost`, `n`, `win_rate`, `rest_won`, `rest_lost`, `rest_win_rate`, `p_value`, `q_value`, `direction`, `label` and up to 25 `deals` |
+| `no_clear_difference` | How many comparisons showed none |
+| `insufficient` | Values with too few deals to test |
+| `one_sided` | Fields recorded for only one outcome, tallied and not compared |
+| `skipped` | Dimensions with more than 30 distinct values |
+| `note` | Present when there is nothing to compare yet |
+
+### `hunter_win_loss`
+
+Counts for a goal, overall or grouped by one dimension.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `dimension` | empty | A dimension such as `industry` or `objection`. Empty returns the overall counts and the list of dimensions that exist |
+| `goal` | `won` | `won`, `meeting` or `replied` |
+
+Returns the overall counts and `dimensions`. With a dimension it adds `groups`: for each
+value, `won`, `lost`, `n`, `win_rate`, a `label` (`counted`, or `insufficient data` with no
+rate when the group has fewer than five decided deals) and up to 25 deal names.
+
+### `hunter_search`
+
+Finds accounts, contacts, deals or interactions by name or any property value.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `text` | empty | Text to look for in the name, the key or any property |
+| `type` | empty | `account`, `contact`, `deal` or `interaction` |
+| `limit` | 20 | The most results to return |
+
+Returns a list of `id`, `type`, `name` and `key`.
+
+### `hunter_get`
+
+One object in full.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `object_id` | required | The object's id, from `hunter_search` |
+
+Returns `id`, `type`, `name`, `key`; `properties`, each with its value and the source record
+it came from; `links` to other objects; and `facts`, each with its id, type, value, status,
+quote and the file it came from. For a conversation it also returns the full `text`.
+
+### `hunter_sql`
+
+Runs one read-only SELECT, for questions the other tools do not cover.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `query` | required | A single SELECT statement |
+| `limit` | 200 | The most rows to return, capped at 1,000 |
+
+Returns `columns`, `rows` and `truncated`. The connection is opened read-only and anything
+other than a SELECT is refused. A query that runs longer than five seconds is stopped.
+
+The tables: `object(id, type, key, name, props JSON)`, `link(type, from_id, to_id)`,
+`fact(object_id, predicate, value, status, quote)`, `source_record` and `event`.
+
+## Hand over
+
+### `hunter_report`
+
+Writes the win/loss report into the workspace. No parameters. Returns the path of the `html`
+file, the path of the `text` file, and the text itself as `summary`.
+
+### `hunter_sellbird_brief`
+
+Hands what Hunter learned to Sellbird, as one section in the knowledge file its agents read.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `action` | `preview` | `preview`, `apply` or `remove` |
+| `preview_id` | empty | Required for `apply`: the id of the text the person approved |
+| `path` | empty | Sellbird's folder. Empty means the folder used by the last sync, else the usual place |
+
+| Action | What it does | What it returns |
+|---|---|---|
+| `preview` | Changes nothing | `text`, `preview_id`, `file`, `replaces_existing_section` and a note. When nothing is strong enough to say, an empty `text` and a `reason` |
+| `apply` | Backs the file up, then writes the section. Refused unless `preview_id` matches the text as it would be written now | `file`, `backup`, `written` |
+| `remove` | Takes the section out | `file`, `removed` |
+
+See [Hunter and Sellbird](sellbird.md#the-brief).
