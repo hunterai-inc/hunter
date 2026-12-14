@@ -61,10 +61,11 @@ def _all_unclear(con, account: int, current: dict, reason: str) -> None:
 async def check_one(con, lead: dict, current: dict, think, client, sleep) -> bool:
     """Read and check one company. False when checking must pause because Claude gave no reply at all."""
     account = lead["account_id"]
-    if not checks.own_site(lead["domain"]):
+    domain = ingest.norm_domain(lead["domain"])
+    if not checks.own_site(domain):
         _all_unclear(con, account, current, checks.NO_SITE)
         return True
-    saved = [] if checks.recheck_pending(con, account) else _fresh(checks.pages(con, account), lead["domain"])
+    saved = [] if checks.recheck_pending(con, account) else _fresh(checks.pages(con, account), domain)
     if not saved:
         try:
             read = await pages.read_site(lead["domain"], client, sleep=sleep)

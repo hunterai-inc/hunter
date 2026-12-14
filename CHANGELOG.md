@@ -31,6 +31,11 @@ still change behaviour.
 - Cold email goes only to a company whose own website Hunter checked. A company merged with
   another by name, one on a shared host such as sites.google.com, and a person with no
   company in Sellbird wait, each with its own reason. Releasing does not change this.
+- A company listed only by a social page or a free-mail address, such as facebook.com/name or
+  gmail.com, is not read or checked. Its checks are unclear, and its cold email waits.
+- A lead you cancelled is cancelled, even when its company has no website of its own.
+- The release preview says that a company matched to another with the same name still waits,
+  and the guide says that a released lead keeps getting cold email.
 - Each company appears once in the lead list and is checked once a heartbeat.
 - When Sellbird changes a company's website, Hunter checks the new one before email goes.
 - A person's confirmed answer to a check beats a newer reading by the model.

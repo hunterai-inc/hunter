@@ -117,7 +117,11 @@ NO_SITE = "there is no website of its own to check"
 
 
 def own_site(domain: str | None) -> bool:
-    return bool(domain) and domain not in SHARED_HOSTS
+    """True only for a website of the company's own. A social page, a free-mail address or a shared host is not."""
+    host = ingest.norm_domain(domain)
+    if not host:
+        return False
+    return not any(host == shared or host.endswith("." + shared) for shared in SHARED_HOSTS | ingest.SHARED_HOSTS)
 
 
 def company_domain(con, company_id: str) -> str:
@@ -325,6 +329,9 @@ def gate(con, company_id: str) -> tuple[str, str]:
     account = account_for_company(con, company_id)
     if account is None:
         return "hold", "Waiting to be checked"
+    state = lead_state(con, account)
+    if state == "cancelled":  # a cancel needs no website of its own
+        return "cancel", "Cancelled in Hunter"
     # Only a company's own website can pass, and only when it is the website this account was checked on.
     # This comes before the owner's release, which belongs to the account and so to every company merged into it.
     own = company_domain(con, company_id)
@@ -332,11 +339,8 @@ def gate(con, company_id: str) -> tuple[str, str]:
         return "hold", f"Couldn't confirm: {NO_SITE}"
     if own != _domain(con, account):
         return "hold", "Couldn't confirm: it was matched to another company with the same name"
-    state = lead_state(con, account)
     if state == "released":
         return "send", ""
-    if state == "cancelled":
-        return "cancel", "Cancelled in Hunter"
     got = answers(con, account, current)
     verdict = fit(current, got)
     if verdict == "fits":

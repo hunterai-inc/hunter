@@ -187,7 +187,7 @@ A company's email goes only when Hunter checked that company's own website. Thes
   is the other company's.
 
 Releasing does not change this. If Sellbird changes a company's website, Hunter checks the
-new one, and the company's email waits until then.
+new one, and the company's email waits until then. A lead you released keeps getting cold email.
 
 ### Who sends, and who approves
 

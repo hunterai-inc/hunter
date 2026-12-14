@@ -239,3 +239,22 @@ async def test_a_company_whose_website_changes_is_read_at_its_new_address(con, w
     await beat(world)
     assert any(url.startswith("https://p0-new.example/") for url in world.web.requests)
     assert checks.gate(con, "c0")[1].startswith("Doesn't fit:")
+
+
+@pytest.mark.parametrize("domain", ["facebook.com/pinebakery", "gmail.com", "m.facebook.com/pine"])
+async def test_a_company_listed_only_by_a_social_or_free_mail_address_is_not_read(con, tmp_path, domain):
+    home = await make_sellbird(tmp_path / "sellbird", [("c9", "Pine Bakery", domain)])
+    checks.save_set(con, CHECKS, "x", "test")
+    con.commit()
+    world = SimpleNamespace(home=home, web=Web({"facebook.com": dental(), "gmail.com": dental(), "m.facebook.com": dental()}))
+    asked = []
+
+    async def counting(prompt):
+        asked.append(prompt)
+        return await think(prompt)
+
+    await beat(world, counting)
+    assert world.web.requests == [] and asked == []
+    got = checks.answers(con, checks.account_for_company(con, "c9"), checks.active_set(con))
+    assert {a["answer"] for a in got.values()} == {"unclear"}
+    assert {a["reason"] for a in got.values()} == {checks.NO_SITE}

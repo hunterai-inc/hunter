@@ -203,3 +203,28 @@ def test_a_persons_confirmed_answer_beats_a_newer_reading(con, lead, checked):
     checked(YES)  # a later reading says yes
     assert checks.fit(checks.active_set(con), checks.answers(con, lead, checks.active_set(con))) == "does not fit"
     assert checks.gate(con, "c1")[0] == "hold"
+
+
+@pytest.mark.parametrize("domain, own", [
+    ("m.facebook.com", False), ("https://www.facebook.com/x", False), ("facebook.com/pinebakery", False),
+    ("gmail.com", False), ("sites.google.com", False), ("", False), (None, False),
+    ("smile-north.example", True), ("https://www.smile-north.example/about", True),
+])
+def test_own_site_normalises_and_refuses_shared_hosts(domain, own):
+    assert checks.own_site(domain) is own
+
+
+def test_a_cancelled_lead_is_cancelled_even_without_a_website_of_its_own(con):
+    ingest.import_rows(con, "account", [
+        {"_id": "c1", "name": "Smile Dental", "domain": "smile-north.example"},
+        {"_id": "c2", "name": "Smile Dental LLC", "domain": ""},
+    ], "sellbird")
+    checks.save_set(con, CHECKS, "x", "test")
+    account = checks.account_for_company(con, "c1")
+    assert checks.account_for_company(con, "c2") == account
+    fits(con, account)
+    act(con, "release_lead", account)
+    assert checks.gate(con, "c2")[0] == "hold"
+    act(con, "cancel_lead", account)
+    assert checks.gate(con, "c2") == ("cancel", "Cancelled in Hunter")
+    assert checks.gate(con, "c1") == ("cancel", "Cancelled in Hunter")

@@ -42,7 +42,7 @@ def _release_describe(con, target_id, inputs):
     return target, (
         f"This sends nothing now. From Sellbird's next cycle, every future cold email to {name} goes, "
         "not only the ones queued now, until you cancel. It goes even if the company did not pass the checks. "
-        "A company with no website of its own still waits."
+        "A company with no website of its own, or one matched to another company with the same name, still waits."
     )
 
 
