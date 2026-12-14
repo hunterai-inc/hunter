@@ -76,4 +76,4 @@ def test_the_text_report_counts_quotes_from_conversations_with_no_deal(world):
 def test_the_counts_columns_are_short_so_quotes_have_room_on_a_phone(world):
     facts.record(world, facts.unread(world)[0]["id"], [{"type": "objection", "value": "complexity", "quote": COMPLEX}])
     html = report.render_html(report.build(world))
-    assert '<th class="n">Lost</th>' in html and "@media" in html
+    assert '<th class="n">Lost</th>' in html and "@media (max-width:600px){main{padding:24px 16px 64px}" in html

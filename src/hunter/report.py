@@ -32,10 +32,10 @@ h2{font-size:26px;margin:64px 0 8px;padding-top:24px;border-top:1px solid var(--
 .bars{display:grid;grid-template-columns:110px 1fr 48px;gap:6px 12px;align-items:center;font-size:14px;margin-top:10px}
 .bar{height:10px;background:var(--line)} .bar i{display:block;height:100%;background:var(--fill)} .bar.rest i{background:var(--rest)}
 table{width:100%;border-collapse:collapse;margin-top:12px} th,td{text-align:left;padding:8px 8px 8px 0;border-bottom:1px solid var(--line)}
-th{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--soft);font-weight:600} td.n,th.n{text-align:right}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--soft);font-weight:600}
 details{margin:6px 0 14px} summary{cursor:pointer;font-size:14px;color:var(--soft)}
 blockquote{margin:10px 0;padding-left:14px;border-left:2px solid var(--ink)} blockquote small{display:block;color:var(--soft)}
-td.n,th.n{width:1%;white-space:nowrap}
+td.n,th.n{text-align:right;width:1%;white-space:nowrap}
 @media (max-width:600px){main{padding:24px 16px 64px} th,td{padding:6px 6px 6px 0} th.n{letter-spacing:0}}
 footer{margin-top:72px;padding-top:24px;border-top:1px solid var(--line);color:var(--soft);font-size:14px}
 """

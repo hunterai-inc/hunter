@@ -17,7 +17,7 @@ from .store import ontology
 
 MIN_N = 5
 MAX_VALUES = 30
-OUTCOME_LIKE = re.compile(r"reason|outcome|stage|won|lost|closed")  # a column that restates the result is not a pattern
+OUTCOME_LIKE = re.compile(r"(^|_)(outcome|won|lost|closed?)(_|$)")  # a column that restates the result is not a pattern
 DEAL_SKIP = {"name", "stage", "outcome", "amount", "close_date", "create_date", "replied", "meeting"}
 ACCOUNT_SKIP = {"name", "domain", "employees", "revenue"}
 # goal -> the deal property that decides it, and how to say each side.
@@ -202,7 +202,8 @@ def patterns(con, min_n: int = MIN_N, goal: str = "won") -> dict:
             result["one_sided"].append({"dimension": dim, "only_recorded_for": side, "counts": {v: len(ds) for v, ds in top}})
             continue
         if dim not in fact_types and OUTCOME_LIKE.search(dim):
-            continue  # it restates the outcome (a closed reason), so it would only repeat the answer
+            result["skipped"].append({"dimension": dim, "reason": "it restates whether the deal was won or lost"})
+            continue
         if len(values) > MAX_VALUES:
             result["skipped"].append({"dimension": dim, "reason": f"{len(values)} distinct values, more than {MAX_VALUES}"})
             continue
