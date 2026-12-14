@@ -1,179 +1,152 @@
-# Hunter v1 design: the revenue ontology engine
+# Hunter v1 design
 
-Date: 2026-12-13. Status: design approved in conversation, awaiting written review.
+Date: 2026-12-13. Revised the same day after two decisions: Hunter is a plugin used entirely by chat, and it connects to Sellbird.
 
 ## Purpose
 
-Hunter is the open-source Palantir for revenue. Palantir, Octave and Rox depend on people
-to model a customer's business. Hunter's claim is that the coding agent a company already
-pays for can do that work: install one plugin, connect deal data, and the agent builds a
-model of how the company wins and loses, on the company's own machine.
+Hunter is the open-source Palantir for revenue. Palantir sends engineers to model a business and wire that model to the systems that run it. Hunter is a plugin: the customer's own agent (Claude) does the modelling, on the customer's machine, and Hunter holds the model, enforces the evidence rules and does the counting.
 
-The pitch: **"Palantir sends engineers. Hunter is a plugin."**
+**Who it is for.** A business owner or sales lead who is not technical. They install one plugin, plug in what they already have, and ask questions in plain English. They never open a terminal.
 
-Version one is a GitHub launch with no named first user. It is judged by a stranger's first
-five minutes. Success is: they install it, see a win/loss report on sample data in ten
-seconds, then watch their agent read call transcripts and answer "why are we losing deals?"
-with counts and word-for-word quotes.
+**What they get.** Insights: why deals are won and lost, who replies, what buyers actually said, each with counts and quotes. And better outbound: what Hunter learns is handed to Sellbird, the open-source tool that finds companies and sends email.
 
-## Scope
+## How Hunter and Sellbird fit together
 
-In this spec:
+Sellbird is the hands: it finds companies, writes and sends email, and handles replies. Its knowledge is a set of fixed Markdown files and its company fit score has fixed weights; nothing in it changes from results. Hunter is the memory: it knows which deals were won, who replied, and what buyers said.
 
-1. The ontology engine: storage, imports, account matching, evidence on every fact.
-2. Intelligence: win/loss counts, pattern finding with honest statistics, a report.
-3. The plugin surface: MCP server, CLI, skills, plugin manifest.
-4. Sample data and a benchmark.
+They never call each other. There are two points of contact, both files on the user's machine:
 
-Not in this spec, each a later spec of its own: a live HubSpot connection, ICP scoring,
-write-back actions, a Sellbird adapter, the landing site, and the team tier.
+1. **Hunter reads Sellbird's database, read-only.** Companies, people, stages, deal values, reply threads and signals.
+2. **Hunter writes one marked section into Sellbird's knowledge file** (`skills/product_knowledge.md`, which every Sellbird agent loads), only after a person has seen and approved the exact text.
 
-## Approach
+The loop: Sellbird acts, results land in its database, Hunter reads them with everything else the business has, counts what separates good outcomes from bad, and hands the findings back as the brief. Sellbird's agents read the brief on their next cycle.
 
-A small Python engine with thin skills. The engine owns the data and the counting; skills
-are short instructions that tell the agent which tools to call. Hunter has no model of its
-own: the user's agent does the reading and reasoning on their existing plan.
+Hunter does not import Sellbird's code, so Hunter stays Apache-2.0 while Sellbird is AGPL-3.0.
 
-Rejected: skills with files as the database (the model would do the counting, so numbers
-could be wrong and nothing would enforce evidence), and building on Cognee or Graphiti
-(both need a model API key and are built for retrieval, not for counting outcomes).
+## Scope of v1
 
-## Architecture
+In:
 
-One Python package, installed as a Claude Code plugin, holding an MCP server, a CLI and
-skills. All company data lives in one SQLite file per workspace under `~/.hunter/`
-(overridable with `HUNTER_HOME`), outside any repository, so an update cannot overwrite it.
+- The engine: storage, imports, facts with a quote check, analysis, report.
+- Three ways to get data in: files, records handed over by the agent from any connector, and Sellbird's local database.
+- Three outcomes to analyse: won, booked a meeting, replied.
+- The Sellbird brief, with preview and approval.
+- A demo on an invented company, started by chat.
+- Packaging: a Claude Code plugin (skills and the MCP server) and a Claude Desktop extension file (`.mcpb`) that needs nothing else installed.
+- A benchmark with planted patterns, and documentation including how Hunter differs from competitors.
 
-### Data layers
+Out, for later specs:
 
-Each layer traces to the one below it.
+- Code running inside Sellbird (an extension that checks each email before it is sent, or syncs on every cycle).
+- Scoring or ranking prospects.
+- Writing to a CRM.
+- Live API connections that Hunter holds keys for.
+- A hosted or team version, and a landing site.
 
-| Layer | Holds | Rule enforced by code |
+## Data layers
+
+| Layer | Holds | Rule enforced in code |
 |---|---|---|
-| Source records | Raw CSV rows and transcript files, as imported | Re-importing an unchanged row does nothing |
-| Objects and links | Accounts, contacts, deals, interactions, and their connections | Every property names the source record that set it |
-| Facts | Claims read from a conversation | Refused unless the quote appears word for word in the source text |
-| Event log | What was imported, read and decided | Append-only: updates and deletes fail |
+| Source records | Rows and files exactly as received | Receiving the same record twice changes nothing |
+| Objects and links | Accounts, contacts, deals, conversations | Every property names the source record that set it |
+| Facts | What buyers said | Refused unless the quote appears word for word in the source text |
+| Event log | What was imported, read, approved and written | Append-only |
 
-Fact types: objection, buying reason, pain, competitor, decision criterion, buyer role.
-Fact statuses: extracted (by a model, quote checked), confirmed or rejected (by a person).
-Rejected facts are kept and never counted.
+One SQLite file per workspace under `~/.hunter/` (`HUNTER_HOME`). The active workspace is `HUNTER_WORKSPACE` if set, else the name saved in `~/.hunter/active`, else `default`.
 
-The ontology (object, link and fact types) is defined in one TOML file shipped with Hunter.
-A user's own `ontology.toml` in `HUNTER_HOME` is merged over it.
+## Getting data in
 
-### Components
+1. **Files.** CSV exports of deals, companies and contacts (HubSpot and Salesforce column names are recognised; other columns are kept) and conversation files (`.md`, `.txt`). A first line such as `deal: Acme renewal` links a conversation to a deal.
+2. **Records from the agent.** The agent pulls records from a connector the person has already added to Claude (HubSpot, a call recorder, anything) and passes them to Hunter, at most 200 per call. Hunter maps the field names as it does for a CSV, and returns the running total it holds for that source so the agent can check it against the source's own count. This suits hundreds of records, not tens of thousands.
+3. **Sellbird.** Hunter finds Sellbird's folder (`SELLBIRD_HOME`, or the per-user default on macOS, Windows and Linux, or a path the person gives) and reads `data/sellbird.db` through a read-only connection.
 
-- **Store** (`store.py`, `ontology.toml`): schema, connections, event log, ontology loading.
-- **Importer** (`ingest.py`): CSV exports and transcript folders into source records, then
-  objects. Recognises HubSpot and Salesforce column names. Matches accounts by CRM id, then
-  website domain, then normalised name; same name with different domains stays separate.
-- **Facts** (`facts.py`): hands the agent unread conversations, records what it extracts,
-  runs the quote check, keeps a shared vocabulary, lets a person confirm or reject.
-- **Analysis** (`analyze.py`): win/loss counts and pattern finding.
-- **Queries** (`query.py`): search, one object's full trail, read-only SQL, status and gaps.
-- **Report** (`report.py`): one self-contained HTML page and a plain-text version.
-- **MCP server** (`mcp_server.py`): eleven tools, listed below.
-- **CLI** (`cli.py`): `hunter try`, `import`, `status`, `report`, `fact`, `mcp`.
-- **Skills**: `hunter-onboard`, `hunter-read-calls`, `hunter-analyze`.
-- **Sample data** (`sample.py`) and **benchmark** (`bench/run.py`).
+### How Sellbird's records map
 
-### MCP tools
+| Sellbird | Hunter |
+|---|---|
+| Company | Account. Its latest observation per signal becomes a yes/no property (`signal_hiring_role`). |
+| Person with an email | Contact |
+| Person who was contacted | Deal, one per person, with `replied`, `meeting`, `outcome` and the deal value |
+| Reply thread with at least one message from the prospect | Conversation, linked to that deal, with lines marked `Buyer:` and `Rep:` |
 
-`hunter_status`, `hunter_ontology`, `hunter_import`, `hunter_search`, `hunter_get`,
-`hunter_win_loss`, `hunter_find_patterns`, `hunter_next_conversation`,
-`hunter_record_facts`, `hunter_report`, `hunter_sql`.
+Rules for a contacted person:
 
-Tools are question-shaped, not record-level. (Attio's MCP package exposes about 45
-record-level tools; Hunter deliberately does the opposite.) No tool writes to a CRM.
+- **Contacted** means the status is one of contacted, replied, interested, accepted_offer, meeting, not_interested, opted_out, lost, or the stage is past `new`. Anyone else, including a bounced address, is not a deal.
+- **Replied** is yes when they wrote back for any reason other than to opt out. Otherwise no.
+- **Meeting** is recorded only for people who replied: yes when the stage is meeting booked, proposal or won.
+- **Outcome** is won when the stage is won; lost when the stage is lost and they had replied; open when they replied and it is undecided. A person who never replied has no sales outcome. A bounce or an opt-out is never a lost deal.
 
-### Statistics
+If Sellbird's tables lack a column Hunter needs, the sync stops with a plain message naming the version it was checked against (0.5.0) and imports nothing.
 
-- Only closed deals (won or lost) are counted in win rates.
-- A group with fewer than five closed deals is labelled "insufficient data" and gets no
-  win rate.
-- Each pattern compares deals with a value against other deals where that field is known.
-  For fact types, "known" means the deal has at least one conversation that has been read.
-- Significance uses Fisher's exact test, two-sided, then the Benjamini-Hochberg correction
-  across every pattern tested.
-- Labels: "strong" (corrected value below 0.05), "preliminary" (uncorrected below 0.05),
-  otherwise "no clear difference".
-- A field filled in for only one outcome (such as "closed lost reason") is shown as a tally
-  and kept out of pattern finding.
-- A field with more than 30 distinct values is skipped, and the skip is reported.
+## Facts
 
-## How it flows
+Hunter cannot read a conversation; the agent does. For each conversation the agent records facts of six types (objection, buying reason, pain, competitor, decision criterion, buyer role), each with a short value and a quote. Hunter stores a fact only if the quote, at least 12 characters, appears word for word in the source text, ignoring case, runs of whitespace and curly-versus-straight quote marks. A person can confirm or reject any fact; rejected facts are kept and never counted.
 
-### The ten-second hook: `hunter try`
+## Analysis
 
-1. Generates the sample company: about 300 invented deals, 60 accounts and about 120 call
-   transcripts on `.example` domains, with a fixed seed.
-2. Imports them into a separate `try` workspace.
-3. Loads pre-extracted facts for the sample calls through the same quote check an agent
-   goes through. The report labels them "pre-extracted for the demo".
-4. Writes the report and opens it in the browser.
+All arithmetic is code. A **goal** names the outcome being explained:
 
-### The report
+| Goal | Counts as yes | Counts as no |
+|---|---|---|
+| `won` (default) | outcome won | outcome lost |
+| `meeting` | booked a meeting | replied without booking |
+| `replied` | replied | contacted, no reply |
 
-- Warm off-white (`#F7F6F4`), black text, serif headlines, the Hunter mark, one HTML file.
-- Top line: closed deals counted, win rate, date range.
-- Patterns: counts with denominators and a label.
-- Objections and other facts: each count opens to the quotes, with deal and file.
-- Data gaps: unlinked conversations, deals with no account, possible duplicate accounts,
-  conversations not yet read, rows skipped on import.
-- Footer: what was measured, what was not, and whether the data is synthetic.
+For a goal, each value of each field is compared with the other deals where that field is known, using Fisher's exact test (two-sided) with Benjamini-Hochberg correction across all comparisons. Labels: `strong` (corrected p below 0.05), `preliminary` (raw p below 0.05), `no clear difference`, `insufficient data` (fewer than 5 decided deals; no rate is shown). A field recorded for only one outcome is tallied, not compared. A field with more than 30 distinct values is skipped and reported. A pattern is a difference in counts, never called a cause.
 
-### The depth: the agent conversation
+## The Sellbird brief
 
-1. Install the plugin in Claude Code; skills and MCP server register together.
-2. "Set up Hunter with my HubSpot export": the agent imports the CSVs and the transcript
-   folder, then shows what it found and the gaps.
-3. The agent reads unread conversations one at a time and records facts with quotes.
-   Hunter refuses any fact whose quote is not in the text and returns the vocabulary in use.
-4. "Why are we losing deals?": the agent calls the pattern tool and answers with counts,
-   labels and quotes, noting limits when the sample is small.
-5. The agent can open any deal's full trail or run read-only SQL.
+A Markdown section built from code, not from a model:
 
-### Control
+- strong patterns only, for each goal, as counts with denominators;
+- the most common buying reasons, objections, pains and competitors (in at least two deals), each with one buyer quote.
 
-Nothing leaves the machine except what the user's own agent reads. Hunter never writes to
-a CRM in this version. A person confirms or rejects facts from the CLI.
+`preview` returns the text, the file it would change and an id derived from the text. `apply` requires that id, so the text written is the text shown; it backs the file up, replaces Hunter's marked section if one exists or appends it, and logs the event. `remove` takes the section out. If there is nothing strong to say, the brief is empty and says why.
+
+Buyer quotes placed in that file are sent to whichever model provider Sellbird uses. The preview says so.
+
+## MCP tools
+
+Fifteen, question-shaped: `hunter_status`, `hunter_ontology`, `hunter_import`, `hunter_add_records`, `hunter_connect_sellbird`, `hunter_search`, `hunter_get`, `hunter_win_loss`, `hunter_find_patterns`, `hunter_next_conversation`, `hunter_record_facts`, `hunter_report`, `hunter_sellbird_brief`, `hunter_demo`, `hunter_sql` (one read-only SELECT).
+
+`hunter_status` returns what is loaded, the gaps, and a plain-language next step, so an agent with no skills loaded can still guide the person.
+
+## Demo
+
+`hunter_demo` switches to a `demo` workspace, builds an invented company (300 deals, 60 accounts, about 120 calls, `.example` domains, fixed seed) with four planted patterns, records its pre-extracted facts through the normal quote check, and writes the report. Everything is labelled synthetic. `hunter_demo` with `stop` returns to the person's own data.
+
+## Report
+
+One self-contained HTML page and a plain-text version with the same numbers: closed deals and win rate, each pattern with counts and bars, what buyers said with expandable quotes, fields tallied but not compared, data gaps, and a footnote on what was and was not measured. Paper background `#F7F6F4`, black ink, serif headlines, the Hunter mark.
+
+## Packaging
+
+- **Claude Desktop extension:** `hunter.mcpb`, manifest version 0.4, server type `uv`. Per the format's specification the host supplies Python and installs dependencies, so the person installs nothing else. This claim comes from the specification and must be tested during the build.
+- **Claude Code plugin:** `.claude-plugin/plugin.json`, a marketplace file, four skills (onboard, read calls, analyze, Sellbird) and the MCP server started with `uv`.
+- **`hunter` command:** kept for developers and tests only. No user-facing instruction mentions a terminal.
+
+## Control and honesty
+
+- Hunter calls no model and no network, and holds no keys.
+- Hunter never sends anything and never writes to a CRM.
+- The only file Hunter writes outside its own folder is Sellbird's knowledge file, and only with an approved preview id.
+- Counts carry denominators. Small groups get no rate. Not measured is not zero: the report lists unread conversations, unlinked files and skipped rows.
+- Sample data is invented and labelled.
+- No "enterprise grade" or "production ready". The README states that no company has used Hunter yet and that the brief's effect on reply rates is unmeasured.
 
 ## Errors
 
-- CSV whose kind cannot be told: stop and name the `--kind` flag. Never guess.
-- Rows with no identity: skipped, counted, shown in the import summary and status.
-- Unlinked conversations: imported, listed as a gap with the header line that links them.
-- Bad quote: that fact is refused with the reason; other facts in the same call still save.
-- No closed deals: the report says so and shows no patterns.
-- Read-only SQL: a connection that cannot write, one statement, a row limit.
+Plain sentences, no tracebacks: an unrecognised CSV names what to do; a missing path says so; a refused fact gives its reason; a refused SQL statement says only one SELECT is allowed; Sellbird not found asks for its folder; a Sellbird schema mismatch imports nothing.
 
 ## Testing
 
-- Unit tests per component (pytest).
-- MCP smoke test over the real stdio protocol.
-- The report opened in a real browser with Playwright: numbers match the analysis; checked
-  at phone and desktop widths.
-- Plugin manifest validated by Claude Code.
-
-## Benchmark
-
-The generator plants known patterns beside fields with no effect. `bench/run.py` runs the
-analysis across many seeds and reports how often planted patterns are found and how often
-an unplanted one is labelled strong. It measures the counting and statistics only, not how
-well an agent reads calls. The README publishes both numbers as measured, with the seed
-count, and says what the benchmark does not cover.
-
-## Claims
-
-The README states what the benchmark measured, that the sample is synthetic, and that no
-company has used Hunter yet. It does not claim conversion lifts, cost savings, "enterprise
-grade" or "production ready".
+- pytest, one file per module, with a temporary `HUNTER_HOME`.
+- Sellbird: a fixture database with the columns Hunter reads, plus one check against a database created by Sellbird's own migration code.
+- The MCP server exercised over stdio.
+- The report opened in a real browser at phone and desktop widths.
+- The plugin manifest validated; the extension file built and its server started the way the host starts it.
+- The benchmark run over 50 invented companies, with results published as measured.
 
 ## Constraints
 
-- Licence: Apache-2.0.
-- Python 3.11 or newer, managed with uv. One runtime dependency: `mcp`.
-- No model calls, no network calls, no telemetry in the engine.
-- Sample data uses invented names on `.example` domains only.
-- Plain language in every user-facing string: no "leverage", no "seamless".
+Apache-2.0. Python 3.11 or newer. One runtime dependency (`mcp`). Company data stays under `HUNTER_HOME`, never in the repository. Plain language throughout.
