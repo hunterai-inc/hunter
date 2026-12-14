@@ -58,7 +58,7 @@ The numbers in that example are illustrative. Yours come from your data.
 
 | What you have | How it gets in | Good for |
 |---|---|---|
-| Export files (CSV) and call or email transcripts | Tell Claude where they are | Any size |
+| Export files (CSV) and call or email transcripts | Tell Claude where they are | Large exports. 20,000 deals imported in about 2 seconds and were analysed in under 1 second on a laptop; nothing larger has been measured. |
 | A connector you already added to Claude, such as HubSpot | Claude pulls the records and passes them to Hunter. Hunter holds no keys. | Hundreds of records |
 | [Sellbird](https://github.com/ethanplusai/sellbird) on the same computer | Hunter reads Sellbird's database, read-only | Everything Sellbird has done |
 
@@ -94,9 +94,9 @@ Everything lives in one SQLite file under `~/.hunter/`, outside any repository. 
 no model of its own and makes no network calls. Your agent does the reading and reasoning on
 the plan you already have; Hunter holds the data, enforces the rules and does the counting.
 
-Claude talks to Hunter through fifteen tools: status, ontology, import, add records, connect
-Sellbird, search, get, win/loss, find patterns, next conversation, record facts, report,
-Sellbird brief, demo, and read-only SQL.
+Claude talks to Hunter through sixteen tools: status, ontology, import, add records, connect
+Sellbird, search, get, win/loss, find patterns, next conversation, record facts, review a
+fact, report, Sellbird brief, demo, and read-only SQL.
 
 ## Honesty
 
@@ -137,6 +137,12 @@ conversations. Full output and caveats: [bench/RESULTS.md](bench/RESULTS.md).
 - Scoring or ranking new prospects.
 - Writing anything back to a CRM.
 - Shared team workspaces.
+- Matching one deal across two sources. A deal that is in both your CRM and Sellbird is
+  counted twice, so load one or the other for the same deals.
+
+Known limits: Hunter compares deals as if each were independent, and does not untangle
+fields that move together. In Sellbird, a deal you mark lost for someone who never replied
+is not counted as a loss, because Sellbird also uses that stage for bounces and opt-outs.
 
 The Claude Desktop extension file is built and its server starts from the unpacked file.
 It has not yet been installed in Claude Desktop by a real user.

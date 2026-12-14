@@ -34,7 +34,8 @@ emailed recently counts as "no reply" until they answer.
 1. Call `hunter_sellbird_brief` (action `preview`).
 2. Show the person the whole text. Tell them: it goes into the knowledge file all of
    Sellbird's agents read; the buyer quotes in it will be sent to the model provider
-   Sellbird uses; Hunter keeps a backup of the file; and it can be removed at any time.
+   Sellbird uses; Hunter saves a copy of the file as it was, in its own folder; and the
+   section can be removed at any time.
 3. Only when they say yes, call it again with action `apply` and that `preview_id`.
 4. If the text comes back empty, explain what is missing: a strong pattern, or something
    buyers said in at least two deals.

@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import random
+from contextlib import closing
 from math import exp
 from pathlib import Path
 
-from . import facts, ingest
+from . import facts, ingest, report, store
 
 INDUSTRIES = ["logistics", "retail", "healthcare", "software", "manufacturing", "education"]
 SIZES = [6, 30, 120, 600, 2400]
@@ -102,7 +104,33 @@ def load(con, folder: str | Path) -> dict:
     }
     refused = 0
     for entry in json.loads((folder / "facts.json").read_text()):
-        row = con.execute("SELECT id FROM object WHERE type='interaction' AND key=?", (f"sample:{entry['file']}",)).fetchone()
+        row = con.execute("SELECT id FROM object WHERE type='interaction' AND key=?", (f"sample:calls/{entry['file']}",)).fetchone()
         refused += len(facts.record(con, row["id"], entry["facts"], actor="demo")["refused"])
     summary["facts_refused"] = refused
     return summary
+
+
+def start_demo() -> dict:
+    """Switch to the demo workspace and fill it with the invented company."""
+    if os.environ.get("HUNTER_WORKSPACE"):
+        raise ValueError(
+            "The demo cannot start while HUNTER_WORKSPACE is set, because the invented company would be loaded "
+            "into that workspace."
+        )
+    store.set_active("demo")
+    folder = store.workspace_dir() / "sample"
+    generate(folder)
+    with closing(store.connect()) as con:
+        summary = load(con, folder)
+        paths = report.write(con)
+    return {
+        "workspace": "demo", "deals": summary["deals"]["rows"], "accounts": summary["accounts"]["rows"],
+        "calls": summary["calls"]["files"], "report": paths["html"], "summary": paths["summary"],
+        "note": "This company is invented; nothing in it is real. Call hunter_demo with action stop before loading real data.",
+    }
+
+
+def stop_demo() -> dict:
+    """Return to the person's own data. The demo workspace is kept, apart from theirs."""
+    store.set_active("default")
+    return {"workspace": "default", "note": "The demo is off. Hunter is back on the person's own data."}

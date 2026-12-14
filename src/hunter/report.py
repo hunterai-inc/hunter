@@ -83,7 +83,7 @@ def gap_lines(status: dict) -> list[str]:
         names = ", ".join(gaps["conversations_not_linked"][:5])
         lines.append(
             f"{len(gaps['conversations_not_linked'])} conversations are not linked to a deal or account ({names}). "
-            "Add a first line such as 'deal: the deal name' to link one."
+            "Tell your assistant which deal each one belongs to, and it can link them."
         )
     if gaps["deals_without_account"]:
         lines.append(f"{gaps['deals_without_account']} deals have no account.")

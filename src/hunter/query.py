@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 
 from . import facts, store
 
@@ -45,12 +46,17 @@ def status(con) -> dict:
         "facts": {r["status"]: r["n"] for r in con.execute("SELECT status, COUNT(*) n FROM fact GROUP BY status")},
         "sources": sources,
         "gaps": gaps,
-        "next": _next(objects, gaps),
+        "next": _next(objects, gaps, any(s["source"] == "sample" for s in sources)),
     }
 
 
-def _next(objects: dict, gaps: dict) -> str:
+def _next(objects: dict, gaps: dict, demo: bool = False) -> str:
     """One plain sentence on what to do next, for an agent that has no skill loaded."""
+    if demo:
+        return (
+            "The demo is on: this company is invented. Explore it with hunter_find_patterns and hunter_report. "
+            "Before loading real data, turn it off with hunter_demo (action stop)."
+        )
     if not objects.get("deal"):
         return (
             "No deals are loaded. Import exports with hunter_import, pass records from a connector with "
@@ -110,16 +116,22 @@ def _select_only(action, *_):
     return sqlite3.SQLITE_OK if action in READ_ONLY else sqlite3.SQLITE_DENY
 
 
-def sql(statement: str, limit: int = 200, workspace: str | None = None) -> dict:
-    """Run one SELECT on a connection that cannot write."""
+def sql(statement: str, limit: int = 200, workspace: str | None = None, seconds: float = 5.0) -> dict:
+    """Run one SELECT on a connection that cannot write. At most 1,000 rows, and stopped after a few seconds."""
+    limit = max(1, min(int(limit), 1000))
     con = store.connect_readonly(workspace)
     con.set_authorizer(_select_only)
+    deadline = time.monotonic() + seconds
+    con.set_progress_handler(lambda: time.monotonic() > deadline, 10_000)
     try:
         cursor = con.execute(statement)
         rows = cursor.fetchmany(limit + 1)
         columns = [c[0] for c in cursor.description or []]
     except (sqlite3.Error, sqlite3.Warning) as error:
+        if time.monotonic() > deadline:
+            raise ValueError(f"The query took too long (over {seconds:g} seconds) and was stopped. Narrow it down.") from error
         raise ValueError(f"Query refused: {error}. Only a single SELECT is allowed.") from error
     finally:
         con.close()
-    return {"columns": columns, "rows": [list(r) for r in rows[:limit]], "truncated": len(rows) > limit}
+    plain = lambda value: value.hex() if isinstance(value, bytes) else value
+    return {"columns": columns, "rows": [[plain(v) for v in r] for r in rows[:limit]], "truncated": len(rows) > limit}

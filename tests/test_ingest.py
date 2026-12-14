@@ -81,7 +81,7 @@ def test_free_mail_contacts_do_not_create_accounts(con, tmp_path):
 
 
 def test_unrecognised_csv_stops_with_an_instruction(con, tmp_path):
-    with pytest.raises(ValueError, match="--kind"):
+    with pytest.raises(ValueError, match="kind set to"):
         ingest.import_csv(con, write_csv(tmp_path / "mystery.csv", [{"foo": "1", "bar": "2"}]))
 
 
@@ -109,7 +109,7 @@ def test_conversations_link_to_deals_and_report_unlinked(world):
 
 
 def test_a_speaker_label_is_not_a_header(world):
-    payload = world.execute("SELECT payload FROM source_record WHERE source_id='b.txt'").fetchone()["payload"]
+    payload = world.execute("SELECT payload FROM source_record WHERE source_id='calls/b.txt'").fetchone()["payload"]
     assert json.loads(payload) == {}
 
 

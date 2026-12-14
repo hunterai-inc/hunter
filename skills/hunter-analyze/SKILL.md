@@ -19,6 +19,8 @@ Every number you give must come from a Hunter tool. Do not count or estimate you
    and quote the facts it returns, with the file each came from.
 5. For anything the tools do not cover, use `hunter_sql` with one SELECT.
 6. For a shareable version, call `hunter_report` and give the person the path.
+7. If the person says a fact is wrong, or confirms one, call `hunter_review_fact` with its id
+   (from `hunter_get`). A rejected fact is kept and never counted.
 
 How to report a pattern:
 

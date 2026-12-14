@@ -1,7 +1,7 @@
 {
   "name": "hunter",
   "version": "0.1.0",
-  "description": "The open-source Palantir for revenue. Plug in your CRM, calls and Sellbird, then ask why you win, why you lose and who replies. Every answer comes with counts and real buyer quotes.",
+  "description": "The open-source Palantir for revenue. Plug in your CRM, calls and Sellbird, then ask why you win, why you lose and who replies. Answers come as counts, and every fact about what buyers said carries their own words.",
   "author": { "name": "Hunter AI" },
   "license": "Apache-2.0"
 }

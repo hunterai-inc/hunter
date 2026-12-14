@@ -9,7 +9,7 @@ made (Benjamini-Hochberg). A pattern is a difference in counts, not a cause.
 from __future__ import annotations
 
 import json
-from math import comb
+from math import exp, lgamma
 
 from .facts import read_ids
 from .store import ontology
@@ -94,13 +94,15 @@ def deals(con, goal: str = "won") -> list[dict]:
 def fisher_exact(a: int, b: int, c: int, d: int) -> float:
     """Two-sided Fisher's exact test for the table [[a, b], [c, d]]."""
     row1, row2, col1, n = a + b, c + d, a + c, a + b + c + d
+    log_comb = lambda total, k: lgamma(total + 1) - lgamma(k + 1) - lgamma(total - k + 1)
+    all_tables = log_comb(n, col1)
 
-    def prob(x: int) -> float:
-        return comb(row1, x) * comb(row2, col1 - x) / comb(n, col1)
+    def prob(x: int) -> float:  # in logarithms, so thousands of deals stay fast
+        return exp(log_comb(row1, x) + log_comb(row2, col1 - x) - all_tables)
 
     observed = prob(a)
     lo, hi = max(0, col1 - row2), min(row1, col1)
-    return min(1.0, sum(p for x in range(lo, hi + 1) if (p := prob(x)) <= observed * (1 + 1e-9)))
+    return min(1.0, sum(p for x in range(lo, hi + 1) if (p := prob(x)) <= observed * (1 + 1e-7)))
 
 
 def benjamini_hochberg(pvalues: list[float]) -> list[float]:

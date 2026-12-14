@@ -21,7 +21,7 @@ def _flat(text: str) -> str:
 
 
 def normalise_value(value) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", str(value).lower()))
+    return " ".join(re.findall(r"[^\W_]+", str(value).lower()))
 
 
 def vocabulary(con) -> dict[str, list[str]]:
@@ -37,8 +37,13 @@ def vocabulary(con) -> dict[str, list[str]]:
 
 
 def read_ids(con) -> set[int]:
-    rows = con.execute("SELECT payload FROM event WHERE type='interaction_read'")
-    return {json.loads(row["payload"])["interaction_id"] for row in rows}
+    """Conversations that have been read, and have not changed since."""
+    done: set[int] = set()
+    rows = con.execute("SELECT type, payload FROM event WHERE type IN ('interaction_read', 'interaction_changed') ORDER BY id")
+    for row in rows:
+        interaction = json.loads(row["payload"])["interaction_id"]
+        done.add(interaction) if row["type"] == "interaction_read" else done.discard(interaction)
+    return done
 
 
 def unread(con) -> list:

@@ -5,7 +5,9 @@ Every tool reads or writes only the local workspace. None calls a model, the net
 
 from __future__ import annotations
 
+import csv
 import functools
+import sqlite3
 from contextlib import closing
 
 from mcp.server.mcpserver import MCPServer
@@ -28,17 +30,26 @@ server = MCPServer(
 )
 
 
-def tool(fn):
-    """Register a tool. A ValueError carries a message written for the person, so it is sent to the client."""
+ORDINARY = (sqlite3.Error, OSError, TypeError, KeyError, IndexError, csv.Error)
+
+
+def plain_errors(fn):
+    """Turn a failure into a sentence the person can read. The client is shown only a ToolError's message."""
 
     @functools.wraps(fn)
     def run(*args, **kwargs):
         try:
             return fn(*args, **kwargs)
-        except ValueError as error:
+        except ValueError as error:  # raised on purpose, with a message written for the person
             raise ToolError(str(error)) from error
+        except ORDINARY as error:
+            raise ToolError(f"Hunter could not finish that ({type(error).__name__}: {error}).") from error
 
-    return server.tool()(run)
+    return run
+
+
+def tool(fn):
+    return server.tool()(plain_errors(fn))
 
 
 @tool
@@ -175,23 +186,24 @@ def hunter_sellbird_brief(action: str = "preview", preview_id: str = "", path: s
 
 @tool
 def hunter_demo(action: str = "start") -> dict:
-    """Show Hunter on an invented company. start switches to the demo; stop returns to the person's own data."""
-    if action == "stop":
-        store.set_active("default")
-        return {"workspace": "default", "note": "The demo is off. Hunter is back on the person's own data."}
-    if action != "start":
+    """Show Hunter on an invented company. start switches to the demo; stop returns to the person's own data.
+
+    While the demo is on, Hunter refuses real imports, Sellbird and the brief, so the two never mix.
+    """
+    if action not in ("start", "stop"):
         raise ValueError("action must be start or stop.")
-    store.set_active("demo")
-    folder = store.workspace_dir() / "sample"
-    sample.generate(folder)
+    return sample.start_demo() if action == "start" else sample.stop_demo()
+
+
+@tool
+def hunter_review_fact(fact_id: int, verdict: str) -> dict:
+    """Confirm or reject one fact when the person says it is right or wrong. verdict is confirmed or rejected.
+
+    A rejected fact stays in the record and is never counted. Fact ids are listed by hunter_get.
+    """
     with closing(store.connect()) as con:
-        summary = sample.load(con, folder)
-        paths = report.write(con)
-    return {
-        "workspace": "demo", "deals": summary["deals"]["rows"], "accounts": summary["accounts"]["rows"],
-        "calls": summary["calls"]["files"], "report": paths["html"], "summary": paths["summary"],
-        "note": "This company is invented; nothing in it is real. Call hunter_demo with action stop before loading real data.",
-    }
+        fact_store.review(con, fact_id, verdict)
+    return {"fact_id": fact_id, "status": verdict}
 
 
 def main() -> None:

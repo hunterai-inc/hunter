@@ -21,20 +21,20 @@ SYNONYMS = {
     "deal": {
         "_id": ["record id", "deal id", "id", "hs_object_id", "opportunity id"],
         "name": ["deal name", "dealname", "name", "opportunity name", "opportunity"],
-        "stage": ["deal stage", "dealstage", "stage", "status"],
+        "stage": ["deal stage", "dealstage", "stage", "status", "stagename"],
         "amount": ["amount", "deal amount", "value", "acv", "amount in company currency"],
         "close_date": ["close date", "closedate", "closed date"],
-        "create_date": ["create date", "createdate", "created date", "created"],
+        "create_date": ["create date", "createdate", "created date", "created", "createddate"],
         "owner": ["deal owner", "owner", "hubspot_owner_id", "rep"],
         "lead_source": ["original source", "lead source", "source", "deal source", "original traffic source"],
         "lost_reason": ["closed lost reason", "closed_lost_reason", "lost reason", "loss reason"],
         "won_reason": ["closed won reason", "closed_won_reason", "won reason"],
         "account_name": ["associated company", "associated company (primary)", "company", "account", "company name", "account name"],
         "account_domain": ["company domain", "company domain name", "domain", "website"],
-        "account_id": ["associated company id", "company id", "account id"],
+        "account_id": ["associated company id", "company id", "account id", "accountid"],
         "contact_email": ["associated contact email", "contact email", "email"],
-        "is_closed_won": ["hs_is_closed_won", "is closed won"],
-        "is_closed": ["hs_is_closed", "is closed"],
+        "is_closed_won": ["hs_is_closed_won", "is closed won", "iswon"],
+        "is_closed": ["hs_is_closed", "is closed", "isclosed"],
     },
     "account": {
         "_id": ["record id", "company id", "id", "hs_object_id", "account id"],
@@ -60,22 +60,33 @@ SYNONYMS = {
 DATE_FORMATS = ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%m/%d/%Y", "%d/%m/%Y", "%m/%d/%y", "%b %d, %Y")
 COMPANY_SUFFIX = re.compile(r"\b(inc|llc|ltd|limited|corp|corporation|co|gmbh|plc|sa|bv|pty)\b\.?", re.I)
 FREE_MAIL = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "proton.me", "aol.com"}
+# Hosts many companies share. A page on one of them does not identify a company.
+SHARED_HOSTS = FREE_MAIL | {
+    "facebook.com", "linkedin.com", "instagram.com", "twitter.com", "x.com", "youtube.com", "tiktok.com",
+    "linktr.ee", "yelp.com", "google.com",
+}
+INTERNAL = {"account_name", "account_domain", "account_id", "contact_email"}
+DEMO_ON = (
+    "The demo is on, and its company is invented. Turn the demo off (hunter_demo with action stop) "
+    "before loading or sending real data."
+)
 
 
 def slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", str(text).lower()).strip("_")
+    return re.sub(r"[\W_]+", "_", str(text).lower()).strip("_")
 
 
 def norm_domain(value: str | None) -> str:
     if not value:
         return ""
-    value = re.sub(r"^[a-z]+://", "", value.strip().lower())
+    value = re.sub(r"^[a-z]+://", "", str(value).strip().lower())
     value = value.split("/")[0].split("@")[-1]
-    return re.sub(r"^www\.", "", value) if "." in value else ""
+    value = re.sub(r"^www\.", "", value) if "." in value else ""
+    return "" if value in SHARED_HOSTS else value
 
 
 def norm_name(value: str | None) -> str:
-    return slug(COMPANY_SUFFIX.sub("", value or ""))
+    return slug(COMPANY_SUFFIX.sub("", str(value or "")))
 
 
 def parse_date(value) -> str | None:
@@ -182,6 +193,66 @@ def add_link(con, type_, from_id, to_id, src_id) -> None:
     )
 
 
+def alias_deal(con, alias: str, deal: int) -> None:
+    """Point a record id or a name at a deal. One that two deals share is marked, so nothing links by it."""
+    owner = find_alias(con, "deal", alias)
+    if owner and owner != deal:
+        add_alias(con, "deal", f"shared:{alias}", deal)
+    add_alias(con, "deal", alias, deal)
+
+
+def find_deal(con, source: str, ref: str) -> tuple[int | None, bool]:
+    """The deal a conversation names, by record id or by name. Returns (deal, whether the name is ambiguous)."""
+    exact = find_alias(con, "deal", f"id:{source}:{ref}")
+    if exact:
+        return exact, False
+    for alias in (f"id:{ref}", f"n:{slug(ref)}"):
+        if find_alias(con, "deal", f"shared:{alias}"):
+            return None, True
+        found = find_alias(con, "deal", alias)
+        if found:
+            return found, False
+    return None, False
+
+
+def clear_props(con, type_: str, key: str, names) -> None:
+    """Remove properties that no longer apply. An import never clears a property on its own."""
+    row = con.execute("SELECT id, props, prop_source FROM object WHERE type=? AND key=?", (type_, key)).fetchone()
+    if not row:
+        return
+    props, sources = json.loads(row["props"]), json.loads(row["prop_source"])
+    if not any(name in props for name in names):
+        return
+    for name in names:
+        props.pop(name, None), sources.pop(name, None)
+    con.execute("UPDATE object SET props=?, prop_source=?, updated_at=? WHERE id=?", (json.dumps(props), json.dumps(sources), now(), row["id"]))
+
+
+def remove_object(con, type_: str, key: str) -> bool:
+    """Take an object out, with its links, aliases and facts, and its source record so it can come back later."""
+    row = con.execute("SELECT id, prop_source FROM object WHERE type=? AND key=?", (type_, key)).fetchone()
+    if not row:
+        return False
+    con.execute("DELETE FROM link WHERE from_id=? OR to_id=?", (row["id"], row["id"]))
+    con.execute("DELETE FROM alias WHERE object_id=?", (row["id"],))
+    con.execute("DELETE FROM fact WHERE object_id=?", (row["id"],))
+    con.execute("DELETE FROM object WHERE id=?", (row["id"],))
+    for src_id in set(json.loads(row["prop_source"]).values()):
+        con.execute(
+            "DELETE FROM source_record WHERE id=? AND kind=? AND NOT EXISTS (SELECT 1 FROM link WHERE source_record_id=?)"
+            " AND NOT EXISTS (SELECT 1 FROM fact WHERE source_record_id=?)",
+            (src_id, type_, src_id, src_id),
+        )
+    log(con, "object_removed", "hunter", type=type_, key=key)
+    return True
+
+
+def refuse_in_demo(con) -> None:
+    """Real data must not mix with the invented company."""
+    if con.execute("SELECT 1 FROM source_record WHERE source='sample' LIMIT 1").fetchone():
+        raise ValueError(DEMO_ON)
+
+
 def resolve_account(con, src_id, source, name=None, domain=None, ref=None, props=None) -> int | None:
     """Find the account a row refers to, or create it.
 
@@ -209,7 +280,10 @@ def resolve_account(con, src_id, source, name=None, domain=None, ref=None, props
         row = con.execute("SELECT key, name FROM object WHERE id=?", (found,)).fetchone()
         upsert_object(con, "account", row["key"], name or row["name"], values, src_id)
         if domain and row["key"].startswith("name:"):
-            con.execute("UPDATE object SET key=? WHERE id=?", (domain, found))
+            if con.execute("SELECT 1 FROM object WHERE type='account' AND key=?", (domain,)).fetchone():
+                log(con, "possible_duplicate", "hunter", name=name or row["name"], domains=[domain])
+            else:
+                con.execute("UPDATE object SET key=? WHERE id=?", (domain, found))
     else:
         key = domain or (f"name:{name_key}" if name_key else f"id:{source}:{ref}")
         found = upsert_object(con, "account", key, name or domain or str(ref), values, src_id)
@@ -222,6 +296,7 @@ def resolve_account(con, src_id, source, name=None, domain=None, ref=None, props
 def import_rows(con: sqlite3.Connection, kind: str, rows: list[dict], source: str) -> dict:
     """Import rows whose keys are already Hunter's property names (see SYNONYMS)."""
     counts = {"rows": 0, "new_or_changed": 0, "skipped_no_identity": 0}
+    seen: dict[str, int] = {}
     for row in rows:
         row = {k: (v.strip() if isinstance(v, str) else v) for k, v in row.items()}
         counts["rows"] += 1
@@ -231,11 +306,14 @@ def import_rows(con: sqlite3.Connection, kind: str, rows: list[dict], source: st
         if not ident:
             counts["skipped_no_identity"] += 1
             continue
+        if kind == "deal" and not row.get("_id"):  # two deals with one name and no id are two deals
+            seen[ident] = seen.get(ident, 0) + 1
+            ident = ident if seen[ident] == 1 else f"{ident}#{seen[ident]}"
         src_id, changed = put_source(con, source, kind, ident, row, source_ts=parse_date(row.get("close_date") or row.get("create_date")))
         if not changed:
             continue
         counts["new_or_changed"] += 1
-        props = {k: v for k, v in row.items() if not k.startswith("_") and not k.startswith("account_") and k != "contact_email"}
+        props = {k: v for k, v in row.items() if not k.startswith("_") and k not in INTERNAL}
         if kind == "account":
             props["employees"] = parse_number(row.get("employees"))
             props["revenue"] = parse_number(row.get("revenue"))
@@ -251,18 +329,19 @@ def import_rows(con: sqlite3.Connection, kind: str, rows: list[dict], source: st
             )
             props.pop("is_closed", None), props.pop("is_closed_won", None)
             deal = upsert_object(con, "deal", f"{source}:{ident}", row.get("name") or str(ident), props, src_id)
-            add_alias(con, "deal", f"id:{ident}", deal)
-            if row.get("name"):
-                add_alias(con, "deal", f"n:{slug(row['name'])}", deal)
+            add_alias(con, "deal", f"id:{source}:{ident}", deal)
+            alias_deal(con, f"id:{ident}", deal)
+            if slug(row.get("name") or ""):
+                alias_deal(con, f"n:{slug(row['name'])}", deal)
             if account:
                 add_link(con, "deal_account", deal, account, src_id)
-            email = (row.get("contact_email") or "").lower()
+            email = str(row.get("contact_email") or "").lower()
             if "@" in email:
                 known = con.execute("SELECT name FROM object WHERE type='contact' AND key=?", (email,)).fetchone()
                 contact = upsert_object(con, "contact", email, known["name"] if known else email, {"email": email}, src_id)
                 add_link(con, "deal_contact", deal, contact, src_id)
         elif kind == "contact":
-            email = (row.get("email") or "").lower()
+            email = str(row.get("email") or "").lower()
             if "@" not in email:
                 counts["skipped_no_identity"] += 1
                 continue
@@ -314,10 +393,12 @@ def import_csv(con, path: str | Path, kind: str | None = None, source: str | Non
         kind = kind or detect_kind(reader.fieldnames or [])
         if kind not in SYNONYMS:
             raise ValueError(
-                f"Could not tell whether {path.name} holds deals, accounts or contacts. Pass --kind deal, account or contact."
+                f"Could not tell whether {path.name} holds deals, accounts or contacts. "
+                "Import it again with kind set to deal, account or contact."
             )
         rows = [map_row(kind, raw) for raw in reader]
-    return {"file": path.name, "kind": kind, **import_rows(con, kind, rows, source or f"csv:{path.stem}")}
+    # The source does not depend on the file name, so next month's export updates the same deals.
+    return {"file": path.name, "kind": kind, **import_rows(con, kind, rows, source or "csv")}
 
 
 # --- conversations ------------------------------------------------------------------
@@ -330,19 +411,27 @@ def add_interaction(con, source: str, source_id: str, name: str, text: str, meta
     """Store one conversation and link it to its deal or account.
 
     meta may name a deal (its name or record id), an account (its domain), a date, a type and a title.
+    Linking is tried on every import, so a conversation imported before its deal links once the deal exists.
     """
     src_id, changed = put_source(con, source, "interaction", source_id, meta, text=text, source_ts=parse_date(meta.get("date")))
-    if not changed:
-        return {"changed": False, "deal": False, "linked": False}
-    props = {"type": meta.get("type", "conversation"), "date": parse_date(meta.get("date")), "file": source_id}
-    interaction = upsert_object(con, "interaction", f"{source}:{source_id}", meta.get("title") or name, props, src_id)
-    deal = meta.get("deal") and (find_alias(con, "deal", f"id:{meta['deal']}") or find_alias(con, "deal", f"n:{slug(meta['deal'])}"))
+    key = f"{source}:{source_id}"
+    existing = con.execute("SELECT id FROM object WHERE type='interaction' AND key=?", (key,)).fetchone()
+    if changed or not existing:
+        props = {"type": meta.get("type", "conversation"), "date": parse_date(meta.get("date")), "file": source_id}
+        interaction = upsert_object(con, "interaction", key, meta.get("title") or name, props, src_id)
+        if existing:  # its text changed, so it is unread again
+            log(con, "interaction_changed", "hunter", interaction_id=interaction)
+    else:
+        interaction = existing["id"]
+    deal, ambiguous = find_deal(con, source, str(meta["deal"])) if meta.get("deal") else (None, False)
     if deal:
+        con.execute("DELETE FROM link WHERE type='interaction_deal' AND from_id=? AND to_id!=?", (interaction, deal))
         add_link(con, "interaction_deal", interaction, deal, src_id)
+        con.execute("UPDATE OR IGNORE fact SET object_id=? WHERE source_record_id=?", (deal, src_id))
     account = meta.get("account") and resolve_account(con, src_id, source, None, meta["account"])
     if account:
         add_link(con, "interaction_account", interaction, account, src_id)
-    return {"changed": True, "deal": bool(deal), "linked": bool(deal or account)}
+    return {"changed": changed, "deal": bool(deal), "linked": bool(deal or account), "ambiguous": ambiguous}
 
 
 def import_conversations(con, folder: str | Path, source: str = "files") -> dict:
@@ -353,23 +442,25 @@ def import_conversations(con, folder: str | Path, source: str = "files") -> dict
         account: acme.example
         date: 2026-10-12
         type: call
+    A file is known by its folder and name, so two files called notes.md in different folders stay apart.
     """
-    counts = {"files": 0, "new_or_changed": 0, "linked_to_deal": 0, "unlinked": 0}
+    counts = {"files": 0, "new_or_changed": 0, "linked_to_deal": 0, "unlinked": 0, "ambiguous_deal": 0}
     for path in sorted(Path(folder).rglob("*")):
         if path.suffix.lower() not in (".md", ".txt") or not path.is_file():
             continue
         counts["files"] += 1
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
         meta = {}
         for line in text.splitlines()[:8]:
             match = HEADER_LINE.match(line.strip())
             if not match or match.group(1).lower() not in HEADER_KEYS:
                 break
             meta[match.group(1).lower()] = match.group(2).strip()
-        added = add_interaction(con, source, path.name, path.stem, text, meta)
+        added = add_interaction(con, source, f"{path.parent.name}/{path.name}", path.stem, text, meta)
         counts["new_or_changed"] += int(added["changed"])
         counts["linked_to_deal"] += int(added["deal"])
-        counts["unlinked"] += int(added["changed"] and not added["linked"])
+        counts["unlinked"] += int(not added["linked"])
+        counts["ambiguous_deal"] += int(added["ambiguous"])
     log(con, "import", "hunter", source=source, kind="interaction", **counts)
     con.commit()
     return counts
@@ -383,6 +474,7 @@ MAX_RECORDS = 200
 
 def import_path(con, path: str | Path, kind: str | None = None) -> dict:
     """Import one CSV, or a folder of CSV exports and conversation files."""
+    refuse_in_demo(con)
     path = Path(path).expanduser()
     if not path.exists():
         raise ValueError(f"Nothing found at {path}.")
@@ -398,7 +490,7 @@ def import_path(con, path: str | Path, kind: str | None = None) -> dict:
             found.append((KIND_ORDER[detected], file, detected))
         else:
             not_imported.append(
-                {"file": file.name, "reason": "Could not tell what it holds. Import it alone with --kind deal, account or contact."}
+                {"file": file.name, "reason": "Could not tell what it holds. Import it alone with kind set to deal, account or contact."}
             )
     imported = [import_csv(con, file, detected) for _, file, detected in sorted(found)]
     has_text = any(p.suffix.lower() in (".md", ".txt") for p in path.rglob("*") if p.is_file())
@@ -415,8 +507,17 @@ def import_records(con, kind: str, records: list[dict], source: str = "agent") -
         raise ValueError("kind must be deal, account or contact.")
     if len(records) > MAX_RECORDS:
         raise ValueError(f"Send at most {MAX_RECORDS} records per call, and the rest in further calls.")
-    plain = lambda value: value if isinstance(value, (str, int, float)) or value is None else json.dumps(value, default=str)
-    rows = [map_row(kind, {str(key): plain(value) for key, value in record.items()}) for record in records]
+    refuse_in_demo(con)
+    plain = lambda v: v if v is None or isinstance(v, str) else json.dumps(v, default=str) if isinstance(v, (list, dict)) else str(v)
+    # HubSpot's API nests a record's fields under "properties".
+    flat = [{**r, **r["properties"]} if isinstance(r.get("properties"), dict) else r for r in records]
+    rows = [map_row(kind, {str(key): plain(value) for key, value in record.items() if key != "properties"}) for record in flat]
     counts = import_rows(con, kind, rows, source)
     total = con.execute("SELECT COUNT(*) FROM source_record WHERE source=? AND kind=?", (source, kind)).fetchone()[0]
-    return {"kind": kind, "source": source, **counts, "total_from_this_source": total}
+    result = {"kind": kind, "source": source, **counts, "total_from_this_source": total}
+    if kind == "deal" and rows and not any(k in row for row in rows for k in ("stage", "is_closed", "is_closed_won", "outcome")):
+        result["warning"] = (
+            "No record had a stage or a closed flag, so every deal counts as open. "
+            "Check the field names the connector returned."
+        )
+    return result

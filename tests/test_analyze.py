@@ -77,7 +77,7 @@ def test_fact_patterns_compare_only_deals_whose_calls_were_read(forty, tmp_path)
         (calls / f"c{i}.md").write_text(f"deal: D{i}\n\n{said}\n")
     ingest.import_conversations(forty, calls)
     for i in list(range(6)) + list(range(22, 28)):
-        interaction = forty.execute("SELECT id FROM object WHERE key=?", (f"files:c{i}.md",)).fetchone()["id"]
+        interaction = forty.execute("SELECT id FROM object WHERE key=?", (f"files:calls/c{i}.md",)).fetchone()["id"]
         items = [{"type": "objection", "value": "implementation complexity", "quote": COMPLEX}] if i >= 22 else []
         facts.record(forty, interaction, items)
     found = {(p["dimension"], p["value"]): p for p in analyze.patterns(forty)["patterns"]}
@@ -100,11 +100,11 @@ def test_no_closed_deals_gives_a_note_and_no_patterns(con):
 
 
 def test_fact_tallies_count_deals_once_and_carry_quotes(world):
-    interaction = world.execute("SELECT id FROM object WHERE key='files:a.md'").fetchone()["id"]
+    interaction = world.execute("SELECT id FROM object WHERE key='files:calls/a.md'").fetchone()["id"]
     facts.record(world, interaction, [{"type": "objection", "value": "complexity", "quote": COMPLEX}])
     tally = analyze.fact_tallies(world)["objection"][0]
     assert (tally["value"], tally["won"], tally["lost"]) == ("complexity", 1, 0)
-    assert tally["quotes"] == [{"quote": COMPLEX, "deal": "Acme expansion", "file": "a.md", "outcome": "won"}]
+    assert tally["quotes"] == [{"quote": COMPLEX, "deal": "Acme expansion", "file": "calls/a.md", "outcome": "won"}]
 
 
 @pytest.fixture

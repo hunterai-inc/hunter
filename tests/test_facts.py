@@ -5,7 +5,7 @@ from hunter import facts
 
 
 def interaction(con, file):
-    return con.execute("SELECT id FROM object WHERE key=?", (f"files:{file}",)).fetchone()["id"]
+    return con.execute("SELECT id FROM object WHERE key=?", (f"files:calls/{file}",)).fetchone()["id"]
 
 
 def test_next_conversation_hands_over_text_and_fact_types(world):

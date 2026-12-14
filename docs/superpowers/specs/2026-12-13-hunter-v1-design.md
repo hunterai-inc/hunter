@@ -107,7 +107,7 @@ Buyer quotes placed in that file are sent to whichever model provider Sellbird u
 
 ## MCP tools
 
-Fifteen, question-shaped: `hunter_status`, `hunter_ontology`, `hunter_import`, `hunter_add_records`, `hunter_connect_sellbird`, `hunter_search`, `hunter_get`, `hunter_win_loss`, `hunter_find_patterns`, `hunter_next_conversation`, `hunter_record_facts`, `hunter_report`, `hunter_sellbird_brief`, `hunter_demo`, `hunter_sql` (one read-only SELECT).
+Sixteen, question-shaped: `hunter_status`, `hunter_ontology`, `hunter_import`, `hunter_add_records`, `hunter_connect_sellbird`, `hunter_search`, `hunter_get`, `hunter_win_loss`, `hunter_find_patterns`, `hunter_next_conversation`, `hunter_record_facts`, `hunter_report`, `hunter_sellbird_brief`, `hunter_demo`, `hunter_review_fact` (a person confirms or rejects one fact; added after review, because the design promised review and had no tool for it), `hunter_sql` (one read-only SELECT, at most 1,000 rows, stopped after five seconds).
 
 `hunter_status` returns what is loaded, the gaps, and a plain-language next step, so an agent with no skills loaded can still guide the person.
 

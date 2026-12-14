@@ -22,14 +22,14 @@ def test_search_filters_by_text_and_type(world):
 
 
 def test_get_shows_properties_with_sources_links_and_facts(world):
-    interaction = world.execute("SELECT id FROM object WHERE key='files:a.md'").fetchone()["id"]
+    interaction = world.execute("SELECT id FROM object WHERE key='files:calls/a.md'").fetchone()["id"]
     facts.record(world, interaction, [{"type": "objection", "value": "complexity", "quote": COMPLEX}])
     deal_id = query.search(world, "acme", "deal")[0]["id"]
     deal = query.get(world, deal_id)
     outcome = next(p for p in deal["properties"] if p["name"] == "outcome")
-    assert outcome["value"] == "won" and outcome["source"]["source"] == "csv:deals"
+    assert outcome["value"] == "won" and outcome["source"]["source"] == "csv"
     assert {(l["relation"], l["type"]) for l in deal["links"]} == {("deal_account", "account"), ("interaction_deal", "interaction")}
-    assert deal["facts"][0]["quote"] == COMPLEX and deal["facts"][0]["file"] == "a.md"
+    assert deal["facts"][0]["quote"] == COMPLEX and deal["facts"][0]["file"] == "calls/a.md"
     assert COMPLEX in query.get(world, interaction)["text"]
 
 

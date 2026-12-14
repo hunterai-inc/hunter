@@ -11,11 +11,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
+import tempfile
 from pathlib import Path
 
 from . import analyze, ingest
-from .store import log
+from .store import log, workspace_dir
 
 CHECKED_VERSION = "0.5.0"
 NEEDS = {
@@ -52,9 +54,17 @@ def find_home(path: str | Path | None = None) -> Path:
     raise ValueError(NOT_FOUND)
 
 
-def _open(home: Path) -> sqlite3.Connection:
-    """A read-only connection, refused if a table lacks a column Hunter reads."""
-    src = sqlite3.connect(f"{(home / 'data' / 'sellbird.db').resolve().as_uri()}?mode=ro", uri=True)
+def _open(home: Path, scratch: Path) -> sqlite3.Connection:
+    """A read-only connection to a private copy, refused if a table lacks a column Hunter reads.
+
+    Sellbird's database keeps a write-ahead log, and opening it in place would leave helper files in
+    Sellbird's folder. Reading a copy leaves that folder exactly as it was.
+    """
+    db = home / "data" / "sellbird.db"
+    for file in (db, db.with_name(db.name + "-wal")):
+        if file.exists():
+            shutil.copy2(file, scratch / file.name)
+    src = sqlite3.connect(f"{(scratch / db.name).resolve().as_uri()}?mode=ro", uri=True)
     src.row_factory = sqlite3.Row
     for table, wanted in NEEDS.items():
         have = {row["name"] for row in src.execute(f"PRAGMA table_info({table})")}
@@ -83,24 +93,27 @@ def _from_buyer(messages: list[dict]) -> bool:
 
 def sync(con, path: str | Path | None = None) -> dict:
     """Read Sellbird's companies, people, reply threads and signals into Hunter. Safe to repeat."""
+    ingest.refuse_in_demo(con)
     home = find_home(path)
-    src = _open(home)
-    try:
-        companies = [dict(r) for r in src.execute("SELECT * FROM companies")]
-        people = [dict(r) for r in src.execute("SELECT * FROM prospects")]
-        threads = [dict(r) for r in src.execute("SELECT * FROM conversations")]
-        signals: dict[str, dict] = {}
-        observed = src.execute(
-            "SELECT company_id, signal_code, value_num, value_text FROM observations"
-            " WHERE company_id != '' ORDER BY observed_at"
-        )
-        for r in observed:  # the latest observation of each signal wins; Sellbird records a "no" as zero
-            present = r["value_num"] != 0 and (r["value_num"] is not None or bool((r["value_text"] or "").strip()))
-            signals.setdefault(r["company_id"], {})[f"signal_{ingest.slug(r['signal_code'])}"] = "yes" if present else "no"
-    except sqlite3.Error as error:
-        raise ValueError(f"Could not read Sellbird's database: {error}. Nothing was imported.") from error
-    finally:
-        src.close()
+    signals: dict[str, dict] = {}
+    with tempfile.TemporaryDirectory() as scratch:
+        try:
+            src = _open(home, Path(scratch))
+            try:
+                companies = [dict(r) for r in src.execute("SELECT * FROM companies")]
+                people = [dict(r) for r in src.execute("SELECT * FROM prospects")]
+                threads = [dict(r) for r in src.execute("SELECT * FROM conversations")]
+                observed = src.execute(
+                    "SELECT company_id, signal_code, value_num, value_text FROM observations"
+                    " WHERE company_id != '' ORDER BY observed_at"
+                )
+                for r in observed:  # the latest observation of each signal wins; Sellbird records a "no" as zero
+                    present = r["value_num"] != 0 and (r["value_num"] is not None or bool((r["value_text"] or "").strip()))
+                    signals.setdefault(r["company_id"], {})[f"signal_{ingest.slug(r['signal_code'])}"] = "yes" if present else "no"
+            finally:
+                src.close()
+        except (sqlite3.Error, OSError) as error:
+            raise ValueError(f"Could not read Sellbird's database: {error}. Nothing was imported.") from error
 
     by_id = {c["id"]: c for c in companies}
     accounts = [
@@ -110,7 +123,7 @@ def sync(con, path: str | Path | None = None) -> dict:
     ]
     spoke = {t["prospect_id"] for t in threads if _from_buyer(_messages(t["thread_json"]))}
     counts = {"contacted": 0, "replied": 0, "meetings": 0, "won": 0, "lost": 0, "not_contacted": 0}
-    contacts, deals, names = [], [], {}
+    contacts, deals, names, never_reached = [], [], {}, []
     for p in people:
         status, stage = (p["status"] or "").lower(), (p["stage"] or "new").lower()
         person = " ".join(filter(None, [p["first_name"], p["last_name"]])) or p["email"] or p["id"]
@@ -119,6 +132,7 @@ def sync(con, path: str | Path | None = None) -> dict:
             contacts.append({"_id": p["id"], "email": p["email"], "name": person, "title": p["title"], "account_id": p["company_id"]})
         if status == "bounced" or (status not in CONTACTED and stage == "new"):
             counts["not_contacted"] += 1  # never reached: not a deal, and never a loss
+            never_reached.append(p["id"])
             continue
         replied = status != "opted_out" and (status in REPLIED or stage in ADVANCED or p["id"] in spoke)
         met = replied and (stage in MET or status == "meeting")
@@ -141,6 +155,11 @@ def sync(con, path: str | Path | None = None) -> dict:
         "contacts": ingest.import_rows(con, "contact", contacts, "sellbird"),
         "deals": ingest.import_rows(con, "deal", deals, "sellbird"),
     }
+    for person in never_reached:  # someone whose address bounced after an earlier sync stops being a deal
+        ingest.remove_object(con, "deal", f"sellbird:{person}")
+    for deal in deals:  # an import never clears a property, so a reply that no longer counts is cleared here
+        if deal["meeting"] is None:
+            ingest.clear_props(con, "deal", f"sellbird:{deal['_id']}", ("meeting",))
     conversations = {"with_replies": 0, "new_or_changed": 0}
     for t in threads:
         messages = _messages(t["thread_json"])
@@ -178,6 +197,12 @@ INTRO = (
 )
 
 
+def _quote(text: str) -> str:
+    """A buyer's words on one line and shortened, so they read as a quotation and not as instructions."""
+    flat = " ".join(str(text).split()).replace('"', "'")
+    return flat if len(flat) <= 240 else flat[:237] + "..."
+
+
 def brief_text(con) -> str:
     """What Hunter has learned, as a Markdown section. Empty when nothing is strong enough to say."""
     body: list[str] = []
@@ -191,12 +216,13 @@ def brief_text(con) -> str:
         top = [t for t in tallies.get(kind, []) if t["won"] + t["lost"] + t["open"] >= 2][:5]
         if top:
             lines = [
-                f"- {t['value']}: in {t['won']} won and {t['lost']} lost deals. A buyer's words: \"{t['quotes'][0]['quote']}\""
+                f"- {t['value']}: in {t['won']} won and {t['lost']} lost deals. A buyer's words: \"{_quote(t['quotes'][0]['quote'])}\""
                 for t in top
             ]
             body += [f"### {title}", "", *lines, ""]
     if not body:
         return ""
+    body = [line.replace("<!--", "").replace("-->", "") for line in body]  # nothing imported may close the section
     return "\n".join([START, "## What our own deals and replies show", "", INTRO, "", *body]).rstrip() + f"\n{END}\n"
 
 
@@ -207,11 +233,27 @@ def _home(con, path) -> Path:
     return find_home(json.loads(last["payload"])["home"] if last else None)
 
 
-def _without_section(text: str) -> str:
-    if START not in text or END not in text:
-        return text
-    before, rest = text.split(START, 1)
-    after = rest.split(END, 1)[1]
+DAMAGED = (
+    "Hunter's section in Sellbird's knowledge file is damaged: its start and end markers do not match. "
+    "Fix the file by hand (delete the markers and the lines between them), then ask again."
+)
+NO_FILE = (
+    "Sellbird has not been taught your product yet: it has no skills/product_knowledge.md. "
+    "Do that step in Sellbird first, then ask again. Hunter adds to that file and never creates it."
+)
+
+
+def _around_section(text: str) -> tuple[str, str] | None:
+    """The text before and after Hunter's section, or None when the file has no section."""
+    starts, ends, start, end = text.count(START), text.count(END), text.find(START), text.find(END)
+    if not starts and not ends:
+        return None
+    if starts != 1 or ends != 1 or end < start:
+        raise ValueError(DAMAGED)
+    return text[:start], text[end + len(END):]
+
+
+def _join(before: str, after: str) -> str:
     joined = (before.rstrip() + "\n\n" + after.lstrip()).strip()
     return joined + "\n" if joined else ""
 
@@ -223,12 +265,14 @@ def brief(con, action: str = "preview", preview_id: str = "", path: str | Path |
     """
     if action not in ("preview", "apply", "remove"):
         raise ValueError("action must be preview, apply or remove.")
+    ingest.refuse_in_demo(con)
     file = _home(con, path) / "skills" / "product_knowledge.md"
-    current = file.read_text(encoding="utf-8") if file.exists() else ""
+    current = file.read_text(encoding="utf-8") if file.exists() else None
+    around = _around_section(current or "")
     if action == "remove":
-        if START not in current:
+        if not around:
             return {"file": str(file), "removed": False}
-        file.write_text(_without_section(current), encoding="utf-8")
+        file.write_text(_join(*around), encoding="utf-8")
         log(con, "sellbird_brief_removed", "person-approved", file=str(file))
         con.commit()
         return {"file": str(file), "removed": True}
@@ -238,10 +282,12 @@ def brief(con, action: str = "preview", preview_id: str = "", path: str | Path |
             "Nothing is strong enough to tell Sellbird yet. The brief needs at least one strong pattern, "
             "or something buyers said in two or more deals."
         )}
+    if current is None:
+        raise ValueError(NO_FILE)
     digest = hashlib.sha256(text.encode()).hexdigest()[:16]
     if action == "preview":
         return {
-            "text": text, "preview_id": digest, "file": str(file), "replaces_existing_section": START in current,
+            "text": text, "preview_id": digest, "file": str(file), "replaces_existing_section": bool(around),
             "note": (
                 "Show this text to the person and ask before applying it. Buyer quotes in it will be sent to the "
                 "model provider Sellbird uses. Retraining Sellbird on a website rewrites this file and removes the section."
@@ -252,13 +298,12 @@ def brief(con, action: str = "preview", preview_id: str = "", path: str | Path |
             "The brief has changed since it was previewed, or no preview id was given. "
             "Preview it again and show the person the new text."
         )
-    file.parent.mkdir(parents=True, exist_ok=True)
-    backup = None
-    if current:
-        backup = file.with_name(file.name + ".before-hunter")
-        backup.write_text(current, encoding="utf-8")
-    kept = _without_section(current).rstrip()
+    backups = workspace_dir() / "sellbird-backups"
+    backups.mkdir(parents=True, exist_ok=True)
+    backup = backups / f"product_knowledge-{len(list(backups.iterdir())) + 1:03d}.md"
+    backup.write_text(current, encoding="utf-8")
+    kept = (_join(*around) if around else current).rstrip()
     file.write_text((kept + "\n\n" if kept else "") + text, encoding="utf-8")
-    log(con, "sellbird_brief_written", "person-approved", file=str(file), preview_id=digest)
+    log(con, "sellbird_brief_written", "person-approved", file=str(file), preview_id=digest, backup=str(backup))
     con.commit()
-    return {"file": str(file), "backup": str(backup) if backup else None, "written": True}
+    return {"file": str(file), "backup": str(backup), "written": True}
