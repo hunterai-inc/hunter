@@ -59,11 +59,51 @@ def _logged_only(con, target_id, inputs, actor):
     return {}  # the action event is the whole effect; checks.lead_state and checks.recheck_pending read it
 
 
+def _suggestion(con, proposal_id: int) -> tuple:
+    row = con.execute("SELECT * FROM proposal WHERE id=? AND kind='check_change'", (proposal_id,)).fetchone()
+    if not row:
+        raise ValueError(f"No suggested change has id {proposal_id}.")
+    if row["status"] != "pending":
+        raise ValueError("That suggestion was already decided.")
+    return row, json.loads(row["payload"])
+
+
+def _accept_describe(con, target_id, inputs):
+    _, suggestion = _suggestion(con, target_id)
+    return f"proposal:{target_id}", (
+        f"This changes the checks: {suggestion['why']} Every company is checked again, "
+        "and cold email waits until it has been. Nothing is sent."
+    )
+
+
+def _accept_apply(con, target_id, inputs, actor):
+    _, suggestion = _suggestion(con, target_id)
+    current = checks.active_set(con)
+    if not current or current["id"] != suggestion["check_set"]:
+        raise ValueError("The checks have changed since this was suggested, so it no longer applies.")
+    changed = checks.apply_change(current["checks"], suggestion["slug"], suggestion["change"])
+    set_id = checks.save_set(con, changed, current.get("offer", ""), actor)
+    con.execute("UPDATE proposal SET status='accepted', decided_at=?, decided_by=? WHERE id=?", (now(), actor, target_id))
+    return {"check_set": set_id}
+
+
+def _decline_describe(con, target_id, inputs):
+    _suggestion(con, target_id)
+    return f"proposal:{target_id}", "This keeps the checks as they are and closes the suggestion. Nothing is sent."
+
+
+def _decline_apply(con, target_id, inputs, actor):
+    con.execute("UPDATE proposal SET status='declined', decided_at=?, decided_by=? WHERE id=?", (now(), actor, target_id))
+    return {}
+
+
 ACTIONS = {
     "save_checks": (_save_checks_describe, _save_checks_apply),
     "release_lead": (_release_describe, _logged_only),
     "cancel_lead": (_cancel_describe, _logged_only),
     "recheck_lead": (_recheck_describe, _logged_only),
+    "accept_check_change": (_accept_describe, _accept_apply),
+    "decline_check_change": (_decline_describe, _decline_apply),
 }
 
 

@@ -331,3 +331,135 @@ def rank(con, fit_filter: str = "", limit: int = 50, offset: int = 0) -> dict:
     for row in rows:
         row.pop("_nice")
     return {"check_set": current, "counts": counts, "total": len(rows), "leads": rows[offset:offset + limit]}
+
+
+# --- how the checks did --------------------------------------------------------------
+
+DROP_AFTER = 40
+
+
+def _emailed(con) -> list[tuple[int, bool]]:
+    """(account id, replied) for every person Sellbird emailed, from the synced deals."""
+    out = []
+    rows = con.execute(
+        "SELECT l.to_id account, o.props FROM object o JOIN link l ON l.from_id=o.id AND l.type='deal_account'"
+        " WHERE o.type='deal' ORDER BY o.id"
+    )
+    for r in rows:
+        replied = json.loads(r["props"]).get("replied")
+        if replied in ("yes", "no"):
+            out.append((r["account"], replied == "yes"))
+    return out
+
+
+def _side(group: list[bool], rows_ref: str) -> dict:
+    n = len(group)
+    return {"emailed": n, "replied": sum(group), "reply_rate": round(sum(group) / n, 3) if n >= analyze.MIN_N else None,
+            "rows": rows_ref}
+
+
+def _compare(key: str, title: str, first: tuple, second: tuple) -> dict:
+    (a_name, a_group, a_ref), (b_name, b_group, b_ref) = first, second
+    out = {"key": key, "title": title, a_name: _side(a_group, a_ref), b_name: _side(b_group, b_ref),
+           "p_value": None, "label": "insufficient data"}
+    if len(a_group) >= analyze.MIN_N and len(b_group) >= analyze.MIN_N:
+        a, c = sum(a_group), sum(b_group)
+        out["p_value"] = round(analyze.fisher_exact(a, len(a_group) - a, c, len(b_group) - c), 6)
+    return out
+
+
+def _label(tests: list[dict]) -> None:
+    tested = [t for t in tests if t["p_value"] is not None]
+    for test, q in zip(tested, analyze.benjamini_hochberg([t["p_value"] for t in tested])):
+        test["q_value"] = round(q, 6)
+        test["label"] = "strong" if q < 0.05 else "preliminary" if test["p_value"] < 0.05 else "no clear difference"
+
+
+def results(con) -> dict:
+    """Reply rates for each check's yes against its no, and for released leads against leads that passed."""
+    current = active_set(con)
+    if not current:
+        return {"checks": [], "released_vs_passed": None, "released_failing": []}
+    emailed = _emailed(con)
+    got = {a: answers(con, a, current) for a in {a for a, _ in emailed}}
+    state = {a: lead_state(con, a) for a in got}
+
+    def answer(account: int, slug: str):
+        return ((got.get(account) or {}).get(slug) or {}).get("answer")
+
+    passed = [r for a, r in emailed if state[a] != "released" and fit(current, got[a]) == "fits"]
+    passed_side = ("passed", passed, ref("emailed", fit="fits", released="no"))
+    tests = [
+        _compare(c["slug"], c["question"],
+                 ("yes", [r for a, r in emailed if answer(a, c["slug"]) == "yes"], ref("emailed", check=c["slug"], answer="yes")),
+                 ("no", [r for a, r in emailed if answer(a, c["slug"]) == "no"], ref("emailed", check=c["slug"], answer="no")))
+        for c in current["checks"]
+    ]
+    failing = [
+        _compare(c["slug"], c["question"],
+                 ("released", [r for a, r in emailed if state[a] == "released" and answer(a, c["slug"]) == "no"],
+                  ref("emailed", released="yes", check=c["slug"], answer="no")),
+                 passed_side)
+        for c in current["checks"] if c["role"] == "must"
+    ]
+    overall = _compare("released_vs_passed", "Held leads you released, against leads that passed",
+                       ("released", [r for a, r in emailed if state[a] == "released"], ref("emailed", released="yes")),
+                       passed_side)
+    _label(tests)
+    _label(failing)
+    _label([overall])
+    return {"checks": tests, "released_vs_passed": overall, "released_failing": failing}
+
+
+def apply_change(current_checks: list[dict], slug: str, change: str) -> list[dict]:
+    if change == "drop":
+        changed = [c for c in current_checks if c["slug"] != slug]
+    elif change == "make_nice":
+        changed = [{**c, "role": "nice"} if c["slug"] == slug else c for c in current_checks]
+    else:
+        raise ValueError(f"'{change}' is not a change. Use drop or make_nice.")
+    return validate(changed)
+
+
+def _suggest(con, current: dict, slug: str, change: str, why: str) -> list[int]:
+    try:
+        apply_change(current["checks"], slug, change)
+    except ValueError:
+        return []  # the change would leave too few checks, or no must-have
+    for r in con.execute("SELECT payload FROM proposal WHERE kind='check_change'"):
+        p = json.loads(r["payload"])
+        if (p["check_set"], p["slug"], p["change"]) == (current["id"], slug, change):
+            return []
+    cur = con.execute(
+        "INSERT INTO proposal(kind, title, payload, created_at, created_by) VALUES ('check_change', ?, ?, ?, 'hunter')",
+        (why[:200], json.dumps({"check_set": current["id"], "slug": slug, "change": change, "why": why}), now()),
+    )
+    return [cur.lastrowid]
+
+
+def suggest_changes(con) -> list[int]:
+    """Propose dropping a check that made no difference, or easing a must-have that released leads beat."""
+    current = active_set(con)
+    if not current:
+        return []
+    out, made = results(con), []
+    for t in out["checks"]:
+        n = t["yes"]["emailed"] + t["no"]["emailed"]
+        if t["label"] == "no clear difference" and n >= DROP_AFTER:
+            made += _suggest(con, current, t["key"], "drop", (
+                f"\"{t['title']}\" made no clear difference to replies across {n} people emailed: "
+                f"{t['yes']['replied']} of {t['yes']['emailed']} replied where the answer was yes, "
+                f"{t['no']['replied']} of {t['no']['emailed']} where it was no. Drop it?"))
+    for t in out["released_failing"]:
+        if t["label"] == "strong" and t["released"]["replied"] / t["released"]["emailed"] > t["passed"]["replied"] / t["passed"]["emailed"]:
+            made += _suggest(con, current, t["key"], "make_nice", (
+                f"Held leads you released that failed \"{t['title']}\" replied more often "
+                f"({t['released']['replied']} of {t['released']['emailed']}) than leads that passed "
+                f"({t['passed']['replied']} of {t['passed']['emailed']}). Make it a nice-to-have?"))
+    con.commit()
+    return made
+
+
+def suggestions(con) -> list[dict]:
+    return [{"id": r["id"], **json.loads(r["payload"])}
+            for r in con.execute("SELECT id, payload FROM proposal WHERE kind='check_change' AND status='pending' ORDER BY id")]

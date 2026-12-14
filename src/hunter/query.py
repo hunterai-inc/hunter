@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from urllib.parse import parse_qsl
 
-from . import facts, store
+from . import checks, facts, store
 
 READ_ONLY = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
 
@@ -135,3 +136,77 @@ def sql(statement: str, limit: int = 200, workspace: str | None = None, seconds:
         con.close()
     plain = lambda value: value.hex() if isinstance(value, bytes) else value
     return {"columns": columns, "rows": [[plain(v) for v in r] for r in rows[:limit]], "truncated": len(rows) > limit}
+
+
+# --- numbers that open their rows ----------------------------------------------------
+
+ROW_FILTERS = {"fit", "released", "check", "answer"}
+
+
+def _lead_rows(con, filters: dict) -> list[dict]:
+    found = checks.rank(con, limit=10**9)["leads"]
+    if "fit" in filters:
+        found = [r for r in found if r["fit"] == filters["fit"]]
+    if "released" in filters:
+        found = [r for r in found if (r["state"] == "released") == (filters["released"] == "yes")]
+    if "check" in filters:
+        current = checks.active_set(con)
+        found = [r for r in found if current and (
+            ((checks.answers(con, r["account_id"], current) or {}).get(filters["check"]) or {}).get("answer") == filters.get("answer"))]
+    return found
+
+
+def _people_rows(con, filters: dict, replied_only: bool) -> list[dict]:
+    accounts = {r["account_id"]: r for r in _lead_rows(con, filters)}
+    out = []
+    rows = con.execute(
+        "SELECT o.id, o.name, o.props, l.to_id account FROM object o JOIN link l ON l.from_id=o.id AND l.type='deal_account'"
+        " WHERE o.type='deal' ORDER BY o.id"
+    )
+    for r in rows:
+        replied = json.loads(r["props"]).get("replied")
+        if r["account"] in accounts and replied in ("yes", "no") and (replied == "yes" or not replied_only):
+            out.append({"deal_id": r["id"], "name": r["name"], "company": accounts[r["account"]]["name"], "replied": replied})
+    return out
+
+
+METRICS = {
+    "leads": ("companies", lambda con, f: _lead_rows(con, f)),
+    "emailed": ("people emailed", lambda con, f: _people_rows(con, f, False)),
+    "replied": ("people who replied", lambda con, f: _people_rows(con, f, True)),
+}
+
+
+def _parse(reference: str) -> tuple[str, dict]:
+    name, _, filters = reference.partition("?")
+    if name not in METRICS:
+        raise ValueError(f"'{name}' is not a metric. Use one of: {', '.join(METRICS)}.")
+    parsed = dict(parse_qsl(filters))
+    for key in parsed:
+        if key not in ROW_FILTERS:
+            raise ValueError(f"'{key}' is not a filter. Use one of: {', '.join(sorted(ROW_FILTERS))}.")
+    return name, parsed
+
+
+def metric(con, name: str, **filters) -> dict:
+    reference = checks.ref(name, **filters)
+    _, parsed = _parse(reference)
+    n = len(METRICS[name][1](con, parsed))
+    return {"value": n, "shown": str(n), "label": METRICS[name][0], "rows": reference}
+
+
+def rate(con, numerator: str, denominator: str, **filters) -> dict:
+    top, bottom = metric(con, numerator, **filters), metric(con, denominator, **filters)
+    value = round(top["value"] / bottom["value"], 3) if bottom["value"] else None
+    return {"value": value, "shown": f"{value:.1%}" if value is not None else "no data yet",
+            "numerator": top["value"], "denominator": bottom["value"],
+            "label": f"{top['label']} out of {bottom['label']}", "rows": top["rows"], "of_rows": bottom["rows"]}
+
+
+def rows(con, reference: str, page: int = 1, per_page: int = 50) -> dict:
+    """The rows a number was counted from, a page at a time."""
+    name, parsed = _parse(reference)
+    found = METRICS[name][1](con, parsed)
+    start = (max(page, 1) - 1) * per_page
+    return {"metric": reference, "label": METRICS[name][0], "total": len(found), "page": max(page, 1),
+            "rows": found[start:start + per_page]}
