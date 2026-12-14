@@ -1,0 +1,181 @@
+import json
+
+import pytest
+from conftest import DEALS, write_csv
+
+from hunter import ingest
+
+
+def objects(con, type_):
+    rows = con.execute("SELECT * FROM object WHERE type=? ORDER BY id", (type_,)).fetchall()
+    return [{**dict(r), "props": json.loads(r["props"]), "prop_source": json.loads(r["prop_source"])} for r in rows]
+
+
+def test_csv_deals_are_detected_and_mapped(con, tmp_path):
+    result = ingest.import_csv(con, write_csv(tmp_path / "deals.csv", DEALS))
+    assert (result["kind"], result["rows"], result["new_or_changed"]) == ("deal", 3, 3)
+    deals = {d["name"]: d["props"] for d in objects(con, "deal")}
+    assert [deals[n]["outcome"] for n in ("Acme expansion", "Bolt pilot", "Cedar new")] == ["won", "lost", "open"]
+    assert deals["Acme expansion"]["amount"] == 12000.0
+    assert deals["Acme expansion"]["close_date"] == "2026-10-12"
+    assert deals["Acme expansion"]["segment"] == "mid"
+    assert "acme.example" in [a["key"] for a in objects(con, "account")]
+
+
+def test_importing_the_same_file_twice_changes_nothing(con, tmp_path):
+    path = write_csv(tmp_path / "deals.csv", DEALS)
+    ingest.import_csv(con, path)
+    before = con.execute("SELECT COUNT(*) FROM object").fetchone()[0]
+    assert ingest.import_csv(con, path)["new_or_changed"] == 0
+    assert con.execute("SELECT COUNT(*) FROM object").fetchone()[0] == before
+
+
+def test_a_changed_row_updates_its_deal_in_place(con, tmp_path):
+    ingest.import_csv(con, write_csv(tmp_path / "deals.csv", DEALS))
+    changed = [dict(DEALS[0]), dict(DEALS[1]), {**DEALS[2], "Deal Stage": "Closed Won"}]
+    assert ingest.import_csv(con, write_csv(tmp_path / "deals.csv", changed))["new_or_changed"] == 1
+    deals = objects(con, "deal")
+    assert len(deals) == 3 and deals[2]["props"]["outcome"] == "won"
+
+
+def test_every_property_names_its_source_record(con, tmp_path):
+    ingest.import_csv(con, write_csv(tmp_path / "deals.csv", DEALS))
+    deal = objects(con, "deal")[0]
+    source = con.execute("SELECT kind FROM source_record WHERE id=?", (deal["prop_source"]["outcome"],)).fetchone()
+    assert source["kind"] == "deal" and set(deal["prop_source"]) == set(deal["props"])
+
+
+def test_accounts_match_by_domain_then_name(con, tmp_path):
+    ingest.import_csv(con, write_csv(tmp_path / "deals.csv", DEALS))
+    accounts = [
+        {"Company name": "Bolt", "Company Domain Name": "bolt.example", "Industry": "Logistics", "Number of Employees": "40"},
+        {"Company name": "ACME, Inc", "Company Domain Name": "acme.example", "Industry": "Retail", "Number of Employees": "900"},
+    ]
+    ingest.import_csv(con, write_csv(tmp_path / "accounts.csv", accounts))
+    by_key = {a["key"]: a["props"] for a in objects(con, "account")}
+    assert len(by_key) == 3
+    assert by_key["bolt.example"]["industry"] == "Logistics" and by_key["bolt.example"]["employees"] == 40.0
+    assert by_key["acme.example"]["industry"] == "Retail"
+
+
+def test_same_name_with_different_domains_stays_separate(con, tmp_path):
+    rows = [
+        {"Company name": "Orbit", "Company Domain Name": "orbit.example"},
+        {"Company name": "Orbit", "Company Domain Name": "orbit-labs.example"},
+    ]
+    ingest.import_csv(con, write_csv(tmp_path / "accounts.csv", rows))
+    assert len(objects(con, "account")) == 2
+    assert con.execute("SELECT COUNT(*) FROM event WHERE type='possible_duplicate'").fetchone()[0] == 1
+
+
+def test_rows_without_identity_are_skipped_and_counted(con, tmp_path):
+    rows = [{"Email": "dana@harbor.example", "First Name": "Dana"}, {"Email": "", "First Name": "Nobody"}]
+    result = ingest.import_csv(con, write_csv(tmp_path / "contacts.csv", rows))
+    assert result["kind"] == "contact" and result["skipped_no_identity"] == 1
+    assert len(objects(con, "contact")) == 1
+
+
+def test_free_mail_contacts_do_not_create_accounts(con, tmp_path):
+    ingest.import_csv(con, write_csv(tmp_path / "contacts.csv", [{"Email": "sam@gmail.com", "First Name": "Sam"}]))
+    assert objects(con, "account") == []
+
+
+def test_unrecognised_csv_stops_with_an_instruction(con, tmp_path):
+    with pytest.raises(ValueError, match="--kind"):
+        ingest.import_csv(con, write_csv(tmp_path / "mystery.csv", [{"foo": "1", "bar": "2"}]))
+
+
+def test_spreadsheet_made_csv_imports(con, tmp_path):
+    path = tmp_path / "deals.csv"
+    path.write_bytes(b"\xef\xbb\xbfDeal Name,Deal Stage,Amount\nCaf\xe9 rollout,Closed Won,\"$1,500.50\"\n")
+    assert ingest.import_csv(con, path)["new_or_changed"] == 1
+    assert objects(con, "deal")[0]["props"]["amount"] == 1500.5
+
+
+def test_header_only_csv_imports_nothing(con, tmp_path):
+    path = tmp_path / "deals.csv"
+    path.write_text("Deal Name,Deal Stage\n")
+    assert ingest.import_csv(con, path)["rows"] == 0
+
+
+def test_conversations_link_to_deals_and_report_unlinked(world):
+    counts = world.execute("SELECT payload FROM event WHERE type='import' ORDER BY id DESC").fetchone()
+    assert json.loads(counts["payload"])["linked_to_deal"] == 1
+    assert json.loads(counts["payload"])["unlinked"] == 1
+    linked = world.execute(
+        "SELECT d.name FROM link l JOIN object d ON d.id=l.to_id WHERE l.type='interaction_deal'"
+    ).fetchall()
+    assert [r["name"] for r in linked] == ["Acme expansion"]
+
+
+def test_a_speaker_label_is_not_a_header(world):
+    payload = world.execute("SELECT payload FROM source_record WHERE source_id='b.txt'").fetchone()["payload"]
+    assert json.loads(payload) == {}
+
+
+def test_import_path_takes_a_folder_and_reports_what_it_left(con, tmp_path):
+    folder = tmp_path / "export"
+    (folder / "calls").mkdir(parents=True)
+    write_csv(folder / "deals.csv", DEALS)
+    write_csv(folder / "mystery.csv", [{"foo": "1"}])
+    (folder / "calls" / "a.md").write_text("deal: Acme expansion\n\nBuyer: hello there, thanks for the time.\n")
+    result = ingest.import_path(con, folder)
+    assert [r["kind"] for r in result["imported"]] == ["deal"]
+    assert result["not_imported"][0]["file"] == "mystery.csv"
+    assert result["conversations"]["linked_to_deal"] == 1
+
+
+def test_import_path_refuses_a_missing_path(con, tmp_path):
+    with pytest.raises(ValueError, match="Nothing found"):
+        ingest.import_path(con, tmp_path / "nope")
+
+
+def test_an_explicit_outcome_is_kept(con):
+    ingest.import_rows(con, "deal", [
+        {"_id": "1", "name": "Cold contact", "stage": "lost", "outcome": "none"},
+        {"_id": "2", "name": "Real loss", "stage": "lost"}], "t")
+    assert [d["props"]["outcome"] for d in objects(con, "deal")] == ["none", "lost"]
+
+
+def test_records_from_an_agent_are_mapped_and_totalled(con):
+    records = [{"Record ID": 7, "Deal Name": "Connector deal", "Deal Stage": "Closed Won", "Amount": 5000,
+                "Associated Company": "Harbor", "tags": ["a", "b"]}]
+    result = ingest.import_records(con, "deal", records, "hubspot")
+    assert (result["rows"], result["new_or_changed"], result["total_from_this_source"]) == (1, 1, 1)
+    deal = objects(con, "deal")[0]
+    assert deal["key"] == "hubspot:7" and deal["props"]["outcome"] == "won" and deal["props"]["amount"] == 5000.0
+    assert deal["props"]["tags"] == '["a", "b"]'
+    assert ingest.import_records(con, "deal", records, "hubspot")["new_or_changed"] == 0
+
+
+def test_records_are_refused_when_too_many_or_of_an_unknown_kind(con):
+    with pytest.raises(ValueError, match="at most 200"):
+        ingest.import_records(con, "deal", [{"id": i} for i in range(201)], "hubspot")
+    with pytest.raises(ValueError, match="deal, account or contact"):
+        ingest.import_records(con, "invoice", [], "hubspot")
+
+
+def test_millisecond_dates_parse_without_a_deprecation_warning():
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert ingest.parse_date("1760227200000") == "2025-10-12"
+
+
+def test_an_account_with_only_an_id_gets_its_own_key(con):
+    ingest.import_rows(con, "account", [{"_id": "9", "industry": "Retail"}, {"_id": "10", "industry": "Logistics"}], "t")
+    assert [a["key"] for a in objects(con, "account")] == ["id:t:9", "id:t:10"]
+
+
+def test_a_second_column_for_the_same_field_is_kept(con, tmp_path):
+    rows = [{"Deal Name": "Two stages", "Deal Stage": "Closed Won", "Status": "Active"}]
+    ingest.import_csv(con, write_csv(tmp_path / "deals.csv", rows))
+    props = objects(con, "deal")[0]["props"]
+    assert (props["stage"], props["status"]) == ("Closed Won", "Active")
+
+
+def test_a_deal_does_not_rename_a_known_contact(con):
+    ingest.import_rows(con, "contact", [{"email": "dana@harbor.example", "first_name": "Dana", "last_name": "Reyes"}], "t")
+    ingest.import_rows(con, "deal", [{"_id": "1", "name": "Harbor deal", "contact_email": "dana@harbor.example"}], "t")
+    assert [c["name"] for c in objects(con, "contact")] == ["Dana Reyes"]
