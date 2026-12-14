@@ -69,7 +69,8 @@ for Sellbird, the default folder for your system.
 | One marked section | Sellbird's `skills/product_knowledge.md`, only with the id of a text you previewed |
 
 It never writes to a CRM. It never changes the files you import. It never changes Sellbird's
-database.
+database. With the hunt set up, its connector runs inside Sellbird and writes only to Hunter's
+own folder; Sellbird acts on its hold or cancel answer.
 
 With the hunt set up, Hunter's connector holds or cancels cold email inside Sellbird through Sellbird's send rule. It never sends an email and never edits one.
 

@@ -195,13 +195,17 @@ Every parameter and return value: [Tools](docs/tools.md).
 
 ## Nothing leaves without you
 
-Hunter does not act on your behalf. It reads, counts and writes a report.
+Hunter does not act on your behalf. It reads, counts and writes a report. With the hunt set up,
+it also gives Sellbird a send rule, described below.
 
 - **Your CRM is read-only.** Hunter never writes to a CRM. It has no connection of its own to
   one.
-- **Hunter never sends anything.** No email, no message, no usage data.
+- **Hunter never sends anything.** No email, no message, no usage data. Email goes out only
+  through Sellbird's own approval rules. Your CRM writes and outbound email need your approval.
 - **Sellbird's data is read-only.** Hunter reads a copy of Sellbird's database and leaves
-  Sellbird's folder as it was.
+  Sellbird's folder as it was. With the hunt set up, Hunter's connector runs inside Sellbird
+  and gives it a send rule. The rule can hold or cancel a cold email. It can never send one,
+  and it writes nothing to Sellbird's database. Without the connector, nothing changes.
 - **One file is written outside Hunter's folder, and only with your approval.** The brief
   goes into Sellbird's knowledge file as one marked section. Claude shows you the exact text
   first. Hunter writes it only when it is given the id of that previewed text, so what is
@@ -209,8 +213,9 @@ Hunter does not act on your behalf. It reads, counts and writes a report.
 - **A backup is kept.** Before writing, Hunter saves a copy of Sellbird's file as it was, in
   Hunter's own folder. The section can be removed at any time.
 
-The brief changes what Sellbird says, not who it emails, and whether it improves reply rates
-has not been measured. The buyer quotes in it are sent to the model provider Sellbird uses,
+The brief changes what Sellbird says, not who it emails. Without the connector, Hunter cannot
+change who Sellbird emails. With it, only the send rule can, by holding or cancelling a cold
+email. Whether the brief improves reply rates has not been measured. The buyer quotes in it are sent to the model provider Sellbird uses,
 and the preview says so. Details: [Hunter and Sellbird](docs/sellbird.md).
 
 This section is about what Hunter does. What Claude reads in order to answer you is part of
@@ -271,7 +276,9 @@ conversations. Full output and caveats: [bench/RESULTS.md](bench/RESULTS.md) and
 
 With Sellbird installed alongside Hunter's connector, Hunter checks every company Sellbird
 finds against a few questions its website can answer, with a quote behind every answer, and
-holds cold email to the ones that do not fit until you decide. See
+stops cold email to the ones that do not fit. Cold email to a company you cancelled in
+Hunter is cancelled. Other cold email to a company that does not fit, or is unclear or not yet
+checked, is held until you release or cancel it. See
 [docs/sellbird.md](docs/sellbird.md#the-hunt). It is built and tested on invented websites, and
 no one has used it on real ones yet.
 

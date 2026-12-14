@@ -4,14 +4,17 @@
 companies, writes and sends email, and handles replies. It does the work. Hunter remembers
 what happened and why.
 
-The two never call each other. There are two points of contact, and both are files on your
-computer.
+Without the connector, the two never call each other. There are two points of contact, and
+both are files on your computer.
 
 1. **Hunter reads Sellbird's database, read-only.**
 2. **Hunter writes one marked section into Sellbird's knowledge file**, and only after you
    have seen and approved the exact text.
 
-Hunter never sends an email and never changes Sellbird's data. Setting up Sellbird itself is
+Hunter never sends an email and, without the connector, never changes Sellbird's data. With
+[the hunt](#the-hunt), Hunter's connector runs inside Sellbird. Sellbird calls it on each
+heartbeat and before each cold email. The connector writes only to Hunter's own folder. It
+gives Sellbird an answer, hold or cancel, and Sellbird acts on it. Setting up Sellbird itself is
 a technical job; see its own documentation.
 
 ## The loop
@@ -163,14 +166,20 @@ With Hunter's connector installed, Sellbird runs Hunter inside it.
    to five pages that look like booking, contact, team, hours, services or prices, and asks
    Claude through Sellbird's own runtime. Every yes or no must quote one of those pages word for
    word; otherwise the answer is unclear.
-3. **Before every cold email, Sellbird asks Hunter.** A company that meets every must-have goes.
-   Any other waits in Sellbird's Outbox with the reason, such as "Doesn't fit: Does the practice
+3. **Before every cold email, Sellbird asks Hunter.** A company that meets every must-have goes on
+   to Sellbird's normal approval. A company you cancelled in Hunter is cancelled. Any other waits in Sellbird's Outbox with the reason, such as "Doesn't fit: Does the practice
    have more than one dentist?". You release or cancel it.
 4. **Replies are counted against the checks.** Hunter compares reply rates and suggests changes,
    which you accept or decline.
 
 Saving new checks pauses cold email until every company has been checked again. Replies to
 people who wrote back are never held.
+
+### Who sends, and who approves
+
+Hunter sends nothing itself. Outbound email still goes through Sellbird's own approval rules.
+CRM writes and outbound email need your approval. The send rule can only stop or delay a cold
+email, never send one.
 
 ### How a website is read
 
