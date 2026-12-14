@@ -1,0 +1,39 @@
+# The test suite. No secrets, no credentials and no network services: Hunter's code calls
+# neither a model nor the network, and the tests use a temporary home folder.
+# Windows is left out on purpose. The suite has never been run there; see docs/roadmap.md.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install uv and Python ${{ matrix.python }}
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: uv sync
+      - name: Tests
+        run: uv run pytest -q

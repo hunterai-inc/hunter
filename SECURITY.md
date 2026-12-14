@@ -1,0 +1,99 @@
+# Security policy
+
+## Reporting a vulnerability
+
+Please do not open a public issue for a security problem. Report it privately through
+GitHub:
+
+<https://github.com/hunterai-inc/hunter/security/advisories/new>
+
+Only the maintainers can see the report.
+
+Include what you found, how to reproduce it, and what someone could do with it. Use invented
+data in the report, as [CONTRIBUTING.md](CONTRIBUTING.md) describes: never a real person's
+details, a real customer's name, or anything from a real Hunter database or CRM export.
+
+The maintainers reply on the advisory itself. Hunter is a small project and makes no promise
+of a response time. If you would like to be credited when the fix is published, say so in
+the report.
+
+## Supported versions
+
+No release is published yet, so there is one supported version: the `main` branch. Please
+check that the problem still happens there.
+
+## Trust model
+
+Hunter is a local tool. It runs on your computer as your own user, started by Claude. It has
+no server of its own, no accounts and no network code. The model below says what Hunter may
+read and write, and what it must never do. A way to make Hunter break one of these is a
+vulnerability.
+
+### What Hunter can read
+
+- Files and folders at a path a tool is called with: CSV exports, and `.md` and `.txt`
+  conversation files.
+- Records passed to it in a tool call.
+- Sellbird's database, through a read-only connection to a private copy, and Sellbird's
+  `skills/product_knowledge.md`.
+- Its own folder, `~/.hunter` or `HUNTER_HOME`.
+
+### What Hunter can write
+
+- Its own folder: the database, reports, backups, and the demo's invented files.
+- One marked section in Sellbird's `skills/product_knowledge.md`, and only when the call
+  carries the id of a text that was previewed. That id is worked out from the text, so the
+  text written is the text that was shown.
+
+### What Hunter never does
+
+- Call a model, open a network connection, or hold a key or a token.
+- Send an email, a message or any usage data.
+- Write to a CRM, to the files it imports, or to Sellbird's database.
+- Create Sellbird's knowledge file, or guess at a section whose markers are damaged.
+- Store a fact whose quote is not in the source text, word for word.
+- Update or delete a row of its event log.
+- Run SQL from an agent that is anything other than a single SELECT, on a read-only
+  connection, stopped after five seconds and capped at 1,000 rows.
+
+### Untrusted input
+
+Everything Hunter imports is data, and some of it was written by strangers: a buyer's email
+reply, a CRM field, a transcript. Three places matter.
+
+- **The report.** Names and quotes from your data are escaped before they go into the HTML
+  page, and the page loads nothing from the network.
+- **The Sellbird brief.** Buyer quotes are put on one line, cut to 240 characters, and
+  stripped of comment markers so that imported text cannot close Hunter's section early.
+  The brief opens with a note telling Sellbird's agents never to repeat one buyer's words to
+  another as a quotation. A quote is still a buyer's words inside a file that a model reads,
+  which is why a person has to approve the exact text.
+- **The agent.** Claude reads conversation text in order to record facts. Text in a
+  transcript that is addressed to the model is a prompt injection risk for the agent, not
+  for Hunter's code. Hunter limits what a misled agent can do through it: no tool sends
+  anything, no tool writes outside Hunter's folder except the brief, and the brief needs a
+  preview id. Hunter cannot stop an agent from misreporting a number in chat.
+
+## What is in scope
+
+- Any way to make Hunter write outside its own folder, other than the approved section.
+- Any way to apply a brief whose text was not previewed, or to change the text between the
+  preview and the write.
+- Any way to make the SQL tool write, or read a file other than the workspace database.
+- Any way to store a fact that fails the quote check, or to change or remove event log rows
+  through Hunter.
+- Script or markup from imported data running in the report.
+- Imported text breaking out of the marked section in Sellbird's knowledge file.
+- Real data and the demo's invented data ending up in one workspace.
+
+## What is out of scope
+
+- A problem that needs code already running as your own user. That code can read the
+  database directly.
+- Anyone who can read your home folder reading Hunter's database. It is not encrypted.
+- What Claude, a connector or Sellbird does with data once it has it. Report those to their
+  own projects.
+- The behaviour of a model that reads your conversations, including being misled by text in
+  them. Tell us if Hunter's tools make such a mistake more damaging than it has to be.
+
+No outside security review of Hunter has been done.

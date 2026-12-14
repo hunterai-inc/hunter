@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Troubleshooting guide
+    url: https://github.com/hunterai-inc/hunter/blob/main/docs/troubleshooting.md
+    about: Common problems and their fixes. Check here first.
+  - name: Report a security problem
+    url: https://github.com/hunterai-inc/hunter/security/advisories/new
+    about: Report vulnerabilities privately, not as an issue.

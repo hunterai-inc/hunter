@@ -1,0 +1,23 @@
+name: Docs problem
+description: Something in the README or the guides is wrong, unclear or missing.
+labels: [documentation]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Which page
+      description: A link or a file name, such as docs/connecting-your-data.md.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong or unclear
+      description: Quote the sentence if you can. If the docs and Hunter's behaviour disagree, say what Hunter actually did.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: What it should say
+      description: Optional. Plain words are best.

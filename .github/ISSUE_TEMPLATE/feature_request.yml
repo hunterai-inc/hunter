@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest something Hunter should do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The roadmap lists what is built and what is not: https://github.com/hunterai-inc/hunter/blob/main/docs/roadmap.md. Please leave out real names and anything from your own data.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The question you want answered or the outcome you want, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: How you imagine it working. Rough is fine.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do instead today
+  - type: textarea
+    id: rules
+    attributes:
+      label: Does it touch one of Hunter's rules?
+      description: Hunter calls no model and no network, never sends anything, never writes to a CRM, and stores no fact without a quote. If your idea needs one of these to change, say which and why.

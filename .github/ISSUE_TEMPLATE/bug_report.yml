@@ -1,0 +1,69 @@
+name: Bug report
+description: Something in Hunter does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please leave out real names, email addresses, company names and anything from your own data. Describe the problem with invented examples and counts, such as "212 deals, 14 with no stage column".
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you asked Claude to do, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you said in chat, or the tool calls if you know them. The demo ("Show me the Hunter demo") is a good way to reproduce without real data.
+      placeholder: |
+        1. Asked Claude to ...
+        2. ...
+  - type: textarea
+    id: message
+    attributes:
+      label: The message Hunter gave
+      description: The exact sentence, with any real names or paths removed.
+      render: text
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where the problem is
+      options:
+        - Installing
+        - Importing files
+        - Records from a connector
+        - Reading conversations and recording facts
+        - Counts and patterns
+        - The report
+        - Sellbird
+        - The demo
+        - Something else
+  - type: dropdown
+    id: client
+    attributes:
+      label: How you run Hunter
+      options:
+        - Claude Code plugin
+        - Claude Desktop extension file
+        - From a checkout
+        - Another MCP client
+  - type: input
+    id: version
+    attributes:
+      label: Hunter version
+      description: The release, or the output of `git log -1 --format=%h` in a checkout.
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and Python version
+      placeholder: macOS 15, Python 3.12
+  - type: checkboxes
+    id: data
+    attributes:
+      label: Before you submit
+      options:
+        - label: This report contains no real person's name or email address, no real company's data, and nothing a real buyer said.
+          required: true
