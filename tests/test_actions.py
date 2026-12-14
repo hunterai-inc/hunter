@@ -1,5 +1,7 @@
+import json
+
 import pytest
-from conftest import CHECKS
+from conftest import BOOKING, CHECKS, TEAM, save_page
 
 from hunter import actions, checks
 
@@ -123,6 +125,40 @@ def test_previews_say_a_released_lead_keeps_getting_cold_email(con, lead):
         "INSERT INTO proposal(kind, title, payload, created_at, created_by) VALUES ('check_change', 'x', ?, 'now', 'hunter')",
         ('{"check_set": 1, "slug": "evening_hours", "change": "drop", "why": "It made no difference."}',),
     ).lastrowid
-    assert kept in actions.preview(con, "accept_check_change", suggestion)["will_happen"]
+    assert "Each company keeps its last reading" in actions.preview(con, "accept_check_change", suggestion)["will_happen"]
     released = actions.preview(con, "release_lead", lead)["will_happen"]
     assert "every future cold email to Lakeview Dental goes, not only the ones queued now, until you cancel" in released
+
+
+PARKING = {"slug": "parking", "question": "Does the practice mention parking for patients?", "role": "nice"}
+
+
+def _checked_with_a_drop_suggested(con, lead):
+    checks.save_set(con, [*CHECKS, PARKING], "offer", "t")
+    con.commit()
+    save_page(con, lead, "https://lakeview.example/", BOOKING + " " + TEAM)
+    checks.record_answers(con, lead, [
+        {"slug": "phone_only_booking", "answer": "yes", "quote": "We take appointments by phone only.", "url": "https://lakeview.example/"},
+        {"slug": "several_dentists", "answer": "yes", "quote": "Dr. Avery and Dr. Brooks see patients", "url": "https://lakeview.example/"},
+    ], "t")
+    old = checks.active_set(con)["id"]
+    cur = con.execute(
+        "INSERT INTO proposal(kind, title, payload, created_at, created_by) VALUES ('check_change', 'x', ?, '2026-12-14T00:00:00Z', 'hunter')",
+        (json.dumps({"check_set": old, "slug": "parking", "change": "drop", "why": "It made no clear difference."}),))
+    con.commit()
+    return old, cur.lastrowid
+
+
+def test_dropping_a_check_keeps_every_company_s_reading(con, lead):
+    old, suggestion = _checked_with_a_drop_suggested(con, lead)
+    done = actions.run(con, actions.preview(con, "accept_check_change", suggestion)["preview_id"], "owner")
+    current = checks.active_set(con)
+    assert current["id"] == done["check_set"] != old
+    assert checks.fit(current, checks.answers(con, lead, current)) == "fits"
+
+
+def test_a_recheck_asked_for_before_the_change_still_happens(con, lead):
+    _, suggestion = _checked_with_a_drop_suggested(con, lead)
+    actions.run(con, actions.preview(con, "recheck_lead", lead)["preview_id"], "owner")
+    actions.run(con, actions.preview(con, "accept_check_change", suggestion)["preview_id"], "owner")
+    assert checks.answers(con, lead, checks.active_set(con)) is None

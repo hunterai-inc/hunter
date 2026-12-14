@@ -75,8 +75,8 @@ def _suggestion(con, proposal_id: int) -> tuple:
 def _accept_describe(con, target_id, inputs):
     _, suggestion = _suggestion(con, target_id)
     return f"proposal:{target_id}", (
-        f"This changes the checks: {suggestion['why']} Every company is checked again, "
-        "and its cold email waits until it has been. A lead you released keeps getting cold email. Nothing is sent."
+        f"This changes the checks: {suggestion['why']} Each company keeps its last reading, "
+        "so no cold email waits because of this change. Nothing is sent."
     )
 
 
@@ -87,6 +87,7 @@ def _accept_apply(con, target_id, inputs, actor):
         raise ValueError("The checks have changed since this was suggested, so it no longer applies.")
     changed = checks.apply_change(current["checks"], suggestion["slug"], suggestion["change"])
     set_id = checks.save_set(con, changed, current.get("offer", ""), actor)
+    checks.carry_readings(con, current["id"], set_id)
     con.execute("UPDATE proposal SET status='accepted', decided_at=?, decided_by=? WHERE id=?", (now(), actor, target_id))
     return {"check_set": set_id}
 

@@ -205,6 +205,28 @@ def recheck_pending(con, account_id: int) -> bool:
     return not done or asked[0] > done
 
 
+def carry_readings(con, old_id: int, new_id: int) -> int:
+    """After a check is dropped or eased, each company's last reading still answers every check left.
+
+    Logs a new reading for the new set; the answers themselves are stored per check, not per set.
+    A company waiting for a recheck is left waiting. Does not commit.
+    """
+    latest: dict[str, dict] = {}
+    for row in con.execute(
+        "SELECT payload FROM event WHERE type='lead_checked' AND json_extract(payload, '$.check_set')=? ORDER BY id", (old_id,)
+    ):
+        reading = json.loads(row["payload"])
+        latest[reading["target"]] = reading
+    carried = 0
+    for target, reading in latest.items():
+        if recheck_pending(con, int(target.split(":")[1])):
+            continue
+        extra = {"domain": reading["domain"]} if "domain" in reading else {}  # older readings have no domain
+        log(con, "lead_checked", "hunter", target=target, check_set=new_id, carried_from=old_id, **extra)
+        carried += 1
+    return carried
+
+
 # --- answers -------------------------------------------------------------------------
 
 def _url_key(url: str) -> str:

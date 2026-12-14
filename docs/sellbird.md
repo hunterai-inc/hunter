@@ -175,7 +175,9 @@ With Hunter's connector installed, Sellbird runs Hunter inside it.
 4. **Replies are counted against the checks.** Hunter compares reply rates and suggests changes,
    which you accept or decline.
 
-Saving new checks pauses cold email until every company has been checked again. A lead you
+Saving new checks pauses cold email until every company has been checked again. Accepting a
+suggestion to drop a check or make it a nice-to-have keeps each company's last reading, so
+nothing waits. A lead you
 released keeps getting cold email. Replies to people who wrote back are never held.
 
 A company's email goes only when Hunter checked that company's own website. These always wait:
