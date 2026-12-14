@@ -13,7 +13,7 @@ Where an item says it is for the security review, that review has not been done 
   2026-02-01 are always right. Cold email: no. Dates are not used by the send rule.
 - **A number with one separator and exactly three digits after it ("1.500" or "1,500") is
   read as thousands, so 1500.** An amount really written with three decimals would read 1,000
-  times too large. Cold email: no. Amounts are not used by the send rule.
+  times too large. "0.500" and "0,500" are read as decimals, so 0.5. Cold email: no. Amounts are not used by the send rule.
 
 ## Importing
 
@@ -29,9 +29,8 @@ Where an item says it is for the security review, that review has not been done 
 
 ## Politeness when reading websites
 
-- **Hunter does not obey a robots.txt `Crawl-delay`.** It leaves one second between requests
-  to a site, but that gap is not shared when several reads of the same site run at once. A
-  site could see requests closer together than one a second. Cold email: no.
+- **Hunter does not obey a robots.txt `Crawl-delay`.** It leaves one second between its own
+  requests to a site, which can be shorter than a delay the site asks for. Cold email: no.
 
 ## The benchmark
 
@@ -42,10 +41,12 @@ Where an item says it is for the security review, that review has not been done 
 
 ## The preview id
 
-- **The preview id is an unkeyed hash.** It guards against a mistake, such as applying text
-  that changed after you saw it. It is not proof against someone who can edit your files, and
-  it does not stop them. Cold email: no. It covers the brief for Sellbird's knowledge file,
-  not the send rule.
+- **Preview ids are unkeyed hashes.** There are two: the Sellbird brief's preview id, and the
+  action preview id that guards actions such as `save_checks` and `release_lead`. Each guards
+  against a mistake, such as applying something that changed after you saw it. Neither is
+  secret, so anyone who can work one out could use it. Cold email: no. Anyone who can compute
+  one can already write to Hunter's files directly, so the id adds no new way in. Do not treat
+  either id as proof against tampering.
 
 ## Tests and tidiness
 
@@ -58,9 +59,8 @@ Where an item says it is for the security review, that review has not been done 
   `SELLBIRD_HOME` only when it is not already set. A developer who has it set could have the
   tests read their own Sellbird. Cold email: no. It affects only a developer running the
   tests, and the tests do not send.
-- **Small code tidiness items.** A parameter shares a name with a function, recording a fact
-  flattens the text of each item, and a quote's length is checked before its spacing is
-  tidied. Cold email: no. Nothing visible changes.
+- **Small code tidiness items.** A parameter shares a name with a function, and recording a fact
+  flattens the text of each item. Cold email: no. Nothing visible changes.
 
 ## Edge cases that end safely
 

@@ -126,8 +126,8 @@ empty and Hunter says so. Nothing is written.
 ### Preview, approve, apply
 
 1. **Preview.** Hunter returns the exact text, the file it would change, whether it would
-   replace an earlier section, and a preview id worked out from the text and from Sellbird's knowledge file as it is now.
-   Nothing changes.
+   replace an earlier section, and a preview id worked out from the text and from Sellbird's
+   knowledge file as it is now. Nothing changes.
 2. **You read it.** Claude is told to show you the whole text and to tell you that the buyer
    quotes in it will be sent to the model provider Sellbird uses.
 3. **Apply.** Only on a clear yes. Claude sends the preview id back. Hunter builds the text

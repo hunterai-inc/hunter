@@ -69,7 +69,8 @@ still change behaviour.
 - Import reads CSV files in subfolders, files separated by semicolons, numbers written
   12.000,50 or 12,000.50, and dates with a timezone. "1.500" and "1,500" are read as fifteen
   hundred.
-- A Sellbird stage called `closedwon` counts as won, and `closed` counts as contacted.
+- In a CRM export's stage column, `closedwon` and `closed won` count as won. In Sellbird, a lead
+  with the stage `closed` counts as contacted.
 - The Sellbird brief's preview id covers both the text and the knowledge file, so a file
   edited between preview and apply is refused.
 - A conversation whose facts were all refused goes to the back of the queue, so reading does
@@ -78,7 +79,9 @@ still change behaviour.
 - A column that restates whether a deal was won or lost, such as "Closed Reason", is listed
   as skipped, and matched by whole word. The report's count columns are headed Lost, Won and
   Open, and its text says how many quotes came from conversations with no deal.
-- "Rows skipped on import" counts each file once instead of every import ever run.
+- "Rows skipped on import" counts only the latest import for each source and kind, not every
+  import ever run. Every CSV file has the source "csv", so with two deal exports only the
+  later file's skipped rows are counted.
 - The send rule runs off Sellbird's event loop, so a slow lookup does not hold up other
   work. An action preview past its 30 minutes is marked expired and says so. A heartbeat
   that changed nothing adds no event to the log.
