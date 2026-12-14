@@ -1,0 +1,104 @@
+import os
+import re
+import tempfile
+
+os.environ.setdefault("SELLBIRD_HOME", tempfile.mkdtemp(prefix="sellbird-test-"))  # before Sellbird is imported
+
+import httpx
+import pytest
+
+from hunter import store
+from hunter_sellbird import pages
+
+
+@pytest.fixture
+def con(tmp_path, monkeypatch):
+    monkeypatch.setenv("HUNTER_HOME", str(tmp_path / "hunter"))
+    monkeypatch.delenv("HUNTER_WORKSPACE", raising=False)
+    connection = store.connect()
+    yield connection
+    connection.close()
+
+
+class Web:
+    """Invented websites served from memory, through httpx.MockTransport. Every request is recorded."""
+
+    def __init__(self, sites: dict):
+        self.sites, self.requests, self.agents = sites, [], set()
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(str(request.url))
+        self.agents.add(request.headers.get("user-agent", ""))
+        site = self.sites.get(request.url.host)
+        if site is None:
+            return httpx.Response(404)
+        path = request.url.path
+        if path in site.get("redirects", {}):
+            return httpx.Response(301, headers={"location": site["redirects"][path]})
+        if path == "/robots.txt":
+            robots = site.get("robots")
+            return httpx.Response(200, text=robots) if robots is not None else httpx.Response(404)
+        body = site.get("pages", {}).get(path)
+        if body is None:
+            return httpx.Response(404)
+        content = body.encode() if isinstance(body, str) else body
+        return httpx.Response(200, content=content, headers={"content-type": site.get("type", "text/html; charset=utf-8")})
+
+    def client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(self), headers={"User-Agent": pages.USER_AGENT},
+                                 timeout=pages.TIMEOUT, follow_redirects=True)
+
+
+class Sleeps:
+    def __init__(self):
+        self.calls = []
+
+    async def __call__(self, seconds):
+        self.calls.append(seconds)
+
+
+# check slug -> (a sentence meaning yes, a sentence meaning no)
+MARKERS = {
+    "phone_only_booking": ("We take appointments by phone only.", "Book online any time with our online booking."),
+    "several_dentists": ("Dr. Avery and Dr. Brooks see patients", "Our dentist, Dr. Avery, sees every patient"),
+    "evening_hours": ("Open until 8 pm on weekdays.", "We close at 5 pm every day."),
+}
+CHECKS = [
+    {"slug": "phone_only_booking", "question": "Is booking done by phone only, with no online booking?", "role": "must"},
+    {"slug": "several_dentists", "question": "Does the practice have more than one dentist?", "role": "must"},
+    {"slug": "evening_hours", "question": "Is the practice open in the evening or at weekends?", "role": "nice"},
+]
+
+
+def dental(phone_only=True, two=True, evenings=False, robots=""):
+    """An invented dental practice website: a home page linking to booking, team and blog pages."""
+    pick = lambda slug, yes: MARKERS[slug][0 if yes else 1]
+    return {"robots": robots, "pages": {
+        "/": ("<html><body><h1>Smile Dental</h1><p>Family dentistry since 1998. We look after the whole family, "
+              "from first teeth to dentures, in a calm and friendly practice near the park.</p>"
+              '<a href="/booking">Book a visit</a> <a href="/team">Our team</a> <a href="/blog">Blog</a></body></html>'),
+        "/booking": f"<html><body><p>{pick('phone_only_booking', phone_only)}</p><p>{pick('evening_hours', evenings)}</p></body></html>",
+        "/team": f"<html><body><p>{pick('several_dentists', two)} at our practice.</p></body></html>",
+        "/blog": "<html><body><p>Ten tips for brighter teeth.</p></body></html>",
+    }}
+
+
+def pages_in(prompt: str) -> dict[str, str]:
+    parts = re.split(r"^=== (\S+) ===$", prompt, flags=re.M)
+    return {parts[i]: parts[i + 1] for i in range(1, len(parts) - 1, 2)}
+
+
+async def think(prompt: str) -> dict:
+    """A stand-in for Claude: answers each check from the marker sentences on the pages."""
+    found, answers = pages_in(prompt), []
+    for slug, (yes, no) in MARKERS.items():
+        if f"- {slug}:" not in prompt:
+            continue
+        for url, text in found.items():
+            if yes in text or no in text:
+                answer, quote = ("yes", yes) if yes in text else ("no", no)
+                answers.append({"slug": slug, "answer": answer, "quote": quote, "url": url})
+                break
+        else:
+            answers.append({"slug": slug, "answer": "unclear", "reason": "not on the pages"})
+    return {"answers": answers}
