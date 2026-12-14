@@ -13,7 +13,7 @@ Hunter never writes to a CRM, and it has no live connection of its own to one.
 
 ## Export files
 
-Say something like "Set up Hunter with the exports in my Downloads folder". Claude calls
+Say something like "Set up Hunter with the exports in the Sales exports folder on my Desktop". Claude calls
 `hunter_import` with a file or a folder.
 
 **One file.** It must be a `.csv`.

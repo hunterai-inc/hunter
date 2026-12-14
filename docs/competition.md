@@ -5,8 +5,9 @@ documentation. Prices are as shown that day.
 
 ## The one-line difference
 
-Palantir, Octave and Rox depend on people to model your business. Hunter's bet is that the
-coding agent you already pay for can do it, from one plugin, on your machine.
+Palantir's ontologies are built by forward-deployed engineers, and Octave's site says "we
+build your instance". Hunter's bet is that the agent you already pay for can do the
+modelling, from one plugin, on your machine.
 
 ## Against each competitor
 
@@ -18,8 +19,8 @@ coding agent you already pay for can do it, from one plugin, on your machine.
 | **Attio** | An AI CRM | $0 to $1,000/month; SQL over MCP on the top plan | Not a CRM. Sits on top of whichever one you have. Read-only SQL is free. |
 | **Day AI**, **Lightfield**, **Clarify** | CRMs that build a "company brain" from email and meetings | Day AI $0 to $800/month; Lightfield $999 to $2,999/month | You do not move your CRM. Your data does not leave your machine. |
 | **Gong**, **Common Room** | Revenue graphs over calls and buyer signals | Sales-led | Open, portable and inspectable down to the source row. |
-| **Sellbird** | Open-source outbound: finds buyers, writes and sends email | Free (AGPL); hosted version announced | A partner, not a rival. Sellbird acts but its knowledge is fixed files and its fit score has fixed weights. Hunter reads Sellbird's results and hands back what the business's own deals show. |
-| **Cognee**, **Onyx**, **Zep** | Open-source memory and search for agents, any domain | Free and paid tiers | They retrieve documents. Hunter counts outcomes: it knows what a deal is and whether it was won. |
+| **Sellbird** | Open-source outbound: finds buyers, writes and sends email | Free (AGPL); hosted version announced | A partner, not a rival. Sellbird acts. In the version we read (commit `b9787e4`), its product knowledge is a set of files you edit and its fit score uses set weights. Hunter reads Sellbird's results and hands back what the business's own deals show. |
+| **Cognee**, **Onyx**, **Zep** | Open-source memory and search for agents, any domain | Free and paid tiers | They are built for memory and retrieval in any domain. Hunter is narrower: it knows what a deal is and whether it was won, and it counts. |
 | **Twenty**, **Krayin** | Open-source CRMs | Free | Not a CRM. |
 
 ## The six differentiators
@@ -29,16 +30,14 @@ coding agent you already pay for can do it, from one plugin, on your machine.
 2. **No fact without a quote.** A model cannot store a claim unless the words are in the
    source. Enforced by code, checkable by anyone.
 3. **It grades itself.** Deals close won or lost, so Hunter's patterns are tested against
-   outcomes with a published benchmark. A general memory tool has no ground truth to test
-   against.
+   outcomes with a published benchmark. That is possible because the domain is narrow.
 4. **Counts, labels and limits.** Denominators on every number, a label on every pattern,
-   and "insufficient data" where a competitor's dashboard would still draw a bar.
+   and "insufficient data" where a chart would otherwise show a rate from two deals.
 5. **Yours.** One SQLite file on your machine, Apache-2.0 code, no model key, no vendor
    holding your pipeline.
 6. **It closes the loop with outbound.** Hunter reads what Sellbird did and what came of
-   it, and hands back an approved brief that Sellbird's agents read. The products above
-   either analyse or act; the ones that do both keep the loop inside their own hosted
-   system.
+   it, and hands back an approved brief that Sellbird's agents read. Both ends are open
+   source and run on your machine.
 
 ## What Hunter does not have
 

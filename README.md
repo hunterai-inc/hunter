@@ -50,7 +50,7 @@ Everything happens in chat. Hunter is a set of tools Claude uses, and a place th
 | **Steer your outbound** | With Sellbird: Hunter drafts a short brief from the strong patterns. If you approve the exact text, it goes into the knowledge file Sellbird's agents read. | [Hunter and Sellbird](docs/sellbird.md) |
 
 ```text
-You:    Set up Hunter with the exports in my Downloads folder.
+You:    Set up Hunter with the exports in the Sales exports folder on my Desktop.
 Claude: Imported 212 deals (61 won, 94 lost, 57 open), 140 companies and 38 call
         transcripts. 4 transcripts are not linked to a deal. Want me to read the calls?
 You:    Yes.
@@ -106,7 +106,7 @@ Show me the Hunter demo.
 ### Plug in what you have
 
 ```text
-Set up Hunter with the exports in my Downloads folder.
+Set up Hunter with the exports in the Sales exports folder on my Desktop.
 ```
 
 | What you have | How it gets in | Good for |

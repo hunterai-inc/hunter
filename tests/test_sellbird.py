@@ -37,7 +37,7 @@ def make_sellbird(folder, people=SEVEN):
     db = sqlite3.connect(folder / "data" / "sellbird.db")
     db.executescript(SCHEMA)
     db.executemany("INSERT INTO companies VALUES (?,?,?,?,?,?,?)", [
-        ("c1", "Harbor Freight Co", "harbor.example", "", "logistics", "11-50", "Denver"),
+        ("c1", "Harborline Cargo Co", "harbor.example", "", "logistics", "11-50", "Denver"),
         ("c2", "Cedar Retail", "cedar.example", "", "retail", "51-200", "Austin")])
     db.executemany("INSERT INTO prospects VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", [
         (pid, company, first, "Example", f"{pid}@{'harbor' if company == 'c1' else 'cedar'}.example", "Head of Ops",
@@ -78,18 +78,18 @@ def test_people_become_deals_with_honest_outcomes(con, tmp_path):
 def test_signals_become_yes_or_no_on_the_account(con, tmp_path):
     sellbird.sync(con, make_sellbird(tmp_path / "sb"))
     accounts = {r["name"]: json.loads(r["props"]) for r in con.execute("SELECT name, props FROM object WHERE type='account'")}
-    assert accounts["Harbor Freight Co"]["signal_hiring_role"] == "yes"
+    assert accounts["Harborline Cargo Co"]["signal_hiring_role"] == "yes"
     assert accounts["Cedar Retail"]["signal_hiring_role"] == "no"
-    assert accounts["Harbor Freight Co"]["signal_funding_round"] == "yes"
+    assert accounts["Harborline Cargo Co"]["signal_funding_round"] == "yes"
     assert accounts["Cedar Retail"]["signal_funding_round"] == "no"  # Sellbird's own "no" is a zero, whatever the note says
-    assert accounts["Harbor Freight Co"]["industry"] == "logistics"
+    assert accounts["Harborline Cargo Co"]["industry"] == "logistics"
 
 
 def test_reply_threads_become_conversations_on_the_deal(con, tmp_path):
     result = sellbird.sync(con, make_sellbird(tmp_path / "sb"))
     assert result["conversations"] == {"with_replies": 1, "new_or_changed": 1}  # the thread with no reply is left out
     nxt = facts.next_conversation(con)
-    assert nxt["about"] == {"type": "deal", "name": "Ben Example at Harbor Freight Co"}
+    assert nxt["about"] == {"type": "deal", "name": "Ben Example at Harborline Cargo Co"}
     assert nxt["text"] == f"Rep: Saw you are hiring dispatchers.\n\nBuyer: {COMPLEX}"
     saved = facts.record(con, nxt["interaction_id"], [{"type": "objection", "value": "implementation complexity", "quote": COMPLEX}])
     assert saved["refused"] == [] and saved["remaining"] == 0
