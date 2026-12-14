@@ -13,7 +13,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
-from . import facts, ingest
+from . import analyze, facts, ingest
 from .store import log, now
 
 ROLES = ("must", "nice")
@@ -248,3 +248,86 @@ def set_checking_status(con, state: str, reason: str = "") -> None:
         return
     log(con, "checking_status", "hunter", state=state, reason=reason)
     con.commit()
+
+# --- the gate and the ranking --------------------------------------------------------
+
+QUOTE_SHOWN = 120
+
+
+def showing_sample(con) -> bool:
+    return bool(con.execute("SELECT 1 FROM source_record WHERE source='sample' LIMIT 1").fetchone())
+
+
+def gate(con, company_id: str) -> tuple[str, str]:
+    """May a cold email to this Sellbird company go? ('send', ''), ('hold', reason) or ('cancel', reason).
+
+    Whenever Hunter is not sure, the email waits.
+    """
+    if showing_sample(con):
+        return "hold", "Hunter is showing sample data"
+    current = active_set(con)
+    if not current:
+        return "hold", "Hunter has no checks yet"
+    account = account_for_company(con, company_id)
+    if account is None:
+        return "hold", "Waiting to be checked"
+    state = lead_state(con, account)
+    if state == "released":
+        return "send", ""
+    if state == "cancelled":
+        return "cancel", "Cancelled in Hunter"
+    got = answers(con, account, current)
+    verdict = fit(current, got)
+    if verdict == "fits":
+        return "send", ""
+    if verdict == "not checked":
+        props = json.loads(con.execute("SELECT props FROM object WHERE id=?", (account,)).fetchone()["props"])
+        return ("hold", "Waiting to be checked") if props.get("domain") else (
+            "hold", "Couldn't confirm: there is no website to check")
+    musts = [c for c in current["checks"] if c["role"] == "must"]
+    if verdict == "does not fit":
+        check = next(c for c in musts if got[c["slug"]]["answer"] == "no")
+        quote = got[check["slug"]]["quote"][:QUOTE_SHOWN]
+        return "hold", f"Doesn't fit: {check['question']} The site says: \"{quote}\""
+    check = next(c for c in musts if got[c["slug"]]["answer"] == "unclear")
+    return "hold", f"Couldn't confirm: {check['question']}"
+
+
+def matched_patterns(props: dict, wins: list[dict]) -> list[str]:
+    """The winning patterns about a property this company has, described with their counts."""
+    out = []
+    for pattern in wins:
+        dimension, value = pattern["dimension"], pattern["value"]
+        have = props.get(dimension)
+        if dimension == "company_size" and isinstance(props.get("employees"), (int, float)):
+            have = analyze.size_band(props["employees"])
+        if have is not None and str(have) == value:
+            out.append(f"{dimension} = {value}: {pattern['won']} of {pattern['n']} won")
+    return out
+
+
+def rank(con, fit_filter: str = "", limit: int = 50, offset: int = 0) -> dict:
+    """Every lead with its fit, ordered: fits first, then by nice-to-haves met, then by winning patterns matched."""
+    if fit_filter and fit_filter not in FITS:
+        raise ValueError(f"'{fit_filter}' is not a fit. Use one of: {', '.join(FITS)}.")
+    current = active_set(con)
+    wins = [p for p in analyze.patterns(con, goal="won")["patterns"] if p["direction"] == "wins more"]
+    musts = [c for c in (current or {}).get("checks", []) if c["role"] == "must"]
+    nices = [c for c in (current or {}).get("checks", []) if c["role"] == "nice"]
+    rows = []
+    for lead in leads(con):
+        got = answers(con, lead["account_id"], current) if current else None
+        met = lambda group: sum(1 for c in group if got and got[c["slug"]]["answer"] == "yes")
+        rows.append({
+            "account_id": lead["account_id"], "name": lead["name"], "domain": lead["domain"],
+            "fit": fit(current, got), "must_met": f"{met(musts)} of {len(musts)}", "nice_met": f"{met(nices)} of {len(nices)}",
+            "patterns": matched_patterns(lead["props"], wins), "state": lead_state(con, lead["account_id"]) or None,
+            "_nice": met(nices),
+        })
+    rows.sort(key=lambda r: (FITS.index(r["fit"]), -r["_nice"], -len(r["patterns"]), r["name"] or ""))
+    counts = {f: sum(r["fit"] == f for r in rows) for f in FITS}
+    if fit_filter:
+        rows = [r for r in rows if r["fit"] == fit_filter]
+    for row in rows:
+        row.pop("_nice")
+    return {"check_set": current, "counts": counts, "total": len(rows), "leads": rows[offset:offset + limit]}
