@@ -109,17 +109,20 @@ def parse_date(value) -> str | None:
 
 
 def parse_number(value) -> float | None:
-    """A number written either way: 12,000.50 or 12.000,50. With only one separator, a comma followed by one or
-    two digits is a decimal comma, and several dots are thousands."""
+    """A number written either way: 12,000.50 or 12.000,50. With one kind of separator, once, one or two digits after
+    it are a decimal; exactly three are thousands (unless the whole part is 0). Several of the same mean thousands."""
     text = re.sub(r"[^0-9.,\-]", "", str(value or ""))
     if "," in text and "." in text:
         decimal = "," if text.rfind(",") > text.rfind(".") else "."
         text = text.replace("." if decimal == "," else ",", "").replace(",", ".")
     elif "," in text:
-        tail = text.rpartition(",")[2]
-        text = text.replace(",", ".") if text.count(",") == 1 and len(tail) in (1, 2) else text.replace(",", "")
-    elif text.count(".") > 1:
-        text = text.replace(".", "")
+        whole, _, tail = text.rpartition(",")
+        decimal = text.count(",") == 1 and (len(tail) in (1, 2) or (len(tail) == 3 and whole in ("0", "-0")))
+        text = text.replace(",", ".") if decimal else text.replace(",", "")
+    elif "." in text:
+        whole, _, tail = text.rpartition(".")
+        if text.count(".") > 1 or (len(tail) == 3 and whole not in ("0", "-0")):
+            text = text.replace(".", "")  # a dot before exactly three digits is a thousands separator
     try:
         return float(text) if text not in ("", "-", ".") else None
     except ValueError:
@@ -405,9 +408,10 @@ def csv_dialect(path: Path):
     with path.open(newline="", encoding="utf-8-sig", errors="replace") as handle:
         sample = handle.read(8192)
     try:
-        return csv.Sniffer().sniff(sample, delimiters=",;\t")
+        delimiter = csv.Sniffer().sniff(sample, delimiters=",;\t").delimiter
     except csv.Error:
         return csv.excel
+    return type("Sniffed", (csv.excel,), {"delimiter": delimiter})  # only the separator; quoting stays standard
 
 
 def import_csv(con, path: str | Path, kind: str | None = None, source: str | None = None) -> dict:
