@@ -2,7 +2,9 @@
 
 At most five companies a heartbeat, one at a time, so a site is never asked more than once a
 second and far fewer than twenty sites are read a minute. The step stops starting new
-companies after 40 seconds, because Sellbird stops any step that runs past two minutes.
+companies after 40 seconds, and stops a company that is still running at 100 seconds, because
+Sellbird stops any step that runs past two minutes. A company stopped that way is recorded as
+unclear, so the next heartbeat moves on.
 """
 
 from __future__ import annotations
@@ -46,6 +48,18 @@ def _brain_think(ctx):
 
 
 NO_TEXT = "There was no readable text on the website"
+TOO_LONG = "Hunter could not finish checking this company in time"
+
+
+def _failed(con, lead: dict, current: dict, reason: str) -> bool:
+    """Record one company as unclear after its check failed. False when even that could not be recorded."""
+    try:
+        con.rollback()
+        _all_unclear(con, lead["account_id"], current, reason)
+        return True
+    except Exception:
+        logger.exception("Hunter could not record the failure either; ending this step")
+        return False
 
 
 def _fresh(saved: list[dict], domain: str) -> list[dict]:
@@ -109,6 +123,7 @@ async def step(ctx, *, think=None, client=None, sleep=None, clock=time.monotonic
         checks.suggest_changes(con)
         todo = [l for l in checks.leads(con) if l["domain"] and checks.answers(con, l["account_id"], current) is None]
         if not todo:
+            checks.set_checking_status(con, "running")
             return
         paused = getattr(think, "paused_reason", lambda: "")()
         if paused:
@@ -122,19 +137,21 @@ async def step(ctx, *, think=None, client=None, sleep=None, clock=time.monotonic
                 remaining = STEP_SECONDS - elapsed
                 if elapsed > BUDGET_SECONDS or remaining <= 0:
                     break
+                deadline = asyncio.timeout(remaining)
                 try:
-                    async with asyncio.timeout(remaining):
+                    async with deadline:
                         if not await check_one(con, lead, current, think, client, sleep or asyncio.sleep):
                             break
-                except TimeoutError:
-                    break
+                except TimeoutError as error:
+                    if deadline.expired():  # the step's own deadline: this company took too long
+                        _failed(con, lead, current, TOO_LONG)
+                        break
+                    logger.exception(f"Hunter could not check {lead['domain']}")
+                    if not _failed(con, lead, current, f"Hunter could not check this company ({type(error).__name__})"):
+                        break
                 except Exception as error:
                     logger.exception(f"Hunter could not check {lead['domain']}")
-                    unclear = [{"slug": c["slug"], "answer": "unclear", "reason": f"Hunter could not check this company ({type(error).__name__})"} for c in current["checks"]]
-                    try:
-                        checks.record_answers(con, lead["account_id"], unclear, "hunter")
-                    except Exception:
-                        logger.exception("Hunter could not record the failure either; ending this step")
+                    if not _failed(con, lead, current, f"Hunter could not check this company ({type(error).__name__})"):
                         break
         finally:
             if own:

@@ -1,3 +1,5 @@
+import asyncio
+
 from types import SimpleNamespace
 
 import pytest
@@ -101,7 +103,7 @@ async def test_one_company_failing_does_not_stop_the_others(con, world):
     assert checks.rank(con)["counts"]["not checked"] == 2  # five were attempted, the failing one included
 
 
-async def test_a_slow_company_is_left_unchecked_when_the_step_limit_passes(con, world, monkeypatch):
+async def test_a_slow_company_is_held_as_unclear_when_the_step_limit_passes(con, world, monkeypatch):
     import asyncio
     import time
 
@@ -113,7 +115,8 @@ async def test_a_slow_company_is_left_unchecked_when_the_step_limit_passes(con, 
     began = time.monotonic()
     await beat(world, slow)
     assert time.monotonic() - began < 2
-    assert checks.rank(con)["counts"]["not checked"] == 7
+    counts = checks.rank(con)["counts"]
+    assert counts["unclear"] == 1 and counts["not checked"] == 6
 
 
 async def test_a_failing_sync_still_lets_known_companies_be_checked(con, world, monkeypatch):
@@ -258,3 +261,47 @@ async def test_a_company_listed_only_by_a_social_or_free_mail_address_is_not_rea
     got = checks.answers(con, checks.account_for_company(con, "c9"), checks.active_set(con))
     assert {a["answer"] for a in got.values()} == {"unclear"}
     assert {a["reason"] for a in got.values()} == {checks.NO_SITE}
+
+
+async def test_a_timeout_inside_one_company_is_that_company_s_failure_only(con, world):
+    seen = []
+
+    async def times_out_once(prompt):
+        seen.append(prompt)
+        if len(seen) == 1:
+            raise TimeoutError("Claude took too long")
+        return await think(prompt)
+
+    await beat(world, times_out_once)
+    counts = checks.rank(con)["counts"]
+    assert counts["not checked"] == 2  # five handled this beat, not one
+    assert counts["unclear"] == 1
+
+
+async def test_a_company_that_never_finishes_is_held_and_the_next_beat_moves_on(con, world, monkeypatch):
+    monkeypatch.setattr(tick, "STEP_SECONDS", 1.0)
+    stuck = {}
+
+    async def stuck_once(prompt):
+        if not stuck:
+            stuck["prompt"] = prompt
+            await asyncio.sleep(60)
+        return await think(prompt)
+
+    await beat(world, stuck_once)
+    ranked = checks.rank(con)
+    assert ranked["counts"]["unclear"] == 1
+    held = next(l for l in ranked["leads"] if l["fit"] == "unclear")
+    assert {c["reason"] for c in checks.lead_detail(con, held["account_id"])["checks"]} == {tick.TOO_LONG}
+    monkeypatch.setattr(tick, "STEP_SECONDS", 100.0)
+    await beat(world, stuck_once)
+    assert checks.rank(con)["counts"]["not checked"] == 1
+
+
+async def test_paused_does_not_stay_shown_once_there_is_nothing_to_wait_for(con, world):
+    await beat(world)
+    await beat(world)
+    assert checks.rank(con)["counts"]["not checked"] == 0
+    checks.set_checking_status(con, "paused", "Claude did not answer. Hunter will try again next cycle.")
+    await beat(world)
+    assert checks.checking_status(con)["state"] == "running"
