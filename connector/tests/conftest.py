@@ -1,6 +1,7 @@
 import asyncio
 import os
 import re
+import sqlite3
 import tempfile
 
 os.environ.setdefault("SELLBIRD_HOME", tempfile.mkdtemp(prefix="sellbird-test-"))  # before Sellbird is imported
@@ -119,3 +120,19 @@ async def think(prompt: str) -> dict:
         else:
             answers.append({"slug": slug, "answer": "unclear", "reason": "not on the pages"})
     return {"answers": answers}
+
+
+async def make_sellbird(folder, companies):
+    """A Sellbird data folder made with Sellbird's own schema, holding the given (id, name, domain) companies."""
+    from sellbird.state import StateManager
+
+    (folder / "data").mkdir(parents=True)
+    db = folder / "data" / "sellbird.db"
+    state = StateManager(str(db))
+    await state.init_db()
+    close = getattr(state, "close", None)
+    if close:
+        await close()
+    with sqlite3.connect(db) as raw:
+        raw.executemany("INSERT INTO companies(id, name, domain) VALUES (?,?,?)", companies)
+    return folder
