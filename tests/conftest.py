@@ -52,6 +52,12 @@ def world(con, tmp_path):
 BOOKING = "To book a visit, call the front desk. We take appointments by phone only. Open until 8 pm on weekdays."
 TEAM = "Dr. Avery and Dr. Brooks see patients at our practice."
 
+CHECKS = [
+    {"slug": "phone_only_booking", "question": "Is booking done by phone only, with no online booking?", "role": "must"},
+    {"slug": "several_dentists", "question": "Does the practice have more than one dentist?", "role": "must"},
+    {"slug": "evening_hours", "question": "Is the practice open in the evening or at weekends?", "role": "nice"},
+]
+
 
 @pytest.fixture
 def lead(con):
