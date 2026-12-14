@@ -1,0 +1,12 @@
+{
+  "name": "hunter",
+  "description": "Hunter: the open-source Palantir for revenue, as a plugin.",
+  "owner": { "name": "Hunter AI" },
+  "plugins": [
+    {
+      "name": "hunter",
+      "source": "./",
+      "description": "A local revenue ontology your agent can query: deals, accounts, conversations and facts with quotes."
+    }
+  ]
+}

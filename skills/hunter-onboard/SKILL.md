@@ -1,0 +1,40 @@
+---
+name: hunter-onboard
+description: Set up Hunter with a business's sales data. Use when the person wants to connect, plug in, import or load their CRM, HubSpot, Salesforce, exports, call transcripts, emails or Sellbird into Hunter, asks to "set up Hunter", or asks to see a demo.
+---
+
+# Set up Hunter with a business's data
+
+The person is probably not technical. Never ask them to open a terminal, run a command or
+edit a file. You do those things with Hunter's tools, and you tell them in plain words what
+happened.
+
+1. Call `hunter_status` and read its `next` line. If the demo is on (`demo` is true) and
+   they want to load their own data, call `hunter_demo` with action `stop` first.
+2. If they only want to see what Hunter does, call `hunter_demo` and walk them through the
+   summary. Say clearly that the company is invented.
+3. Otherwise ask what they have, and load it in whichever of these ways fits:
+   - **Files.** CSV exports of deals, companies and contacts, and call or email transcripts
+     (`.md` or `.txt`). Call `hunter_import` with the file or folder.
+   - **A connector they have already added to Claude** (HubSpot, a call recorder, anything).
+     Pull the records with that connector's own tools and pass them to `hunter_add_records`,
+     at most 200 per call, keeping each record's own field names and id. After the last
+     batch, compare `total_from_this_source` with the count the connector reports, and tell
+     the person if they differ. For more than about 2,000 records, suggest an export file.
+   - **Sellbird.** Call `hunter_connect_sellbird`. If it cannot find Sellbird, ask where
+     Sellbird is installed and pass that folder.
+4. Call `hunter_status` again. Report in plain words:
+   - how many deals, and how many are won, lost and open;
+   - how many accounts, contacts and conversations;
+   - every gap it lists, with what fixes it.
+5. For each file under `not_imported`, ask what it holds, then import it again alone with
+   `kind` set to `deal`, `account` or `contact`.
+6. For conversations that are not linked, explain the fix: a first line in the file such as
+   `deal: <the deal's name>`. Add those lines yourself only if the person tells you which
+   deal each file belongs to. Never guess a link.
+7. If there are fewer than about 20 closed deals, say that patterns will mostly come back as
+   "insufficient data" until there are more.
+
+Then offer the next step: reading the conversations (`hunter-read-calls`).
+
+Hunter never writes to a CRM and never sends anything.
