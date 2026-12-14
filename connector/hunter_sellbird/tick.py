@@ -23,6 +23,7 @@ from . import judge, pages
 logger = logging.getLogger("hunter_sellbird")
 LEADS_PER_TICK = 5
 BUDGET_SECONDS = 40.0
+STEP_SECONDS = 100.0
 THINK_SECONDS = 45.0
 REUSE_DAYS = 30
 JSON_ONLY = "\n\nRespond ONLY with valid JSON. No markdown, no explanation."
@@ -78,11 +79,12 @@ async def step(ctx, *, think=None, client=None, sleep=None, clock=time.monotonic
         from sellbird import paths
 
         sellbird_home = paths.PROJECT_ROOT
+    started = clock()
     think = think or _brain_think(ctx)
     with closing(store.connect()) as con:
         try:
             hunter_sellbird.sync(con, sellbird_home)
-        except ValueError as error:
+        except Exception as error:
             logger.warning(f"Hunter did not bring Sellbird's results in: {error}")
         checks.expire_pages(con)
         con.commit()
@@ -97,14 +99,28 @@ async def step(ctx, *, think=None, client=None, sleep=None, clock=time.monotonic
         if paused:
             checks.set_checking_status(con, "paused", paused)
             return
-        started, own = clock(), client is None
+        own = client is None
         client = client or httpx.AsyncClient(headers={"User-Agent": pages.USER_AGENT}, timeout=pages.TIMEOUT, follow_redirects=True)
         try:
             for lead in todo[:LEADS_PER_TICK]:
-                if clock() - started > BUDGET_SECONDS:
+                elapsed = clock() - started
+                remaining = STEP_SECONDS - elapsed
+                if elapsed > BUDGET_SECONDS or remaining <= 0:
                     break
-                if not await check_one(con, lead, current, think, client, sleep or asyncio.sleep):
+                try:
+                    async with asyncio.timeout(remaining):
+                        if not await check_one(con, lead, current, think, client, sleep or asyncio.sleep):
+                            break
+                except TimeoutError:
                     break
+                except Exception as error:
+                    logger.exception(f"Hunter could not check {lead['domain']}")
+                    unclear = [{"slug": c["slug"], "answer": "unclear", "reason": f"Hunter could not check this company ({type(error).__name__})"} for c in current["checks"]]
+                    try:
+                        checks.record_answers(con, lead["account_id"], unclear, "hunter")
+                    except Exception:
+                        logger.exception("Hunter could not record the failure either; ending this step")
+                        break
         finally:
             if own:
                 await client.aclose()

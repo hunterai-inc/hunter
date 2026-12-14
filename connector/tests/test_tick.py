@@ -82,3 +82,76 @@ async def test_nothing_is_checked_without_checks_or_with_the_demo_loaded(con, wo
     con.commit()
     await beat(world)
     assert world.web.requests == []
+
+
+async def test_one_company_failing_does_not_stop_the_others(con, world):
+    failed = []
+
+    async def flaky(prompt):
+        domain = next(f"p{i}.example" for i in range(7) if f"p{i}.example" in prompt)
+        if not failed:
+            failed.append(domain)
+        if domain == failed[0]:
+            raise RuntimeError("boom")
+        return await think(prompt)
+    await beat(world, flaky)
+    account = checks.account_for_company(con, f"c{failed[0][1]}")
+    got = checks.answers(con, account, checks.active_set(con))
+    assert {a["reason"] for a in got.values()} == {"Hunter could not check this company (RuntimeError)"}
+    assert checks.rank(con)["counts"]["not checked"] == 2  # five were attempted, the failing one included
+
+
+async def test_a_slow_company_is_left_unchecked_when_the_step_limit_passes(con, world, monkeypatch):
+    import asyncio
+    import time
+
+    monkeypatch.setattr(tick, "STEP_SECONDS", 0.3)
+
+    async def slow(prompt):
+        await asyncio.sleep(5)
+        return await think(prompt)
+    began = time.monotonic()
+    await beat(world, slow)
+    assert time.monotonic() - began < 2
+    assert checks.rank(con)["counts"]["not checked"] == 7
+
+
+async def test_a_failing_sync_still_lets_known_companies_be_checked(con, world, monkeypatch):
+    import sqlite3
+
+    async def silent(prompt):
+        return None
+    await beat(world, silent)  # brings the companies in, checks none
+    def broken(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(tick.hunter_sellbird, "sync", broken)
+    await beat(world)
+    assert checks.rank(con)["counts"]["not checked"] == 2
+
+
+async def test_the_sellbird_brain_is_wrapped_as_a_think_function(monkeypatch):
+    import sellbird.brain
+
+    calls, replies = [], iter(["", "no json here", '{"answers": []}'])
+
+    class FakeBrain:
+        paused_reason = "usage limit"
+
+        def __init__(self, state, config=None):
+            pass
+
+        async def think(self, prompt, **kwargs):
+            calls.append(kwargs)
+            return next(replies)
+
+        @staticmethod
+        def _extract_json(text):
+            return {"answers": []} if text.startswith("{") else None
+
+    monkeypatch.setattr(sellbird.brain, "Brain", FakeBrain)
+    think_fn = tick._brain_think(CTX)
+    assert await think_fn("p") is None
+    assert await think_fn("p") == "not json"
+    assert await think_fn("p") == {"answers": []}
+    assert think_fn.paused_reason() == "usage limit"
+    assert all(c["timeout"] == tick.THINK_SECONDS and c["max_retries"] == 0 for c in calls)
