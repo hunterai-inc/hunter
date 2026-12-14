@@ -312,6 +312,18 @@ async def test_a_heartbeat_that_checked_companies_records_its_time(con, world):
     await beat(world)
     rows = con.execute("SELECT payload FROM event WHERE type='heartbeat'").fetchall()
     assert len(rows) == 1 and json.loads(rows[0]["payload"])["checked"] == 5
+    assert json.loads(rows[0]["payload"])["claude_calls"] == 5
     await beat(world)
     await beat(world)  # nothing left to check: no event
     assert con.execute("SELECT COUNT(*) FROM event WHERE type='heartbeat'").fetchone()[0] == 2
+
+
+def test_the_trial_script_copies_tick_s_reason_strings():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "scripts" / "trial.py"
+    spec = importlib.util.spec_from_file_location("trial", path)
+    trial = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(trial)
+    assert trial.NO_TEXT == tick.NO_TEXT and trial.TOO_LONG == tick.TOO_LONG

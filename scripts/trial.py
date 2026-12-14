@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 import sys
 from collections import Counter
 from contextlib import closing
@@ -23,7 +24,24 @@ from hunter import checks, facts, query, store
 
 REPO = Path(__file__).resolve().parents[1]
 FIELDS = ["account_id", "company", "website", "hunter_verdict", "reasons", "quotes", "pages", "owner_agrees", "owner_reason"]
-NOT_READ = ("couldn't read the website", checks.NO_SITE)
+# Copies of connector/hunter_sellbird/tick.py's strings (a test in connector/tests keeps them equal).
+NO_TEXT = "There was no readable text on the website"
+TOO_LONG = "Hunter could not finish checking this company in time"
+CANNOT_READ = "couldn't read the website"
+CANNOT_CHECK = "Hunter could not check this company"
+NO_ANSWER = "Claude found no answer on the website"
+FIXED = {NO_TEXT, TOO_LONG, "quote not found on page", "no usable answer"}
+
+
+def bucket(reason: str) -> str:
+    """A fixed category for an unclear reason, so no free text from Claude or a website reaches a count."""
+    if reason == checks.NO_SITE:
+        return "no website of its own"
+    if reason.startswith(CANNOT_READ + ":"):
+        return re.sub(r"\d+", "N", reason)
+    if reason.startswith(CANNOT_CHECK):
+        return CANNOT_CHECK
+    return reason if reason in FIXED else NO_ANSWER
 
 
 def safe(cell) -> str:
@@ -63,35 +81,38 @@ def score(path: Path) -> dict:
         rows = list(csv.DictReader(handle))
     marked = [r for r in rows if _yes(r.get("owner_agrees") or "") is not None]
     wrong = lambda verdict: sum(1 for r in marked if r["hunter_verdict"] == verdict and not _yes(r["owner_agrees"]))
-    unclear = Counter(reason for r in rows if r["hunter_verdict"] == "unclear"
+    unclear = Counter(bucket(reason) for r in rows if r["hunter_verdict"] == "unclear"
                       for reason in (r.get("reasons") or "no reason").split(" | "))
     return {
         "companies": len(rows), "marked": len(marked),
         "verdicts": dict(Counter(r["hunter_verdict"] for r in rows)),
         "wrong_fits": wrong("fits"), "wrong_does_not_fit": wrong("does not fit"),
+        "fits_unmarked": sum(1 for r in rows if r["hunter_verdict"] == "fits" and _yes(r.get("owner_agrees") or "") is None),
         "unclear_reasons": dict(unclear),
-        "unreadable": sum(n for reason, n in unclear.items() if reason.startswith(NOT_READ)),
+        "unreadable": sum(n for reason, n in unclear.items() if reason.startswith(CANNOT_READ) or reason == "no website of its own"),
     }
 
 
 def brain(con) -> dict:
     """The counts to compare with the CRM, and every fact's quote checked again against its source."""
     status = query.status(con)
-    missing, checked = [], 0
+    missing, checked, skipped = [], 0, 0
     for row in con.execute("SELECT f.id, f.quote, s.text FROM fact f JOIN source_record s ON s.id=f.source_record_id"):
         if row["text"] is None:  # a web page whose text expired: nothing to check against
+            skipped += 1
             continue
         checked += 1
         if facts.quote_problem(row["quote"], row["text"]):
             missing.append(row["id"])
     return {"deals": status["deals"], "objects": status["objects"], "facts": status["facts"],
-            "facts_checked": checked, "quotes_not_found": missing}
+            "facts_checked": checked, "facts_skipped": skipped, "quotes_not_found": missing}
 
 
 def timings(con) -> dict:
     beats = [json.loads(r["payload"]) for r in con.execute("SELECT payload FROM event WHERE type='heartbeat' ORDER BY id")]
     seconds = sorted(b["seconds"] for b in beats)
     return {"heartbeats": len(beats), "companies_checked": sum(b["checked"] for b in beats),
+            "claude_calls": sum(b.get("claude_calls", 0) for b in beats),
             "seconds_median": seconds[len(seconds) // 2] if seconds else None, "seconds_max": seconds[-1] if seconds else None}
 
 

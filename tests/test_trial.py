@@ -60,3 +60,43 @@ def test_brain_rechecks_every_quote(con, lead):
 def test_the_sheet_is_never_written_inside_the_repository(con, lead):
     with pytest.raises(SystemExit):
         trial.main(["sheet", "--out", str(ROOT / "sheet.csv")])
+
+
+def test_reasons_are_bucketed_so_free_text_never_reaches_a_count(tmp_path):
+    assert trial.bucket(checks.NO_SITE) == "no website of its own"
+    assert trial.bucket("couldn't read the website: the site answered status 404") == "couldn't read the website: the site answered status N"
+    assert trial.bucket("Hunter could not check this company (KeyError)") == "Hunter could not check this company"
+    assert trial.bucket("quote not found on page") == "quote not found on page"
+    assert trial.bucket("They only mention acme-dental.example in passing") == "Claude found no answer on the website"
+    path = tmp_path / "sheet.csv"
+    with path.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=trial.FIELDS)
+        writer.writeheader()
+        writer.writerow({"hunter_verdict": "unclear", "reasons": "Jo at acme-dental.example said no"})
+    assert trial.score(path)["unclear_reasons"] == {"Claude found no answer on the website": 1}
+
+
+def test_score_reports_fits_nobody_has_marked(tmp_path):
+    path = tmp_path / "sheet.csv"
+    with path.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=trial.FIELDS)
+        writer.writeheader()
+        writer.writerow({"hunter_verdict": "fits", "owner_agrees": "yes"})
+        writer.writerow({"hunter_verdict": "fits", "owner_agrees": ""})
+        writer.writerow({"hunter_verdict": "fits", "owner_agrees": "maybe"})
+    got = trial.score(path)
+    assert got["wrong_fits"] == 0 and got["fits_unmarked"] == 2
+
+
+def test_timings_sum_claude_calls(con):
+    store.log(con, "heartbeat", "hunter", checked=2, claude_calls=3, seconds=4.0)
+    store.log(con, "heartbeat", "hunter", checked=1, claude_calls=1, seconds=2.0)
+    con.commit()
+    assert trial.timings(con)["claude_calls"] == 4
+
+
+def test_brain_counts_facts_whose_text_expired(con, lead):
+    _checked(con, lead)
+    con.execute("UPDATE source_record SET text=NULL WHERE kind='web_page'")
+    got = trial.brain(con)
+    assert got["facts_skipped"] == 2 and got["facts_checked"] == 0

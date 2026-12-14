@@ -110,6 +110,14 @@ async def step(ctx, *, think=None, client=None, sleep=None, clock=time.monotonic
         sellbird_home = paths.PROJECT_ROOT
     started = clock()
     think = think or _brain_think(ctx)
+    inner, calls = think, 0
+
+    async def think(prompt: str):  # counts Claude calls for the heartbeat event
+        nonlocal calls
+        calls += 1
+        return await inner(prompt)
+
+    think.paused_reason = getattr(inner, "paused_reason", lambda: "")
     with closing(store.connect()) as con:
         try:
             hunter_sellbird.sync(con, sellbird_home)
@@ -158,9 +166,9 @@ async def step(ctx, *, think=None, client=None, sleep=None, clock=time.monotonic
                         break
                     checked += 1
         finally:
-            if checked:
+            if checked or calls:
                 try:
-                    store.log(con, "heartbeat", "hunter", checked=checked, seconds=round(clock() - started, 1))
+                    store.log(con, "heartbeat", "hunter", checked=checked, claude_calls=calls, seconds=round(clock() - started, 1))
                     con.commit()
                 except Exception:
                     logger.exception("Hunter could not record this heartbeat's time")
