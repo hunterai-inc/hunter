@@ -1,3 +1,5 @@
+import threading
+
 import pytest
 from conftest import CHECKS
 
@@ -51,3 +53,10 @@ def test_sellbird_finds_the_extension_by_its_entry_point():
     from importlib.metadata import entry_points
 
     assert "hunter" in {ep.name for ep in entry_points(group="sellbird.extensions")}
+
+
+async def test_the_rule_reads_hunter_s_store_off_the_event_loop(con, monkeypatch):
+    threads, real = [], checks.gate
+    monkeypatch.setattr(checks, "gate", lambda c, company: threads.append(threading.current_thread()) or real(c, company))
+    await gate.rule(email("c1"))
+    assert threads and threads[0] is not threading.main_thread()

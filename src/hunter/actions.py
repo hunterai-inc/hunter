@@ -122,6 +122,9 @@ def preview(con, name: str, target_id: int = 0, inputs: dict | None = None) -> d
         raise ValueError(f"'{name}' is not an action. Use one of: {', '.join(ACTIONS)}.")
     inputs = inputs or {}
     target, sentence = ACTIONS[name][0](con, target_id, inputs)
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=PREVIEW_MINUTES)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    con.execute("UPDATE proposal SET status='expired' WHERE kind='action_preview' AND status='pending' AND created_at < ?",
+                (cutoff,))
     created = now()
     payload = {"action": name, "target_id": target_id, "target": target, "inputs": inputs, "sentence": sentence}
     cur = con.execute(
@@ -142,6 +145,8 @@ def run(con, preview_id: str, actor: str) -> dict:
     payload = json.loads(row["payload"]) if row else None
     if not row or _digest(row["id"], row["created_at"], payload) != digest:
         raise ValueError("No preview has that id. Preview the action again.")
+    if row["status"] == "expired":
+        raise ValueError("That preview has expired. Preview the action again.")
     if row["status"] != "pending":
         raise ValueError("That preview was already used. Preview the action again.")
     made = datetime.strptime(row["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)

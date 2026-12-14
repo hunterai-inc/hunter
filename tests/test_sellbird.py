@@ -192,3 +192,10 @@ def test_the_brief_preview_binds_the_file_it_will_change(con, tmp_path):
     knowledge.write_text(knowledge.read_text() + "\nSellbird retrained on the website.\n")
     with pytest.raises(ValueError, match="changed since it was previewed"):
         sellbird.brief(con, "apply", preview["preview_id"])
+
+
+def test_a_sync_that_changes_nothing_adds_no_event(con, tmp_path):
+    home = make_sellbird(tmp_path / "sellbird")
+    sellbird.sync(con, home)
+    sellbird.sync(con, home)
+    assert con.execute("SELECT COUNT(*) FROM event WHERE type='sellbird_sync'").fetchone()[0] == 1

@@ -162,3 +162,11 @@ def test_a_recheck_asked_for_before_the_change_still_happens(con, lead):
     actions.run(con, actions.preview(con, "recheck_lead", lead)["preview_id"], "owner")
     actions.run(con, actions.preview(con, "accept_check_change", suggestion)["preview_id"], "owner")
     assert checks.answers(con, lead, checks.active_set(con)) is None
+
+
+def test_old_previews_are_marked_expired_when_a_new_one_is_made(con, lead):
+    actions.preview(con, "cancel_lead", lead)
+    con.execute("UPDATE proposal SET created_at='2026-01-01T00:00:00Z' WHERE kind='action_preview'")
+    actions.preview(con, "cancel_lead", lead)
+    statuses = [r["status"] for r in con.execute("SELECT status FROM proposal WHERE kind='action_preview' ORDER BY id")]
+    assert statuses == ["expired", "pending"]

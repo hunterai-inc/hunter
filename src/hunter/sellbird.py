@@ -174,7 +174,10 @@ def sync(con, path: str | Path | None = None) -> dict:
                 "title": f"{channel} with {names.get(t['prospect_id'], 'someone')}"}
         added = ingest.add_interaction(con, "sellbird", f"thread-{t['id']}", meta["title"], text, meta)
         conversations["new_or_changed"] += int(added["changed"])
-    log(con, "sellbird_sync", "hunter", home=str(home), **counts)
+    summary = {"home": str(home), **counts}
+    last = con.execute("SELECT payload FROM event WHERE type='sellbird_sync' ORDER BY id DESC LIMIT 1").fetchone()
+    if not last or json.loads(last["payload"]) != summary:  # a heartbeat that changed nothing adds no event
+        log(con, "sellbird_sync", "hunter", **summary)
     con.commit()
     return {
         "sellbird_folder": str(home), "people": len(people), **counts, "conversations": conversations,
