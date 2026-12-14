@@ -159,3 +159,15 @@ async def test_too_many_redirects_says_so():
     async with web.client() as client:
         with pytest.raises(pages.Unreadable, match="redirects too many times"):
             await pages.read_site("smile.example", client, sleep=Sleeps())
+
+
+@pytest.mark.parametrize("anchor, kept", [
+    ('<a href="/accounting">Accounting services</a>', True),
+    ('<a href="/legal">Legal services</a>', True),
+    ('<a href="/team/dr-carter">Dr. Carter</a>', True),
+    ('<a href="/tos">Terms of service</a>', False),
+    ('<a href="/steam-cleaning">Steam cleaning</a>', False),
+    ('<a href="/my-account">Your page</a>', False),
+])
+def test_link_words_match_whole_so_useful_pages_are_not_dropped(anchor, kept):
+    assert bool(pages.likely_links(anchor, "https://lakeview.example/")) is kept

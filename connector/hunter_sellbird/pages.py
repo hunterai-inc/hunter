@@ -40,9 +40,9 @@ def text_of(html: str) -> str:
 
 # Pages most likely to answer the checks, best first. A link matches the first group its words or path fit.
 PRIORITY = [re.compile(p, re.I) for p in (
-    r"book|appointment|schedul|reserv", r"contact", r"team|staff|about|doctor|dentist|people",
-    r"hours|location|visit", r"service|pricing|price|fees|menu")]
-NOT_USEFUL = re.compile(r"privacy|terms|cookie|legal|login|log-in|sign-?in|sign-?up|account|cart|checkout|careers|jobs", re.I)
+    r"\b(book|appointment|schedul|reserv)", r"\b(contact)", r"\b(team|staff|about|doctor|dentist|people)",
+    r"\b(hours|location|visit)", r"\b(service|pricing|price|fees|menu)")]
+NOT_USEFUL = re.compile(r"\b(privacy|terms|cookies?|login|log-?in|sign-?in|sign-?up|my-?account|cart|checkout|careers|jobs)\b", re.I)
 
 
 def same_family(a: str, b: str) -> bool:
@@ -150,7 +150,7 @@ class _Reader:
         reply = await self.follow(url, MAX_BYTES, True, check=True)
         if reply is None:
             raise _Skip("the website could not be reached")
-        if reply.status in REDIRECTS:
+        if reply.status in REDIRECTS and reply.location:
             raise _Skip("the website redirects too many times")
         if reply.status != 200:
             raise _Skip(f"the website answered with status {reply.status}")
