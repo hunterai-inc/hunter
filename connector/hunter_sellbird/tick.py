@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from hunter import checks, store
+from hunter import checks, ingest, store
 from hunter import sellbird as hunter_sellbird
 
 from . import judge, pages
@@ -45,25 +45,39 @@ def _brain_think(ctx):
     return think
 
 
-def _fresh(saved: list[dict]) -> list[dict]:
+NO_TEXT = "There was no readable text on the website"
+
+
+def _fresh(saved: list[dict], domain: str) -> list[dict]:
+    """Saved pages worth reusing: read in the last 30 days, with text, from the company's current website."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=REUSE_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return [p for p in saved if p["text"] and (p["fetched_at"] or "") >= cutoff]
+    return [p for p in saved if p["text"] and (p["fetched_at"] or "") >= cutoff and ingest.norm_domain(p["url"]) == domain]
+
+
+def _all_unclear(con, account: int, current: dict, reason: str) -> None:
+    checks.record_answers(con, account, [{"slug": c["slug"], "answer": "unclear", "reason": reason} for c in current["checks"]], "hunter")
 
 
 async def check_one(con, lead: dict, current: dict, think, client, sleep) -> bool:
     """Read and check one company. False when checking must pause because Claude gave no reply at all."""
     account = lead["account_id"]
-    saved = [] if checks.recheck_pending(con, account) else _fresh(checks.pages(con, account))
+    if not checks.own_site(lead["domain"]):
+        _all_unclear(con, account, current, checks.NO_SITE)
+        return True
+    saved = [] if checks.recheck_pending(con, account) else _fresh(checks.pages(con, account), lead["domain"])
     if not saved:
         try:
-            for page in await pages.read_site(lead["domain"], client, sleep=sleep):
+            read = await pages.read_site(lead["domain"], client, sleep=sleep)
+            for page in read:
                 checks.save_page(con, account, page["url"], page["text"])
             con.commit()
         except pages.Unreadable as why:
-            unclear = [{"slug": c["slug"], "answer": "unclear", "reason": f"couldn't read the website: {why}"} for c in current["checks"]]
-            checks.record_answers(con, account, unclear, "hunter")
+            _all_unclear(con, account, current, f"couldn't read the website: {why}")
             return True
-        saved = _fresh(checks.pages(con, account))
+        saved = [p for p in read if p["text"].strip()]  # what was just read, never a list filtered by age again
+    if not saved:  # Claude is never asked about no pages
+        _all_unclear(con, account, current, NO_TEXT)
+        return True
     reply = await think(judge.prompt(current.get("offer", ""), current["checks"], saved))
     if reply is None:
         checks.set_checking_status(con, "paused", "Claude did not answer. Hunter will try again next cycle.")

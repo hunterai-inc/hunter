@@ -113,3 +113,16 @@ def test_an_unexpected_error_is_logged_and_nothing_else_persists(con, lead, monk
     assert len(payloads) == 1 and '"error": "disk on fire"' in payloads[0]
     assert con.execute("SELECT status FROM proposal WHERE kind='action_preview'").fetchone()["status"] == "used"
     assert con.execute("SELECT COUNT(*) FROM proposal WHERE kind='stray'").fetchone()[0] == 0
+
+
+def test_previews_say_a_released_lead_keeps_getting_cold_email(con, lead):
+    kept = "A lead you released keeps getting cold email."
+    assert kept in actions.preview(con, "recheck_lead", lead)["will_happen"]
+    assert kept in actions.preview(con, "save_checks", inputs={"checks": CHECKS, "offer": "x"})["will_happen"]
+    suggestion = con.execute(
+        "INSERT INTO proposal(kind, title, payload, created_at, created_by) VALUES ('check_change', 'x', ?, 'now', 'hunter')",
+        ('{"check_set": 1, "slug": "evening_hours", "change": "drop", "why": "It made no difference."}',),
+    ).lastrowid
+    assert kept in actions.preview(con, "accept_check_change", suggestion)["will_happen"]
+    released = actions.preview(con, "release_lead", lead)["will_happen"]
+    assert "every future cold email to Lakeview Dental goes, not only the ones queued now, until you cancel" in released

@@ -29,7 +29,7 @@ def _save_checks_describe(con, target_id, inputs):
     listed = "; ".join(f"{c['question']} ({'must-have' if c['role'] == 'must' else 'nice-to-have'})" for c in clean)
     return "checks", (
         f"This saves {len(clean)} checks as the active set: {listed} Every company is checked again against them, "
-        "and cold email waits until it has been. Nothing is sent."
+        "and its cold email waits until it has been. A lead you released keeps getting cold email. Nothing is sent."
     )
 
 
@@ -40,8 +40,9 @@ def _save_checks_apply(con, target_id, inputs, actor):
 def _release_describe(con, target_id, inputs):
     target, name = _account(con, target_id)
     return target, (
-        f"This sends nothing now. Cold emails Sellbird has queued for {name} will go in its next cycle, "
-        "even if the company did not pass the checks."
+        f"This sends nothing now. From Sellbird's next cycle, every future cold email to {name} goes, "
+        "not only the ones queued now, until you cancel. It goes even if the company did not pass the checks. "
+        "A company with no website of its own still waits."
     )
 
 
@@ -52,7 +53,10 @@ def _cancel_describe(con, target_id, inputs):
 
 def _recheck_describe(con, target_id, inputs):
     target, name = _account(con, target_id)
-    return target, f"Hunter will read {name}'s website again and check it in the next cycle. Its cold email waits until then."
+    return target, (
+        f"Hunter will read {name}'s website again and check it in the next cycle. Its cold email waits until then. "
+        "A lead you released keeps getting cold email."
+    )
 
 
 def _logged_only(con, target_id, inputs, actor):
@@ -72,7 +76,7 @@ def _accept_describe(con, target_id, inputs):
     _, suggestion = _suggestion(con, target_id)
     return f"proposal:{target_id}", (
         f"This changes the checks: {suggestion['why']} Every company is checked again, "
-        "and cold email waits until it has been. Nothing is sent."
+        "and its cold email waits until it has been. A lead you released keeps getting cold email. Nothing is sent."
     )
 
 

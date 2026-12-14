@@ -1,7 +1,9 @@
+import json
+
 import pytest
 from conftest import BOOKING, CHECKS, TEAM
 
-from hunter import actions, checks, ingest
+from hunter import actions, checks, facts, ingest, store
 
 BOOKING_URL, TEAM_URL = "https://lakeview.example/booking", "https://lakeview.example/team"
 YES = [
@@ -38,7 +40,7 @@ def test_a_company_hunter_has_not_seen_or_checked_waits(con, checked):
 def test_a_company_with_no_website_says_so(con):
     ingest.import_rows(con, "account", [{"_id": "c9", "name": "Hilltop Dental"}], "sellbird")
     checks.save_set(con, CHECKS, "x", "test")
-    assert checks.gate(con, "c9") == ("hold", "Couldn't confirm: there is no website to check")
+    assert checks.gate(con, "c9") == ("hold", "Couldn't confirm: there is no website of its own to check")
 
 
 def test_a_company_that_passes_every_must_have_goes(con, checked):
@@ -101,3 +103,103 @@ def test_leads_are_ranked_by_fit_then_nice_to_haves(con, lead, checked):
     assert [r["name"] for r in checks.rank(con, "not checked")["leads"]] == ["Brookside Dental"]
     with pytest.raises(ValueError, match="is not a fit"):
         checks.rank(con, "great")
+
+
+SMILE_URL = "https://smile-north.example/"
+SMILE = "We take appointments by phone only. Dr. Avery and Dr. Brooks see patients here."
+SMILE_YES = [
+    {"slug": "phone_only_booking", "answer": "yes", "quote": "We take appointments by phone only.", "url": SMILE_URL},
+    {"slug": "several_dentists", "answer": "yes", "quote": "Dr. Avery and Dr. Brooks see patients", "url": SMILE_URL},
+]
+
+
+def fits(con, account, url=SMILE_URL, text=SMILE, answers=SMILE_YES):
+    checks.save_page(con, account, url, text)
+    con.commit()
+    checks.record_answers(con, account, answers, "test")
+
+
+def test_a_company_merged_by_name_never_goes_on_the_other_companys_checks(con):
+    ingest.import_rows(con, "account", [
+        {"_id": "c1", "name": "Smile Dental", "domain": "smile-north.example"},
+        {"_id": "c2", "name": "Smile Dental LLC", "domain": ""},
+    ], "sellbird")
+    checks.save_set(con, CHECKS, "x", "test")
+    account = checks.account_for_company(con, "c1")
+    assert checks.account_for_company(con, "c2") == account  # the import merges them by name
+    fits(con, account)
+    assert checks.gate(con, "c1") == ("send", "")
+    assert checks.gate(con, "c2") == ("hold", "Couldn't confirm: there is no website of its own to check")
+    act(con, "release_lead", account)
+    assert checks.gate(con, "c2") == ("hold", "Couldn't confirm: there is no website of its own to check")
+
+
+def test_a_company_whose_own_website_is_not_the_one_checked_waits(con):
+    ingest.import_rows(con, "account", [{"_id": "c1", "name": "Smile Dental"}], "sellbird")
+    ingest.import_rows(con, "account", [{"_id": "c2", "name": "Smile Dental LLC", "domain": "smile-south.example"}], "sellbird")
+    ingest.import_rows(con, "account", [{"_id": "c1", "name": "Smile Dental", "domain": "smile-north.example"}], "sellbird")
+    checks.save_set(con, CHECKS, "x", "test")
+    account = checks.account_for_company(con, "c1")
+    assert checks.account_for_company(con, "c2") == account
+    fits(con, account)
+    assert checks.gate(con, "c1") == ("send", "")
+    assert checks.gate(con, "c2") == ("hold", "Couldn't confirm: it was matched to another company with the same name")
+
+
+def test_a_company_on_a_shared_host_waits(con):
+    ingest.import_rows(con, "account", [
+        {"_id": "c5", "name": "Pine Bakery", "domain": "https://sites.google.com/view/pine-bakery"},
+        {"_id": "c6", "name": "Oak Bakery", "domain": "sites.google.com/view/oak-bakery"},
+    ], "sellbird")
+    checks.save_set(con, CHECKS, "x", "test")
+    account = checks.account_for_company(con, "c5")
+    fits(con, account, url="https://sites.google.com/view/pine-bakery")
+    act(con, "release_lead", account)
+    assert checks.gate(con, "c5") == ("hold", "Couldn't confirm: there is no website of its own to check")
+    assert checks.gate(con, "c6") == ("hold", "Couldn't confirm: there is no website of its own to check")
+    assert checks.SHARED_HOSTS >= {"sites.google.com", "www.sites.google.com", "facebook.com", "www.facebook.com",
+                                   "instagram.com", "www.instagram.com", "linktr.ee", "www.linktr.ee", "yelp.com", "www.yelp.com"}
+
+
+def test_leads_has_one_row_per_company_account(con):
+    ingest.import_rows(con, "account", [
+        {"_id": "c1", "name": "Smile Dental", "domain": "smile-north.example"},
+        {"_id": "c2", "name": "Smile Dental LLC", "domain": ""},
+        {"_id": "c3", "name": "Brookside Dental", "domain": "brookside.example"},
+    ], "sellbird")
+    checks.save_set(con, CHECKS, "x", "test")
+    found = {l["name"]: (l["sellbird_company_id"], l["companies"]) for l in checks.leads(con)}
+    assert found == {"Smile Dental LLC": ("c1", 2), "Brookside Dental": ("c3", 1)}
+    ranked = checks.rank(con)
+    assert sum(ranked["counts"].values()) == 2 and ranked["total"] == 2
+    assert {r["name"]: r["sellbird_companies"] for r in ranked["leads"]} == {"Smile Dental LLC": 2, "Brookside Dental": 1}
+
+
+def test_a_person_with_no_sellbird_company_waits_and_says_why(con, checked):
+    checked(YES)
+    assert checks.gate(con, "") == ("hold", "Couldn't confirm: Sellbird has no company for this person")
+
+
+def test_a_company_whose_website_changes_is_checked_again(con, lead, checked):
+    checked(YES)
+    assert checks.gate(con, "c1") == ("send", "")
+    ingest.import_rows(con, "account", [{"_id": "c1", "name": "Lakeview Dental", "domain": "lakeview-dental.example"}], "sellbird")
+    con.commit()
+    assert checks.gate(con, "c1") == ("hold", "Waiting to be checked")
+    event = json.loads(con.execute("SELECT payload FROM event WHERE type='lead_checked'").fetchone()["payload"])
+    assert event["domain"] == "lakeview.example"
+
+
+def test_a_reading_from_before_domains_were_kept_still_counts(con, lead, checked):
+    checked(YES)
+    store.log(con, "lead_checked", "hunter", target=f"account:{lead}", check_set=checks.active_set(con)["id"])
+    assert checks.gate(con, "c1") == ("send", "")
+
+
+def test_a_persons_confirmed_answer_beats_a_newer_reading(con, lead, checked):
+    checked(NO_TEAM)
+    no = con.execute("SELECT id FROM fact WHERE predicate='check:several_dentists' AND value='no'").fetchone()["id"]
+    facts.review(con, no, "confirmed")
+    checked(YES)  # a later reading says yes
+    assert checks.fit(checks.active_set(con), checks.answers(con, lead, checks.active_set(con))) == "does not fit"
+    assert checks.gate(con, "c1")[0] == "hold"

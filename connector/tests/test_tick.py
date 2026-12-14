@@ -155,3 +155,87 @@ async def test_the_sellbird_brain_is_wrapped_as_a_think_function(monkeypatch):
     assert await think_fn("p") == {"answers": []}
     assert think_fn.paused_reason() == "usage limit"
     assert all(c["timeout"] == tick.THINK_SECONDS and c["max_retries"] == 0 for c in calls)
+
+
+async def test_pages_read_long_ago_and_unchanged_still_count_after_a_new_check_set(con, world):
+    await beat(world)
+    await beat(world)
+    con.execute("UPDATE source_record SET source_ts='2026-11-04T00:00:00Z' WHERE source='web'")  # read 40 days ago
+    checks.save_set(con, CHECKS, "the same checks again", "test")
+    con.commit()
+    await beat(world)
+    await beat(world)
+    assert checks.rank(con)["counts"] == {"fits": 4, "unclear": 0, "does not fit": 3, "not checked": 0}
+
+
+async def test_a_recheck_of_pages_read_long_ago_and_unchanged_still_fits(con, world):
+    await beat(world)
+    await beat(world)
+    con.execute("UPDATE source_record SET source_ts='2026-11-04T00:00:00Z' WHERE source='web'")
+    con.commit()
+    account = checks.account_for_company(con, "c0")
+    actions.run(con, actions.preview(con, "recheck_lead", account)["preview_id"], "chat")
+    await beat(world)
+    assert checks.gate(con, "c0") == ("send", "")
+
+
+async def test_claude_is_never_asked_about_a_site_with_no_text(con, world, monkeypatch):
+    asked = []
+
+    async def counting(prompt):
+        asked.append(prompt)
+        return await think(prompt)
+
+    async def blank(domain, client, sleep=None):
+        return [{"url": f"https://{domain}/", "text": ""}]
+    monkeypatch.setattr(tick.pages, "read_site", blank)
+    await beat(world, counting)
+    assert asked == []
+    current = checks.active_set(con)
+    read = [checks.answers(con, l["account_id"], current) for l in checks.leads(con)]
+    read = [got for got in read if got is not None]
+    assert len(read) == 5
+    assert {a["reason"] for got in read for a in got.values()} == {"There was no readable text on the website"}
+
+
+async def test_a_company_on_a_shared_host_is_not_read(con, tmp_path):
+    home = await make_sellbird(tmp_path / "sellbird", [("c0", "Practice 0", "p0.example"),
+                                                       ("c9", "Pine Bakery", "sites.google.com/view/pine-bakery")])
+    checks.save_set(con, CHECKS, "x", "test")
+    con.commit()
+    world = SimpleNamespace(home=home, web=Web({"p0.example": dental(), "sites.google.com": dental()}))
+    await beat(world)
+    assert not any("sites.google.com" in url for url in world.web.requests)
+    got = checks.answers(con, checks.account_for_company(con, "c9"), checks.active_set(con))
+    assert {a["reason"] for a in got.values()} == {"there is no website of its own to check"}
+    assert checks.gate(con, "c0") == ("send", "")
+
+
+async def test_two_sellbird_companies_in_one_account_are_checked_once(con, tmp_path):
+    home = await make_sellbird(tmp_path / "sellbird", [("c1", "Smile Dental", "smile.example"),
+                                                       ("c2", "Smile Dental LLC", "")])
+    checks.save_set(con, CHECKS, "x", "test")
+    con.commit()
+    world = SimpleNamespace(home=home, web=Web({"smile.example": dental()}))
+    asked = []
+
+    async def counting(prompt):
+        asked.append(prompt)
+        return await think(prompt)
+    await beat(world, counting)
+    assert len(asked) == 1
+    assert checks.gate(con, "c1") == ("send", "") and checks.gate(con, "c2")[0] == "hold"
+
+
+async def test_a_company_whose_website_changes_is_read_at_its_new_address(con, world):
+    import sqlite3
+
+    await beat(world)
+    await beat(world)
+    assert checks.gate(con, "c0") == ("send", "")
+    world.web.sites["p0-new.example"] = dental(two=False)
+    with sqlite3.connect(world.home / "data" / "sellbird.db") as raw:
+        raw.execute("UPDATE companies SET domain='p0-new.example' WHERE id='c0'")
+    await beat(world)
+    assert any(url.startswith("https://p0-new.example/") for url in world.web.requests)
+    assert checks.gate(con, "c0")[1].startswith("Doesn't fit:")

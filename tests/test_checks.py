@@ -49,7 +49,8 @@ def test_pages_are_kept_per_company_and_their_text_expires(con, lead):
 def test_a_company_from_sellbird_is_a_lead(con, lead):
     assert checks.account_for_company(con, "c1") == lead
     assert checks.leads(con)[0] | {"props": None} == {
-        "account_id": lead, "name": "Lakeview Dental", "domain": "lakeview.example", "sellbird_company_id": "c1", "props": None,
+        "account_id": lead, "name": "Lakeview Dental", "domain": "lakeview.example", "sellbird_company_id": "c1", "companies": 1,
+        "props": None,
     }
 
 
@@ -129,3 +130,19 @@ def test_checking_status_is_noted_once_per_change(con):
 
 def test_a_reference_names_a_metric_and_its_filters():
     assert checks.ref("emailed", check="evening_hours", answer="yes", fit="") == "emailed?answer=yes&check=evening_hours"
+
+
+def test_reading_an_unchanged_page_again_refreshes_when_it_was_read(con, lead):
+    checks.save_page(con, lead, BOOKING_URL, BOOKING, fetched_at="2026-01-01T00:00:00Z")
+    con.commit()
+    events = con.execute("SELECT COUNT(*) FROM event").fetchone()[0]
+    checks.save_page(con, lead, BOOKING_URL, BOOKING)
+    assert checks.pages(con, lead)[0]["fetched_at"][:10] == store.now()[:10]
+    assert con.execute("SELECT COUNT(*) FROM event").fetchone()[0] == events  # the event log is not touched
+
+
+def test_reading_an_expired_page_again_brings_its_text_back(con, lead):
+    checks.save_page(con, lead, BOOKING_URL, BOOKING, fetched_at="2026-01-01T00:00:00Z")
+    checks.expire_pages(con, days=90)
+    checks.save_page(con, lead, BOOKING_URL, BOOKING)
+    assert checks.pages(con, lead)[0]["text"] == BOOKING
