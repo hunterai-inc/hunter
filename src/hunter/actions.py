@@ -1,0 +1,134 @@
+"""Actions: every change a person or Hunter makes, as one named step on one object.
+
+An action is previewed first. The preview says in a plain sentence what will happen and
+returns an id that works once and expires after 30 minutes. Running it logs one 'action'
+event naming its target, so what happened next can be joined back to the decision.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timedelta, timezone
+
+from . import checks
+from .store import log, now
+
+PREVIEW_MINUTES = 30
+
+
+def _account(con, account_id: int):
+    row = con.execute("SELECT id, name FROM object WHERE id=? AND type='account'", (account_id,)).fetchone()
+    if not row:
+        raise ValueError(f"No company has id {account_id}.")
+    return f"account:{row['id']}", row["name"]
+
+
+def _save_checks_describe(con, target_id, inputs):
+    clean = checks.validate(inputs.get("checks") or [])
+    listed = "; ".join(f"{c['question']} ({'must-have' if c['role'] == 'must' else 'nice-to-have'})" for c in clean)
+    return "checks", (
+        f"This saves {len(clean)} checks as the active set: {listed} Every company is checked again against them, "
+        "and cold email waits until it has been. Nothing is sent."
+    )
+
+
+def _save_checks_apply(con, target_id, inputs, actor):
+    return {"check_set": checks.save_set(con, inputs["checks"], str(inputs.get("offer", "")), actor)}
+
+
+def _release_describe(con, target_id, inputs):
+    target, name = _account(con, target_id)
+    return target, (
+        f"This sends nothing now. Cold emails Sellbird has queued for {name} will go in its next cycle, "
+        "even if the company did not pass the checks."
+    )
+
+
+def _cancel_describe(con, target_id, inputs):
+    target, name = _account(con, target_id)
+    return target, f"Hunter will cancel every cold email to {name} when Sellbird tries to send it. Nothing is deleted."
+
+
+def _recheck_describe(con, target_id, inputs):
+    target, name = _account(con, target_id)
+    return target, f"Hunter will read {name}'s website again and check it in the next cycle. Its cold email waits until then."
+
+
+def _logged_only(con, target_id, inputs, actor):
+    return {}  # the action event is the whole effect; checks.lead_state and checks.recheck_pending read it
+
+
+ACTIONS = {
+    "save_checks": (_save_checks_describe, _save_checks_apply),
+    "release_lead": (_release_describe, _logged_only),
+    "cancel_lead": (_cancel_describe, _logged_only),
+    "recheck_lead": (_recheck_describe, _logged_only),
+}
+
+
+def _digest(row_id: int, created: str, payload: dict) -> str:
+    return hashlib.sha256(f"{row_id}:{created}:{json.dumps(payload, sort_keys=True)}".encode()).hexdigest()[:12]
+
+
+def preview(con, name: str, target_id: int = 0, inputs: dict | None = None) -> dict:
+    """Say what an action will do, and return the id that runs it."""
+    if name not in ACTIONS:
+        raise ValueError(f"'{name}' is not an action. Use one of: {', '.join(ACTIONS)}.")
+    inputs = inputs or {}
+    target, sentence = ACTIONS[name][0](con, target_id, inputs)
+    created = now()
+    payload = {"action": name, "target_id": target_id, "target": target, "inputs": inputs, "sentence": sentence}
+    cur = con.execute(
+        "INSERT INTO proposal(kind, title, payload, status, created_at, created_by) VALUES ('action_preview', ?, ?, 'pending', ?, 'hunter')",
+        (name, json.dumps(payload), created),
+    )
+    con.commit()
+    return {"preview_id": f"{cur.lastrowid}-{_digest(cur.lastrowid, created, payload)}", "action": name,
+            "target": target, "will_happen": sentence}
+
+
+def run(con, preview_id: str, actor: str) -> dict:
+    """Run a previewed action once, and log it."""
+    number, _, digest = str(preview_id).partition("-")
+    row = con.execute(
+        "SELECT * FROM proposal WHERE id=? AND kind='action_preview'", (int(number) if number.isdigit() else -1,)
+    ).fetchone()
+    payload = json.loads(row["payload"]) if row else None
+    if not row or _digest(row["id"], row["created_at"], payload) != digest:
+        raise ValueError("No preview has that id. Preview the action again.")
+    if row["status"] != "pending":
+        raise ValueError("That preview was already used. Preview the action again.")
+    made = datetime.strptime(row["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) - made > timedelta(minutes=PREVIEW_MINUTES):
+        raise ValueError("That preview has expired. Preview the action again.")
+    describe, apply = ACTIONS[payload["action"]]
+    record = {"action": payload["action"], "target": payload["target"], "inputs": payload["inputs"], "preview_id": preview_id}
+    con.execute("UPDATE proposal SET status='used', decided_at=?, decided_by=? WHERE id=?", (now(), actor, row["id"]))
+    try:
+        describe(con, payload["target_id"], payload["inputs"])  # the target must still exist
+        result = apply(con, payload["target_id"], payload["inputs"], actor)
+    except ValueError as error:
+        con.rollback()
+        con.execute("UPDATE proposal SET status='used', decided_at=?, decided_by=? WHERE id=?", (now(), actor, row["id"]))
+        log(con, "action", actor, **record, error=str(error))
+        con.commit()
+        raise
+    log(con, "action", actor, **record, result=result)
+    con.commit()
+    return {"done": payload["action"], "target": payload["target"], **result}
+
+
+def record_decision(con, action: str, target: str, **details) -> bool:
+    """Log a decision Hunter made by itself, such as holding an email. A repeat of the last one is not logged again."""
+    last = con.execute(
+        "SELECT payload FROM event WHERE type='action' AND json_extract(payload, '$.target')=? ORDER BY id DESC LIMIT 1",
+        (target,),
+    ).fetchone()
+    if last:
+        before = json.loads(last["payload"])
+        if before.get("action") == action and before.get("details") == details:
+            return False
+    log(con, "action", "hunter", action=action, target=target, details=details)
+    con.commit()
+    return True
