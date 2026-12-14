@@ -52,6 +52,7 @@ CREATE TRIGGER IF NOT EXISTS event_no_delete BEFORE DELETE ON event
 CREATE INDEX IF NOT EXISTS link_from ON link(from_id);
 CREATE INDEX IF NOT EXISTS link_to ON link(to_id);
 CREATE INDEX IF NOT EXISTS fact_object ON fact(object_id);
+CREATE INDEX IF NOT EXISTS event_target ON event(type, json_extract(payload, '$.target'));
 """
 
 
@@ -86,8 +87,9 @@ def db_path(workspace: str | None = None) -> Path:
 def connect(workspace: str | None = None) -> sqlite3.Connection:
     path = db_path(workspace)
     path.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(path)
+    con = sqlite3.connect(path, timeout=5.0)  # the plugin and Sellbird's heartbeat share this file
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA foreign_keys=ON")
     con.executescript(SCHEMA)
     return con

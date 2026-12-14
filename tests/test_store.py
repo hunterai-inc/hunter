@@ -1,4 +1,6 @@
 import sqlite3
+import threading
+import time
 
 import pytest
 
@@ -45,3 +47,37 @@ def test_readonly_works_when_the_path_has_a_space_or_a_hash(tmp_path, monkeypatc
     readonly = store.connect_readonly()
     assert readonly.execute("SELECT COUNT(*) FROM event").fetchone()[0] == 0
     readonly.close()
+
+
+def test_the_store_uses_a_write_ahead_log_so_two_processes_can_share_it(con):
+    assert con.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+
+def test_events_can_be_found_by_their_target(con):
+    plan = con.execute(
+        "EXPLAIN QUERY PLAN SELECT id FROM event WHERE type='action' AND json_extract(payload, '$.target')='account:1'"
+    ).fetchall()
+    assert any("event_target" in str(tuple(row)) for row in plan)
+
+
+def test_a_second_writer_waits_for_the_first_instead_of_failing(con):
+    # Python's sqlite3 already waits 5 s by default, so this passes before the change too.
+    # It pins the behaviour that the plugin and Sellbird's heartbeat rely on.
+    holding = threading.Event()
+
+    def hold_the_lock():
+        first = store.connect()
+        first.execute("BEGIN IMMEDIATE")
+        store.log(first, "test", "hunter", n=1)
+        holding.set()
+        time.sleep(0.5)
+        first.commit()
+        first.close()
+
+    thread = threading.Thread(target=hold_the_lock)
+    thread.start()
+    holding.wait()
+    store.log(con, "test", "hunter", n=2)
+    con.commit()
+    thread.join()
+    assert con.execute("SELECT COUNT(*) FROM event WHERE type='test'").fetchone()[0] == 2
