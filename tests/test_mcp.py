@@ -10,6 +10,7 @@ TOOLS = {
     "hunter_status", "hunter_ontology", "hunter_import", "hunter_add_records", "hunter_connect_sellbird",
     "hunter_search", "hunter_get", "hunter_win_loss", "hunter_find_patterns", "hunter_next_conversation",
     "hunter_record_facts", "hunter_report", "hunter_sellbird_brief", "hunter_demo", "hunter_review_fact", "hunter_sql",
+    "hunter_leads", "hunter_lead", "hunter_record_checks", "hunter_preview_action", "hunter_run_action",
 }
 RECORD = {"Record ID": "9001", "Deal Name": "Connector deal", "Deal Stage": "Closed Won", "Amount": 5000}
 

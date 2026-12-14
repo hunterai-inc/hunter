@@ -1,0 +1,47 @@
+import pytest
+from conftest import BOOKING, CHECKS, TEAM
+from mcp.server.mcpserver.exceptions import ToolError
+
+from hunter import analyze, checks, mcp_server
+
+BOOKING_URL, TEAM_URL = "https://lakeview.example/booking", "https://lakeview.example/team"
+
+
+def test_the_hunt_runs_from_chat(con, lead):
+    shown = mcp_server.hunter_preview_action("save_checks", 0, {"checks": CHECKS, "offer": "AI receptionists"})
+    mcp_server.hunter_run_action(shown["preview_id"])
+    checks.save_page(con, lead, BOOKING_URL, BOOKING)
+    checks.save_page(con, lead, TEAM_URL, TEAM)
+    con.commit()
+    detail = mcp_server.hunter_lead(lead)
+    assert detail["fit"] == "not checked" and [p["url"] for p in detail["pages"]] == [BOOKING_URL, TEAM_URL]
+    recorded = mcp_server.hunter_record_checks(lead, [
+        {"slug": "phone_only_booking", "answer": "yes", "quote": "We take appointments by phone only.", "url": BOOKING_URL},
+        {"slug": "several_dentists", "answer": "yes", "quote": "Dr. Avery and Dr. Brooks see patients", "url": TEAM_URL},
+    ])
+    assert recorded["fit"] == "fits"
+    listed = mcp_server.hunter_leads()
+    assert listed["counts"]["fits"]["value"] == 1 and listed["leads"][0]["name"] == "Lakeview Dental"
+    assert listed["checking"] == {"state": "running", "reason": ""} and listed["suggestions"] == []
+    history = [h["action"] for h in mcp_server.hunter_lead(lead)["history"] if "action" in h]
+    assert history == []  # checking is not an owner's action; release and cancel are
+    mcp_server.hunter_run_action(mcp_server.hunter_preview_action("release_lead", lead)["preview_id"])
+    assert [h.get("action") for h in mcp_server.hunter_lead(lead)["history"]][-1] == "release_lead"
+
+
+def test_tool_errors_are_sentences(con):
+    with pytest.raises(ToolError, match="No company from Sellbird has id 42"):
+        mcp_server.hunter_lead(42)
+    with pytest.raises(ToolError, match="No preview has that id"):
+        mcp_server.hunter_run_action("1-abc")
+
+
+def test_winning_patterns_about_what_buyers_said_are_offered_as_check_ideas(con, monkeypatch):
+    found = {"patterns": [
+        {"dimension": "buying_reason", "value": "same day quotes", "won": 27, "n": 47, "win_rate": 0.574,
+         "rest_win_rate": 0.152, "label": "strong", "direction": "wins more"},
+        {"dimension": "industry", "value": "dental", "won": 9, "n": 12, "win_rate": 0.75,
+         "rest_win_rate": 0.3, "label": "preliminary", "direction": "wins more"},
+    ]}
+    monkeypatch.setattr(analyze, "patterns", lambda con, goal="won": found)
+    assert [c["value"] for c in checks.pattern_candidates(con)] == ["same day quotes"]

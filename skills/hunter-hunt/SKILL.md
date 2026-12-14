@@ -1,0 +1,60 @@
+---
+name: hunter-hunt
+description: Set up and run the hunt, where Hunter checks every company Sellbird finds and holds cold email to the ones that do not fit. Use when the person wants Hunter to find, qualify, rank or follow up leads, asks which leads fit, why an email is held, or wants to change what Hunter checks.
+---
+
+# The hunt
+
+Sellbird finds companies, writes the emails and sends them. Hunter decides who is worth that
+effort. Each company is checked against a few questions its own website can answer, with a
+quote behind every yes or no. Cold email goes only to companies that pass every must-have;
+the rest wait for the person. The person should never need a terminal: you run anything that
+needs one.
+
+## Setting it up
+
+The hunt needs Claude Code signed in to a Claude Pro or Max plan, the same as Sellbird. If you
+are not running in Claude Code, say that the hunt needs it and stop.
+
+1. Check whether Sellbird is installed with Hunter's connector: run
+   `sellbird --version` and `uv tool list`. Look for `sellbird` with `hunter-sellbird` among
+   its extras.
+2. If not, tell the person what you are about to install and why, and ask before you run:
+   `uv tool install "sellbird @ git+https://github.com/ethanplusai/sellbird@b9787e43dd06f75fb000b42aab8cd611fd93abb4" --with "hunter-sellbird @ git+https://github.com/hunterai-inc/hunter@main#subdirectory=connector" --with "hunter-ai @ git+https://github.com/hunterai-inc/hunter@main"`
+3. Run `sellbird connect` once, then help the person through Sellbird's own setup (its mailbox,
+   its finding, its sending limits). Sellbird's setup guide covers those steps.
+4. Call `hunter_leads`. If `checking.state` is `paused`, tell the person the reason.
+
+## Choosing the checks
+
+1. Ask what they sell and who to, in one sentence.
+2. Propose three to six checks. Each is one question a company's own website can answer
+   ("Is booking done by phone only, with no online booking?"), not a guess about the
+   company's mind ("Would they like AI?"). Mark the ones that must be true as must-haves.
+3. Look at `pattern_candidates` from `hunter_leads`. A winning pattern about what buyers said
+   can become a check if a website could show it. Give it source `pattern` and copy the
+   pattern's counts into `pattern`.
+4. Say that saving new checks pauses cold email until every company is checked again. Then
+   `hunter_preview_action` with `save_checks`, show `will_happen`, and run it only after a
+   clear yes.
+
+## Reviewing leads
+
+- `hunter_leads` lists companies by fit. Say counts with their totals.
+- For one company, `hunter_lead` shows each check, its quote and the page it came from.
+- To let a held company's email go, preview `release_lead`; to stop it, `cancel_lead`; to read
+  its website again, `recheck_lead`. Show `will_happen` and wait for a yes each time.
+- You can also check a company yourself: read its pages from `hunter_lead`, then
+  `hunter_record_checks`. Copy quotes word for word; a quote that is not on the page is kept
+  as unclear.
+
+## Reading the results
+
+`results` in `hunter_leads` compares reply rates, with counts and a label:
+
+- for each check, companies where the answer was yes against companies where it was no;
+- held leads the person released, against leads that passed.
+
+Repeat the label (strong, preliminary, no clear difference, insufficient data). A difference
+in replies is not a proven cause. `suggestions` holds changes Hunter proposes to the checks;
+offer each one, and accept or decline it only with the person's yes.

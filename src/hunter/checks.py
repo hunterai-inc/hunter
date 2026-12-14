@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 from . import analyze, facts, ingest
-from .store import log, now
+from .store import log, now, ontology
 
 ROLES = ("must", "nice")
 SOURCES = ("offer", "pattern")
@@ -463,3 +463,44 @@ def suggest_changes(con) -> list[int]:
 def suggestions(con) -> list[dict]:
     return [{"id": r["id"], **json.loads(r["payload"])}
             for r in con.execute("SELECT id, payload FROM proposal WHERE kind='check_change' AND status='pending' ORDER BY id")]
+
+
+# --- for chat ------------------------------------------------------------------------
+
+PAGE_TEXT_SHOWN = 15_000
+
+
+def lead_detail(con, account_id: int) -> dict:
+    """One lead: each check with its answer and quote, the saved pages, the emails, and its history."""
+    lead = next((l for l in leads(con) if l["account_id"] == account_id), None)
+    if not lead:
+        raise ValueError(f"No company from Sellbird has id {account_id}.")
+    current = active_set(con)
+    got = answers(con, account_id, current) if current else None
+    people = [replied for account, replied in _emailed(con) if account == account_id]
+    history = [
+        {"ts": r["ts"], "actor": r["actor"], "type": r["type"], **json.loads(r["payload"])}
+        for r in con.execute(
+            "SELECT ts, actor, type, payload FROM event WHERE type IN ('action', 'lead_checked')"
+            " AND json_extract(payload, '$.target')=? ORDER BY id", (f"account:{account_id}",))
+    ]
+    return {
+        "account_id": account_id, "name": lead["name"], "domain": lead["domain"], "fit": fit(current, got),
+        "state": lead_state(con, account_id) or None,
+        "checks": [{**c, **((got or {}).get(c["slug"]) or {"answer": "not checked"})} for c in (current or {}).get("checks", [])],
+        "pages": [{"url": p["url"], "fetched_at": p["fetched_at"], "text": p["text"][:PAGE_TEXT_SHOWN]} for p in pages(con, account_id)],
+        "emailed": len(people), "replied": sum(people),
+        "history": [h for h in history if h["type"] == "action" and h.get("actor") != "hunter" or h["type"] == "lead_checked"],
+    }
+
+
+def pattern_candidates(con) -> list[dict]:
+    """Winning patterns about what buyers said, which a website might show: ideas for new checks."""
+    current = active_set(con) or {"checks": []}
+    used = {f"{(c.get('pattern') or {}).get('dimension')}={(c.get('pattern') or {}).get('value')}" for c in current["checks"]}
+    kinds = set(ontology()["facts"])
+    keep = ("dimension", "value", "won", "n", "win_rate", "rest_win_rate", "label")
+    return [
+        {k: p[k] for k in keep} for p in analyze.patterns(con, goal="won")["patterns"]
+        if p["dimension"] in kinds and p["direction"] == "wins more" and f"{p['dimension']}={p['value']}" not in used
+    ]

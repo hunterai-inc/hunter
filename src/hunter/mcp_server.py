@@ -13,7 +13,7 @@ from contextlib import closing
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import analyze, ingest, query, report, sample, sellbird, store
+from . import actions, analyze, checks, ingest, query, report, sample, sellbird, store
 from . import facts as fact_store
 
 server = MCPServer(
@@ -26,6 +26,9 @@ server = MCPServer(
         "denominators. Repeat a result's label when you report it: strong, preliminary, no clear difference or "
         "insufficient data. A pattern is a difference in counts, not a cause. Before hunter_sellbird_brief with "
         "action apply, show the person the previewed text and get a clear yes."
+        " For the hunt (checking the companies Sellbird finds), start with hunter_leads. Before hunter_run_action, "
+        "show the person the preview's will_happen sentence and get a clear yes. Saving new checks pauses cold email "
+        "until every company is checked again; say so before saving."
     ),
 )
 
@@ -204,6 +207,60 @@ def hunter_review_fact(fact_id: int, verdict: str) -> dict:
     with closing(store.connect()) as con:
         fact_store.review(con, fact_id, verdict)
     return {"fact_id": fact_id, "status": verdict}
+
+
+@tool
+def hunter_leads(fit: str = "", limit: int = 50, offset: int = 0) -> dict:
+    """The companies Sellbird found, ranked by how well they fit the checks, and how each check has done.
+
+    fit filters to one group: fits, unclear, does not fit or not checked. Also returns suggested
+    changes to the checks, ideas for new checks from winning patterns, and whether background
+    checking is running or paused.
+    """
+    with closing(store.connect()) as con:
+        checks.suggest_changes(con)
+        ranked = checks.rank(con, fit, limit, offset)
+        ranked["counts"] = {f: query.metric(con, "leads", fit=f) for f in checks.FITS}
+        return {**ranked, "results": checks.results(con), "suggestions": checks.suggestions(con),
+                "pattern_candidates": checks.pattern_candidates(con), "checking": checks.checking_status(con)}
+
+
+@tool
+def hunter_lead(account_id: int) -> dict:
+    """One company: each check with its answer and quote, the saved text of its pages, its emails and its history."""
+    with closing(store.connect()) as con:
+        return checks.lead_detail(con, account_id)
+
+
+@tool
+def hunter_record_checks(account_id: int, answers: list[dict]) -> dict:
+    """Record your answers to the active checks for one company, read from its saved pages (hunter_lead).
+
+    Each answer: slug, answer (yes, no or unclear), quote copied word for word from one page, and that
+    page's url. A yes or no whose quote is not on the page is kept as unclear.
+    """
+    with closing(store.connect()) as con:
+        if not any(l["account_id"] == account_id for l in checks.leads(con)):
+            raise ValueError(f"No company from Sellbird has id {account_id}.")
+        recorded = checks.record_answers(con, account_id, answers, "agent")
+        current = checks.active_set(con)
+        return {"answers": recorded, "fit": checks.fit(current, checks.answers(con, account_id, current))}
+
+
+@tool
+def hunter_preview_action(action: str, target_id: int = 0, inputs: dict | None = None) -> dict:
+    """Say what an action will do and return its preview_id. Actions: save_checks (inputs: checks, offer),
+    release_lead, cancel_lead, recheck_lead (target_id: the company), accept_check_change and
+    decline_check_change (target_id: the suggestion). Show will_happen to the person before running it."""
+    with closing(store.connect()) as con:
+        return actions.preview(con, action, target_id, inputs)
+
+
+@tool
+def hunter_run_action(preview_id: str) -> dict:
+    """Run a previewed action, once, after the person has said yes to its will_happen sentence."""
+    with closing(store.connect()) as con:
+        return actions.run(con, preview_id, "chat")
 
 
 def main() -> None:
