@@ -75,3 +75,41 @@ def test_hunters_own_decisions_are_logged_once(con):
     assert not actions.record_decision(con, "hold_email", "outbox:o1", reason="Waiting to be checked")
     assert actions.record_decision(con, "hold_email", "outbox:o1", reason="Couldn't confirm: x")
     assert con.execute("SELECT COUNT(*) FROM event WHERE type='action' AND actor='hunter'").fetchone()[0] == 2
+
+
+def test_two_runs_racing_past_the_status_check_apply_once(con, lead, monkeypatch):
+    from hunter import store
+
+    shown = actions.preview(con, "cancel_lead", lead)
+    other = store.connect()
+    real_digest = actions._digest
+    raced = []
+
+    def digest_then_race(*args):
+        if not raced:  # run() has read 'pending'; another process runs the same preview now
+            raced.append(True)
+            actions.run(other, shown["preview_id"], "other")
+        return real_digest(*args)
+
+    monkeypatch.setattr(actions, "_digest", digest_then_race)
+    with pytest.raises(ValueError, match="already used"):
+        actions.run(con, shown["preview_id"], "chat")
+    other.close()
+    rows = con.execute("SELECT actor, payload FROM event WHERE type='action'").fetchall()
+    assert len(rows) == 1 and rows[0]["actor"] == "other" and '"error"' not in rows[0]["payload"]
+
+
+def test_an_unexpected_error_is_logged_and_nothing_else_persists(con, lead, monkeypatch):
+    def apply_then_crash(con, target_id, inputs, actor):
+        con.execute("INSERT INTO proposal(kind, title, payload, status, created_at, created_by) VALUES ('stray', 's', '{}', 'pending', 't', 'x')")
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setitem(actions.ACTIONS, "cancel_lead", (actions.ACTIONS["cancel_lead"][0], apply_then_crash))
+    shown = actions.preview(con, "cancel_lead", lead)
+    with pytest.raises(RuntimeError, match="disk on fire"):
+        actions.run(con, shown["preview_id"], "chat")
+    con.commit()  # a later commit on the same connection must not resurrect anything
+    payloads = [r["payload"] for r in con.execute("SELECT payload FROM event WHERE type='action'")]
+    assert len(payloads) == 1 and '"error": "disk on fire"' in payloads[0]
+    assert con.execute("SELECT status FROM proposal WHERE kind='action_preview'").fetchone()["status"] == "used"
+    assert con.execute("SELECT COUNT(*) FROM proposal WHERE kind='stray'").fetchone()[0] == 0

@@ -104,11 +104,17 @@ def run(con, preview_id: str, actor: str) -> dict:
         raise ValueError("That preview has expired. Preview the action again.")
     describe, apply = ACTIONS[payload["action"]]
     record = {"action": payload["action"], "target": payload["target"], "inputs": payload["inputs"], "preview_id": preview_id}
-    con.execute("UPDATE proposal SET status='used', decided_at=?, decided_by=? WHERE id=?", (now(), actor, row["id"]))
+    claimed = con.execute(
+        "UPDATE proposal SET status='used', decided_at=?, decided_by=? WHERE id=? AND status='pending'",
+        (now(), actor, row["id"]),
+    )
+    if claimed.rowcount == 0:  # another writer used it between our read and this update
+        con.rollback()
+        raise ValueError("That preview was already used. Preview the action again.")
     try:
         describe(con, payload["target_id"], payload["inputs"])  # the target must still exist
         result = apply(con, payload["target_id"], payload["inputs"], actor)
-    except ValueError as error:
+    except Exception as error:
         con.rollback()
         con.execute("UPDATE proposal SET status='used', decided_at=?, decided_by=? WHERE id=?", (now(), actor, row["id"]))
         log(con, "action", actor, **record, error=str(error))
