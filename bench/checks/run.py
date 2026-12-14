@@ -26,42 +26,75 @@ CHECKS = [
 JSON_ONLY = "\n\nRespond ONLY with valid JSON. No markdown, no explanation."
 
 
-def score(truth: dict, answers: list[dict] | None, pages: list[dict]) -> dict:
-    """right: the true answer with its quote on the named page; wrong: the other answer; unclear: anything else."""
+def _flat(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def _supported(answer: dict, pages: list[dict], evidence: dict) -> bool:
+    """True when the quote sits on the evidence page and overlaps the line that proves the fact."""
+    if answer.get("url") != evidence.get("url"):
+        return False
     by_url = {p["url"]: p["text"] for p in pages}
+    if evidence.get("url") not in by_url:
+        return False
+    quote = answer.get("quote", "")
+    if quote_problem(quote, by_url[evidence["url"]], "page") is not None:
+        return False
+    line, flat_quote = _flat(evidence.get("line", "")), _flat(quote)
+    return bool(line) and (flat_quote in line or line in flat_quote)
+
+
+def _grade(expected: str, answer: dict | None, pages: list[dict], evidence: dict) -> str:
+    """right: the true answer, supported by its line; wrong: a yes or no that contradicts the truth;
+    unclear: no usable yes or no, or a true answer the page does not support."""
+    if not answer or answer.get("answer") not in ("yes", "no"):
+        return "unclear"
+    if answer["answer"] != expected:
+        return "wrong"
+    return "right" if _supported(answer, pages, evidence) else "unclear"
+
+
+def score(truth: dict, answers: list[dict] | None, pages: list[dict], evidence: dict) -> dict:
     given = {a["slug"]: a for a in answers or []}
     out = {"right": 0, "wrong": 0, "unclear": 0}
     for slug, expected in truth.items():
-        a = given.get(slug) or {}
-        quoted = a.get("url") in by_url and quote_problem(a.get("quote", ""), by_url[a["url"]], "page") is None
-        if a.get("answer") in ("yes", "no") and quoted:
-            out["right" if a["answer"] == expected else "wrong"] += 1
-        else:
-            out["unclear"] += 1
+        out[_grade(expected, given.get(slug), pages, evidence.get(slug, {}))] += 1
     return out
 
 
 def ask(prompt: str):
-    from sellbird import claude_runtime
-    from sellbird.brain import Brain
+    """The model's reply as parsed JSON, or "failed" when the CLI could not be run or did not reply with JSON."""
+    try:
+        from sellbird import claude_runtime
+        from sellbird.brain import Brain
 
-    command = claude_runtime.build_command(claude_runtime.check_cli())
-    with claude_runtime.isolated_cwd() as cwd:
-        done = subprocess.run(command, input=prompt + JSON_ONLY, capture_output=True, text=True, cwd=cwd,
-                              env=claude_runtime.runtime_env(cwd), timeout=120)
-    if done.returncode:
-        return None
-    return Brain._extract_json(json.loads(done.stdout).get("result", ""))
+        command = claude_runtime.build_command(claude_runtime.check_cli())
+        with claude_runtime.isolated_cwd() as cwd:
+            done = subprocess.run(command, input=prompt + JSON_ONLY, capture_output=True, text=True, cwd=cwd,
+                                  env=claude_runtime.runtime_env(cwd), timeout=120)
+        if done.returncode:
+            return "failed"
+        return Brain._extract_json(json.loads(done.stdout).get("result", ""))
+    except Exception:  # one bad reply must not end the run
+        return "failed"
 
 
 def main() -> None:
-    totals = {"right": 0, "wrong": 0, "unclear": 0}
+    totals = {"right": 0, "wrong": 0, "unclear": 0, "failed": 0}
     for site in sites.build():
-        answers = judge.parse(ask(judge.prompt("AI receptionists for dental practices", CHECKS, site["pages"])))
-        for key, n in score(site["truth"], answers, site["pages"]).items():
-            totals[key] += n
-    asked = sum(totals.values())
-    print(f"{asked} answers: {totals['right']} right, {totals['wrong']} wrong, {totals['unclear']} unclear")
+        reply = ask(judge.prompt("AI receptionists for dental practices", CHECKS, site["pages"]))
+        if reply == "failed":
+            results = {slug: "failed" for slug in site["truth"]}
+        else:
+            answers = judge.parse(reply)
+            given = {a["slug"]: a for a in answers or []}
+            results = {slug: _grade(expected, given.get(slug), site["pages"], site["evidence"].get(slug, {}))
+                       for slug, expected in site["truth"].items()}
+        for result in results.values():
+            totals[result] += 1
+        print(site["name"] + ": " + ", ".join(f"{slug} {result}" for slug, result in results.items()), flush=True)
+    print(f"{sum(totals.values())} answers: {totals['right']} right, {totals['wrong']} wrong, "
+          f"{totals['unclear']} unclear, {totals['failed']} failed")
 
 
 if __name__ == "__main__":

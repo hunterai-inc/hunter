@@ -45,7 +45,12 @@ def build() -> list[dict]:
             truth = dict(zip(SLUGS, combo))
             line = lambda slug: WORDS[slug][0 if truth[slug] == "yes" else 1][wording]
             domain = f"bench{n}.example"
-            out.append({"name": f"Bench practice {n}", "truth": truth, "pages": [
+            evidence = {
+                "evening_hours": {"url": f"https://{domain}/", "line": line("evening_hours")},
+                "phone_only_booking": {"url": f"https://{domain}/booking", "line": line("phone_only_booking")},
+                "several_dentists": {"url": f"https://{domain}/team", "line": line("several_dentists")},
+            }
+            out.append({"name": f"Bench practice {n}", "truth": truth, "evidence": evidence, "pages": [
                 {"url": f"https://{domain}/", "text": f"Bench practice {n}\nFamily dentistry.\n{line('evening_hours')}"},
                 {"url": f"https://{domain}/booking", "text": f"Booking\n{line('phone_only_booking')}"},
                 {"url": f"https://{domain}/team", "text": f"Our team\n{line('several_dentists')}"},
