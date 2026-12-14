@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 from types import SimpleNamespace
 
@@ -305,3 +306,12 @@ async def test_paused_does_not_stay_shown_once_there_is_nothing_to_wait_for(con,
     checks.set_checking_status(con, "paused", "Claude did not answer. Hunter will try again next cycle.")
     await beat(world)
     assert checks.checking_status(con)["state"] == "running"
+
+
+async def test_a_heartbeat_that_checked_companies_records_its_time(con, world):
+    await beat(world)
+    rows = con.execute("SELECT payload FROM event WHERE type='heartbeat'").fetchall()
+    assert len(rows) == 1 and json.loads(rows[0]["payload"])["checked"] == 5
+    await beat(world)
+    await beat(world)  # nothing left to check: no event
+    assert con.execute("SELECT COUNT(*) FROM event WHERE type='heartbeat'").fetchone()[0] == 2

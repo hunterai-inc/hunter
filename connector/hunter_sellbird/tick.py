@@ -131,6 +131,7 @@ async def step(ctx, *, think=None, client=None, sleep=None, clock=time.monotonic
             return
         own = client is None
         client = client or httpx.AsyncClient(headers={"User-Agent": pages.USER_AGENT}, timeout=pages.TIMEOUT, follow_redirects=True)
+        checked = 0
         try:
             for lead in todo[:LEADS_PER_TICK]:
                 elapsed = clock() - started
@@ -142,17 +143,26 @@ async def step(ctx, *, think=None, client=None, sleep=None, clock=time.monotonic
                     async with deadline:
                         if not await check_one(con, lead, current, think, client, sleep or asyncio.sleep):
                             break
+                        checked += 1
                 except TimeoutError as error:
                     if deadline.expired():  # the step's own deadline: this company took too long
-                        _failed(con, lead, current, TOO_LONG)
+                        checked += _failed(con, lead, current, TOO_LONG)
                         break
                     logger.exception(f"Hunter could not check {lead['domain']}")
                     if not _failed(con, lead, current, f"Hunter could not check this company ({type(error).__name__})"):
                         break
+                    checked += 1
                 except Exception as error:
                     logger.exception(f"Hunter could not check {lead['domain']}")
                     if not _failed(con, lead, current, f"Hunter could not check this company ({type(error).__name__})"):
                         break
+                    checked += 1
         finally:
+            if checked:
+                try:
+                    store.log(con, "heartbeat", "hunter", checked=checked, seconds=round(clock() - started, 1))
+                    con.commit()
+                except Exception:
+                    logger.exception("Hunter could not record this heartbeat's time")
             if own:
                 await client.aclose()
