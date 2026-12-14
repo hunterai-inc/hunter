@@ -154,6 +154,18 @@ company with a website in Sellbird, and Hunter checks it.
 **A company's answers all say "There was no readable text on the website".** Hunter read the
 site but found no text on it. Ask Claude to recheck it later.
 
+**"Couldn't read the website: ...".** Hunter could not read the company's website, so its cold
+email waits. The reason after the colon says why:
+
+- "the website could not be reached": no answer came, or it took longer than 10 seconds.
+- "the website redirects too many times": the address sends visitors around in a loop.
+- "the website answered with status N": the site replied with an error, such as 404 or 403.
+- "the page is not a web page, or is larger than 2 MB": Hunter reads only web pages up to 2 MB.
+- "its robots.txt could not be read": the site's rules for robots did not load, so Hunter does not read it.
+- "its robots.txt asks robots not to read it": the site asks robots to stay out.
+- "the website sends visitors to another site": the address moves to a different domain, which Hunter does not read.
+- "it shows almost no text without JavaScript": the page fills in its words with a script, which Hunter does not run.
+
 **"Hunter does not support Sellbird X yet".** Sellbird was updated past the version Hunter was
 tested against. Ask Claude to reinstall the pinned version.
 
