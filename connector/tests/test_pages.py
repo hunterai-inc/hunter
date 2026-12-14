@@ -1,3 +1,6 @@
+import asyncio
+import time
+
 import pytest
 from conftest import Sleeps, Web, dental
 
@@ -58,3 +61,74 @@ def test_reads_at_most_six_pages():
 def test_text_leaves_out_scripts_and_styles():
     html = "<html><head><style>p{color:red}</style></head><body><p>Open   late</p><script>track()</script></body></html>"
     assert pages.text_of(html) == "Open late"
+
+
+async def test_a_redirect_to_the_www_host_is_checked_against_that_hosts_robots_txt():
+    www = dental(robots="User-agent: *\nDisallow: /booking")
+    web = Web({"lakeview.example": {"robots": None, "redirects": {"/": "https://www.lakeview.example/"}},
+               "www.lakeview.example": www})
+    async with web.client() as client:
+        found = await pages.read_site("lakeview.example", client, sleep=Sleeps())
+    assert [p["url"] for p in found][1:] == ["https://www.lakeview.example/team"]
+    assert "https://www.lakeview.example/booking" not in web.requests
+    assert "https://www.lakeview.example/robots.txt" in web.requests
+
+
+async def test_a_subpage_that_redirects_to_another_domain_is_not_read():
+    site = dental()
+    site["redirects"] = {"/booking": "https://bookings.platform.example/lakeview"}
+    web = Web({"lakeview.example": site, "bookings.platform.example": dental()})
+    async with web.client() as client:
+        found = await pages.read_site("lakeview.example", client, sleep=Sleeps())
+    assert [p["url"] for p in found] == ["https://lakeview.example/", "https://lakeview.example/team"]
+    assert not [r for r in web.requests if "platform.example" in r]
+
+
+async def test_a_home_page_that_redirects_to_another_domain_is_unreadable():
+    web = Web({"lakeview.example": {"robots": None, "redirects": {"/": "https://other.example/"}}, "other.example": dental()})
+    async with web.client() as client:
+        with pytest.raises(pages.Unreadable, match="sends visitors to another site"):
+            await pages.read_site("lakeview.example", client, sleep=Sleeps())
+    assert not [r for r in web.requests if "other.example" in r]
+
+
+@pytest.mark.parametrize("fault", [{"robots_status": 503}, {"robots_raises": True}])
+async def test_a_robots_txt_that_cannot_be_loaded_fails_closed(fault):
+    web = Web({"lakeview.example": {**dental(), **fault}})
+    async with web.client() as client:
+        with pytest.raises(pages.Unreadable, match="could not be read"):
+            await pages.read_site("lakeview.example", client, sleep=Sleeps())
+    assert "https://lakeview.example/" not in web.requests
+
+
+async def test_a_robots_txt_404_means_no_rules():
+    web = Web({"lakeview.example": {**dental(), "robots_status": 404}})
+    async with web.client() as client:
+        found = await pages.read_site("lakeview.example", client, sleep=Sleeps())
+    assert len(found) == 3
+
+
+async def test_a_body_that_trickles_ends_at_the_deadline(monkeypatch):
+    monkeypatch.setattr(pages, "TIMEOUT", 0.2)
+    web = Web({"lakeview.example": {"robots": "", "trickle": True, "pages": {"/": "x"}}})
+    start = time.monotonic()
+    async with web.client() as client:
+        with pytest.raises(pages.Unreadable, match="did not answer with a web page"):
+            await pages.read_site("lakeview.example", client, sleep=Sleeps())
+    assert time.monotonic() - start < 2
+
+
+async def test_a_link_to_another_domain_is_never_requested():
+    site = dental()
+    site["pages"]["/"] += '<a href="https://elsewhere.example/contact">Contact</a>'
+    web = Web({"lakeview.example": site, "elsewhere.example": dental()})
+    async with web.client() as client:
+        await pages.read_site("lakeview.example", client, sleep=Sleeps())
+    assert not [r for r in web.requests if "elsewhere.example" in r]
+
+
+async def test_the_user_agent_is_sent_even_when_the_client_sets_none():
+    web = Web({"lakeview.example": dental()})
+    async with web.client(agent=False) as client:
+        await pages.read_site("lakeview.example", client, sleep=Sleeps())
+    assert web.agents == {pages.USER_AGENT}

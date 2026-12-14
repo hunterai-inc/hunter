@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 import tempfile
@@ -20,6 +21,15 @@ def con(tmp_path, monkeypatch):
     connection.close()
 
 
+class _Trickle(httpx.AsyncByteStream):
+    """A body that never finishes: a few bytes, then a pause, over and over."""
+
+    async def __aiter__(self):
+        for _ in range(1000):
+            await asyncio.sleep(0.05)
+            yield b"<p>x</p>"
+
+
 class Web:
     """Invented websites served from memory, through httpx.MockTransport. Every request is recorded."""
 
@@ -36,16 +46,23 @@ class Web:
         if path in site.get("redirects", {}):
             return httpx.Response(301, headers={"location": site["redirects"][path]})
         if path == "/robots.txt":
+            if site.get("robots_raises"):
+                raise httpx.ConnectError("connection refused")
+            if "robots_status" in site:
+                return httpx.Response(site["robots_status"], text="")
             robots = site.get("robots")
             return httpx.Response(200, text=robots) if robots is not None else httpx.Response(404)
         body = site.get("pages", {}).get(path)
         if body is None:
             return httpx.Response(404)
+        if site.get("trickle"):
+            return httpx.Response(200, stream=_Trickle(), headers={"content-type": "text/html"})
         content = body.encode() if isinstance(body, str) else body
         return httpx.Response(200, content=content, headers={"content-type": site.get("type", "text/html; charset=utf-8")})
 
-    def client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(transport=httpx.MockTransport(self), headers={"User-Agent": pages.USER_AGENT},
+    def client(self, agent: bool = True) -> httpx.AsyncClient:
+        headers = {"User-Agent": pages.USER_AGENT} if agent else {}
+        return httpx.AsyncClient(transport=httpx.MockTransport(self), headers=headers,
                                  timeout=pages.TIMEOUT, follow_redirects=True)
 
 

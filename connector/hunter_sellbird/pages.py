@@ -1,7 +1,7 @@
 """Read a company's own website: the home page and the few pages most likely to answer the checks.
 
 Polite by design: robots.txt is obeyed, one request a second per site, a 10 second timeout,
-at most 2 MB a page, web pages only. The user agent names the project, never the owner.
+at most 2 MB a page, web pages only, and never off the company's own site. The user agent names the project, never the owner.
 """
 
 from __future__ import annotations
@@ -21,6 +21,9 @@ MAX_BYTES = 2_000_000
 MAX_TEXT = 200_000
 MIN_TEXT = 200
 PER_DOMAIN_GAP = 1.0
+MAX_ROBOTS_BYTES = 500_000
+MAX_REDIRECTS = 3
+REDIRECTS = (301, 302, 303, 307, 308)
 LIKELY = re.compile(r"contact|book|appointment|schedul|about|team|hours|service|pricing|price", re.I)
 
 
@@ -51,44 +54,105 @@ def likely_links(html: str, base: str) -> list[str]:
     return out[: MAX_PAGES - 1]
 
 
-async def _get(client: httpx.AsyncClient, url: str) -> tuple[str, str] | None:
-    """(final url, html), or None when the answer is not a web page under the size cap."""
-    try:
-        async with client.stream("GET", url) as response:
-            if response.status_code != 200 or "text/html" not in response.headers.get("content-type", ""):
-                return None
-            body = b""
-            async for chunk in response.aiter_bytes():
-                body += chunk
-                if len(body) > MAX_BYTES:
-                    return None
-            return str(response.url), body.decode(response.encoding or "utf-8", errors="replace")
-    except httpx.HTTPError:
+class _Skip(Exception):
+    """This page is not read: robots.txt forbids it, or it sends visitors to another site."""
+
+    def __init__(self, why: str):
+        self.why = why
+
+
+class _Reply:
+    def __init__(self, url, status, location, body):
+        self.url, self.status, self.location, self.body = url, status, location, body
+
+
+class _Reader:
+    """One read_site call: spaces every request, checks robots.txt per host, stays within the site's family of hosts."""
+
+    def __init__(self, domain, client, sleep):
+        self.domain, self.client, self.sleep = domain.lower(), client, sleep
+        self.rules: dict[str, RobotFileParser] = {}
+        self.started = False
+
+    def in_family(self, url: str) -> bool:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        return parsed.scheme in ("http", "https") and bool(host) and (
+            host == self.domain or host.endswith("." + self.domain) or self.domain.endswith("." + host))
+
+    async def send(self, url: str, limit: int, html_only: bool) -> _Reply | None:
+        """One request, spaced from the last, under an overall deadline. None when it fails, or is too big."""
+        if self.started:
+            await self.sleep(PER_DOMAIN_GAP)
+        self.started = True
+        try:
+            async with asyncio.timeout(TIMEOUT):
+                async with self.client.stream("GET", url, headers={"User-Agent": USER_AGENT}, follow_redirects=False) as response:
+                    status, location = response.status_code, response.headers.get("location")
+                    if status == 200 and html_only and "text/html" not in response.headers.get("content-type", ""):
+                        return _Reply(url, status, location, None)
+                    body = b""
+                    if status not in REDIRECTS:
+                        async for chunk in response.aiter_bytes():
+                            body += chunk
+                            if len(body) > limit:
+                                return _Reply(url, status, location, None)
+                    return _Reply(url, status, location, body.decode(response.encoding or "utf-8", errors="replace"))
+        except (httpx.HTTPError, TimeoutError):
+            return None
+
+    async def follow(self, url: str, limit: int, html_only: bool, check: bool) -> _Reply | None:
+        """GET with redirects followed by hand: only within the site's family, each target checked against robots.txt."""
+        for _ in range(MAX_REDIRECTS + 1):
+            if check and not (await self.robots(url)).can_fetch(USER_AGENT, url):
+                raise _Skip("its robots.txt asks robots not to read it")
+            reply = await self.send(url, limit, html_only)
+            if reply is None or reply.status not in REDIRECTS or not reply.location:
+                return reply
+            url = urljoin(url, reply.location)
+            if not self.in_family(url):
+                raise _Skip("the website sends visitors to another site")
         return None
+
+    async def robots(self, url: str) -> RobotFileParser:
+        parsed = urlparse(url)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        if origin not in self.rules:
+            try:
+                reply = await self.follow(origin + "/robots.txt", MAX_ROBOTS_BYTES, False, check=False)
+            except _Skip:
+                reply = None
+            if reply is None or reply.body is None or reply.status >= 500 or reply.status in REDIRECTS:
+                raise Unreadable("its robots.txt could not be read")
+            parser = RobotFileParser()
+            parser.parse(reply.body.splitlines() if reply.status == 200 else [])
+            self.rules[origin] = parser
+        return self.rules[origin]
+
+    async def page(self, url: str) -> tuple[str, str] | None:
+        """(final url, html), or None when the answer is not a web page under the size cap. Raises _Skip."""
+        reply = await self.follow(url, MAX_BYTES, True, check=True)
+        if reply is None or reply.status != 200 or reply.body is None:
+            return None
+        return reply.url, reply.body
 
 
 async def read_site(domain: str, client: httpx.AsyncClient, sleep=asyncio.sleep) -> list[dict]:
     """Up to six pages of one site as [{url, text}]. Raises Unreadable when not even the home page can be read."""
-    base = f"https://{domain}/"
-    robots = RobotFileParser()
+    reader = _Reader(domain, client, sleep)
     try:
-        answer = await client.get(urljoin(base, "/robots.txt"))
-        robots.parse(answer.text.splitlines() if answer.status_code == 200 else [])
-    except httpx.HTTPError:
-        robots.parse([])
-    if not robots.can_fetch(USER_AGENT, base):
-        raise Unreadable("its robots.txt asks robots not to read it")
-    await sleep(PER_DOMAIN_GAP)
-    home = await _get(client, base)
+        home = await reader.page(f"https://{domain}/")
+    except _Skip as skip:
+        raise Unreadable(skip.why) from None
     if home is None:
         raise Unreadable("the website did not answer with a web page")
     final, html = home
     found = [{"url": final, "text": text_of(html)}]
     for url in likely_links(html, final):
-        if not robots.can_fetch(USER_AGENT, url):
+        try:
+            page = await reader.page(url)
+        except _Skip:
             continue
-        await sleep(PER_DOMAIN_GAP)
-        page = await _get(client, url)
         if page:
             found.append({"url": page[0], "text": text_of(page[1])})
     if sum(len(p["text"]) for p in found) < MIN_TEXT:
