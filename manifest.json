@@ -1,0 +1,24 @@
+{
+  "manifest_version": "0.4",
+  "name": "hunter",
+  "display_name": "Hunter",
+  "version": "0.1.0",
+  "description": "See why you win and lose deals, and who replies, with a real buyer quote behind every claim.",
+  "long_description": "Hunter is the open-source Palantir for revenue. Plug in your CRM exports, call transcripts and Sellbird, then ask Claude why you win, why you lose and who replies. Hunter keeps everything on this computer, does all the counting itself, and refuses any claim that has no word-for-word quote behind it.",
+  "author": { "name": "Hunter AI", "url": "https://github.com/hunterai-inc/hunter" },
+  "repository": { "type": "git", "url": "https://github.com/hunterai-inc/hunter" },
+  "license": "Apache-2.0",
+  "keywords": ["sales", "revenue", "crm", "win-loss", "sellbird"],
+  "server": {
+    "type": "uv",
+    "entry_point": "server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": ["run", "--directory", "${__dirname}", "server.py"]
+    }
+  },
+  "compatibility": {
+    "platforms": ["darwin", "linux", "win32"],
+    "runtimes": { "python": ">=3.11" }
+  }
+}
