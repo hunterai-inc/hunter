@@ -1,0 +1,8 @@
+Hunter
+Copyright 2026 Hunter AI
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Hunter depends on the Model Context Protocol Python SDK (MIT), distributed by its own
+authors under its own licence. Design ideas credited in docs/open-source-reuse.md were
+studied, not copied.
