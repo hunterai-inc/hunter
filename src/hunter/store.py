@@ -1,0 +1,118 @@
+"""Local storage: one SQLite file per workspace, outside the repository.
+
+Four layers, each traceable to the one below it:
+  source_record  raw rows and files exactly as imported
+  object / link  the ontology built from them (every property names its source record)
+  fact           claims read from conversations, each with a checked quote
+  event          an append-only log of what was imported, proposed and decided
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import tomllib
+from datetime import datetime, timezone
+from importlib import resources
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS source_record(
+  id INTEGER PRIMARY KEY, source TEXT NOT NULL, kind TEXT NOT NULL, source_id TEXT NOT NULL,
+  payload TEXT NOT NULL, text TEXT, source_ts TEXT, imported_at TEXT NOT NULL, content_hash TEXT NOT NULL,
+  UNIQUE(source, kind, source_id));
+CREATE TABLE IF NOT EXISTS object(
+  id INTEGER PRIMARY KEY, type TEXT NOT NULL, key TEXT NOT NULL, name TEXT,
+  props TEXT NOT NULL DEFAULT '{}', prop_source TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL,
+  UNIQUE(type, key));
+CREATE TABLE IF NOT EXISTS alias(
+  type TEXT NOT NULL, alias TEXT NOT NULL, object_id INTEGER NOT NULL REFERENCES object(id),
+  PRIMARY KEY(type, alias));
+CREATE TABLE IF NOT EXISTS link(
+  id INTEGER PRIMARY KEY, type TEXT NOT NULL, from_id INTEGER NOT NULL REFERENCES object(id),
+  to_id INTEGER NOT NULL REFERENCES object(id), source_record_id INTEGER REFERENCES source_record(id),
+  UNIQUE(type, from_id, to_id));
+CREATE TABLE IF NOT EXISTS fact(
+  id INTEGER PRIMARY KEY, object_id INTEGER NOT NULL REFERENCES object(id),
+  predicate TEXT NOT NULL, value TEXT NOT NULL, status TEXT NOT NULL,
+  source_record_id INTEGER NOT NULL REFERENCES source_record(id), quote TEXT NOT NULL,
+  created_at TEXT NOT NULL, created_by TEXT NOT NULL,
+  UNIQUE(object_id, predicate, value, source_record_id));
+CREATE TABLE IF NOT EXISTS proposal(
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, payload TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, created_by TEXT NOT NULL,
+  decided_at TEXT, decided_by TEXT, reason TEXT);
+CREATE TABLE IF NOT EXISTS event(
+  id INTEGER PRIMARY KEY, ts TEXT NOT NULL, type TEXT NOT NULL, actor TEXT NOT NULL, payload TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS event_no_update BEFORE UPDATE ON event
+  BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS event_no_delete BEFORE DELETE ON event
+  BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;
+CREATE INDEX IF NOT EXISTS link_from ON link(from_id);
+CREATE INDEX IF NOT EXISTS link_to ON link(to_id);
+CREATE INDEX IF NOT EXISTS fact_object ON fact(object_id);
+"""
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def home() -> Path:
+    return Path(os.environ.get("HUNTER_HOME") or Path.home() / ".hunter")
+
+
+def active_workspace() -> str:
+    """The workspace in use: HUNTER_WORKSPACE, else the name saved by set_active, else default."""
+    saved = home() / "active"
+    return os.environ.get("HUNTER_WORKSPACE") or (saved.read_text().strip() if saved.exists() else "") or "default"
+
+
+def set_active(name: str) -> None:
+    """Remember which workspace to use."""
+    home().mkdir(parents=True, exist_ok=True)
+    (home() / "active").write_text(name)
+
+
+def workspace_dir(workspace: str | None = None) -> Path:
+    return home() / (workspace or active_workspace())
+
+
+def db_path(workspace: str | None = None) -> Path:
+    return workspace_dir(workspace) / "hunter.db"
+
+
+def connect(workspace: str | None = None) -> sqlite3.Connection:
+    path = db_path(workspace)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys=ON")
+    con.executescript(SCHEMA)
+    return con
+
+
+def connect_readonly(workspace: str | None = None) -> sqlite3.Connection:
+    """A connection that cannot write, for the SQL tool."""
+    connect(workspace).close()  # make sure the file and schema exist
+    con = sqlite3.connect(f"{db_path(workspace).resolve().as_uri()}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def log(con: sqlite3.Connection, type_: str, actor: str, **payload) -> None:
+    con.execute(
+        "INSERT INTO event(ts, type, actor, payload) VALUES (?,?,?,?)",
+        (now(), type_, actor, json.dumps(payload, default=str)),
+    )
+
+
+def ontology() -> dict:
+    """The system ontology, with the user's own file merged over it."""
+    base = tomllib.loads(resources.files("hunter").joinpath("ontology.toml").read_text())
+    user = home() / "ontology.toml"
+    if user.exists():
+        for section, entries in tomllib.loads(user.read_text()).items():
+            base.setdefault(section, {}).update(entries)
+    return base

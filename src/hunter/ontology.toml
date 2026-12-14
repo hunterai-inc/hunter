@@ -1,0 +1,43 @@
+# The revenue ontology: what exists in a company's revenue world.
+# System file: updated with Hunter. Add your own types in <HUNTER_HOME>/ontology.toml,
+# which is merged over this one and never touched by an update.
+
+[objects.account]
+description = "A company you sell to, or might."
+key = "website domain, else normalised name"
+
+[objects.contact]
+description = "A person at an account."
+key = "email address"
+
+[objects.deal]
+description = "One sales opportunity. Its outcome is won, lost or open."
+key = "the CRM's record id"
+
+[objects.interaction]
+description = "A call, meeting, email or note. Its text is the evidence that facts quote."
+key = "source file or record id"
+
+[links]
+deal_account = { from = "deal", to = "account", description = "The deal is with this account." }
+contact_account = { from = "contact", to = "account", description = "The person works at this account." }
+deal_contact = { from = "deal", to = "contact", description = "The person took part in this deal." }
+interaction_deal = { from = "interaction", to = "deal", description = "The conversation was about this deal." }
+interaction_account = { from = "interaction", to = "account", description = "The conversation was with this account." }
+
+# Facts are claims read out of an interaction. Each one must carry a word-for-word
+# quote from its source, which Hunter checks before it stores the fact.
+[facts]
+objection = "A reason the buyer gave for hesitating or saying no."
+buying_reason = "A reason the buyer gave for wanting this."
+pain = "A problem the buyer described having today."
+competitor = "Another vendor or alternative the buyer named."
+decision_criterion = "Something the buyer said the decision depends on."
+buyer_role = "The job of the person who drove or blocked the decision."
+
+# How a fact came to be known. Hunter never shows one kind as another.
+[statuses]
+observed = "Copied from a source record, such as a CRM field."
+extracted = "Read out of a conversation by a model, with a checked quote."
+confirmed = "A person reviewed it and said it is right."
+rejected = "A person reviewed it and said it is wrong. Kept, never counted."
