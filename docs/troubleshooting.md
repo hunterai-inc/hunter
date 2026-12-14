@@ -138,8 +138,21 @@ knowledge file. Apply the brief again.
 each Sellbird heartbeat. If `hunter_leads` says checking is paused, the reason is there; most
 often Claude Code is signed out or out of usage.
 
-**"Couldn't confirm: there is no website to check".** Sellbird found the company without a
-website. Release it if you want it emailed anyway.
+**"Couldn't confirm: there is no website of its own to check".** Sellbird has no website for
+this company, or only a page on a shared host such as sites.google.com or facebook.com. Hunter
+cannot check it, so its cold email waits, even if you release it. Give the company its own
+website in Sellbird, and Hunter checks it.
+
+**"Couldn't confirm: it was matched to another company with the same name".** Hunter matched
+this company to another one with the same name, and the website it checked is the other
+company's. So this company's cold email waits.
+
+**"Couldn't confirm: Sellbird has no company for this person".** Sellbird has this person
+without a company, for example from an import of people or an inbound lead. Give the person a
+company with a website in Sellbird, and Hunter checks it.
+
+**A company's answers all say "There was no readable text on the website".** Hunter read the
+site but found no text on it. Ask Claude to recheck it later.
 
 **"Hunter does not support Sellbird X yet".** Sellbird was updated past the version Hunter was
 tested against. Ask Claude to reinstall the pinned version.

@@ -13,7 +13,9 @@ both are files on your computer.
 
 Hunter never sends an email and, without the connector, never changes Sellbird's data. With
 [the hunt](#the-hunt), Hunter's connector runs inside Sellbird. Sellbird calls it on each
-heartbeat and before each cold email. The connector writes only to Hunter's own folder. It
+heartbeat and before each cold email. The connector keeps what it learns in Hunter's own
+folder. When it asks Claude, it goes through Sellbird's own runtime, and Sellbird records that
+usage in its own database, as it does for its own calls. Before a cold email, the connector
 gives Sellbird an answer, hold or cancel, and Sellbird acts on it. Setting up Sellbird itself is
 a technical job; see its own documentation.
 
@@ -167,19 +169,34 @@ With Hunter's connector installed, Sellbird runs Hunter inside it.
    Claude through Sellbird's own runtime. Every yes or no must quote one of those pages word for
    word; otherwise the answer is unclear.
 3. **Before every cold email, Sellbird asks Hunter.** A company that meets every must-have goes on
-   to Sellbird's normal approval. A company you cancelled in Hunter is cancelled. Any other waits in Sellbird's Outbox with the reason, such as "Doesn't fit: Does the practice
+   to Sellbird's normal approval, or straight out if Sellbird is on autopilot. A company you
+   cancelled in Hunter is cancelled. Any other waits in Sellbird's Outbox with the reason, such as "Doesn't fit: Does the practice
    have more than one dentist?". You release or cancel it.
 4. **Replies are counted against the checks.** Hunter compares reply rates and suggests changes,
    which you accept or decline.
 
-Saving new checks pauses cold email until every company has been checked again. Replies to
-people who wrote back are never held.
+Saving new checks pauses cold email until every company has been checked again. A lead you
+released keeps getting cold email. Replies to people who wrote back are never held.
+
+A company's email goes only when Hunter checked that company's own website. These always wait:
+
+- a person with no company in Sellbird;
+- a company with no website, or only a page on a shared host such as sites.google.com,
+  facebook.com, instagram.com, linktr.ee or yelp.com;
+- a company Hunter matched to another one with the same name, when the website Hunter checked
+  is the other company's.
+
+Releasing does not change this. If Sellbird changes a company's website, Hunter checks the
+new one, and the company's email waits until then.
 
 ### Who sends, and who approves
 
-Hunter sends nothing itself. Outbound email still goes through Sellbird's own approval rules.
-CRM writes and outbound email need your approval. The send rule can only stop or delay a cold
-email, never send one.
+Hunter itself never sends anything and never writes to a CRM. Sellbird sends the email.
+
+- Sellbird asks for your approval before each email by default.
+- If you turn on autopilot (approval off), cold email to companies that pass Hunter's checks
+  goes without asking.
+- The send rule can only stop or delay a cold email, never send one.
 
 ### How a website is read
 

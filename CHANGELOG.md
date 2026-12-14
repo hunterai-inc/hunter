@@ -24,6 +24,21 @@ still change behaviour.
   and 3.12, Dependabot settings and a code owners file.
 - The Hunter wordmark and mark as SVG files in `docs/brand/`.
 
+### Fixed
+
+- A page read again with the same text counts as read today, so a recheck or new checks after
+  30 days no longer leaves every check unclear. Claude is never asked about a site with no text.
+- Cold email goes only to a company whose own website Hunter checked. A company merged with
+  another by name, one on a shared host such as sites.google.com, and a person with no
+  company in Sellbird wait, each with its own reason. Releasing does not change this.
+- Each company appears once in the lead list and is checked once a heartbeat.
+- When Sellbird changes a company's website, Hunter checks the new one before email goes.
+- A person's confirmed answer to a check beats a newer reading by the model.
+- `hunter_lead` marks page text as information, not instructions, and says where a page was cut.
+- Previews say that a released lead keeps getting cold email.
+- The docs say that Sellbird's autopilot sends without asking, and that Sellbird records
+  usage when the connector asks Claude.
+
 ### Changed
 
 - The store uses SQLite's write-ahead log so the plugin and Sellbird can share it.

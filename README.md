@@ -201,11 +201,15 @@ it also gives Sellbird a send rule, described below.
 - **Your CRM is read-only.** Hunter never writes to a CRM. It has no connection of its own to
   one.
 - **Hunter never sends anything.** No email, no message, no usage data. Email goes out only
-  through Sellbird's own approval rules. Your CRM writes and outbound email need your approval.
+  through Sellbird. Sellbird asks for your approval before each email by default. If you turn
+  on autopilot (approval off), cold email to companies that pass Hunter's checks goes without
+  asking. Hunter itself never sends anything and never writes to a CRM.
 - **Sellbird's data is read-only.** Hunter reads a copy of Sellbird's database and leaves
   Sellbird's folder as it was. With the hunt set up, Hunter's connector runs inside Sellbird
   and gives it a send rule. The rule can hold or cancel a cold email. It can never send one,
-  and it writes nothing to Sellbird's database. Without the connector, nothing changes.
+  and it writes nothing to Sellbird's database. When the connector asks Claude, it goes
+  through Sellbird's own runtime, and Sellbird records that usage in its own database. Without
+  the connector, nothing changes.
 - **One file is written outside Hunter's folder, and only with your approval.** The brief
   goes into Sellbird's knowledge file as one marked section. Claude shows you the exact text
   first. Hunter writes it only when it is given the id of that previewed text, so what is
@@ -278,8 +282,8 @@ With Sellbird installed alongside Hunter's connector, Hunter checks every compan
 finds against a few questions its website can answer, with a quote behind every answer, and
 stops cold email to the ones that do not fit. Cold email to a company you cancelled in
 Hunter is cancelled. Other cold email to a company that does not fit, or is unclear or not yet
-checked, is held until you release or cancel it. See
-[docs/sellbird.md](docs/sellbird.md#the-hunt). It is built and tested on invented websites, and
+checked, is held until you release or cancel it. Cold email to a company without a website
+of its own always waits. See [docs/sellbird.md](docs/sellbird.md#the-hunt). It is built and tested on invented websites, and
 no one has used it on real ones yet.
 
 ## Not built yet
