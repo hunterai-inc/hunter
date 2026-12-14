@@ -5,7 +5,7 @@ description = "The open-source Palantir for revenue: a local revenue ontology yo
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
-dependencies = ["mcp>=1.2"]
+dependencies = ["mcp>=2,<3"]
 
 [project.scripts]
 hunter = "hunter.cli:main"
