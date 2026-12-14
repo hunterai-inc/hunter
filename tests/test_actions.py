@@ -125,7 +125,9 @@ def test_previews_say_a_released_lead_keeps_getting_cold_email(con, lead):
         "INSERT INTO proposal(kind, title, payload, created_at, created_by) VALUES ('check_change', 'x', ?, 'now', 'hunter')",
         ('{"check_set": 1, "slug": "evening_hours", "change": "drop", "why": "It made no difference."}',),
     ).lastrowid
-    assert "Each company keeps its last reading" in actions.preview(con, "accept_check_change", suggestion)["will_happen"]
+    said = actions.preview(con, "accept_check_change", suggestion)["will_happen"]
+    assert "Each company keeps its last reading" in said
+    assert "companies that were waiting only because of this check may now get cold email" in said
     released = actions.preview(con, "release_lead", lead)["will_happen"]
     assert "every future cold email to Lakeview Dental goes, not only the ones queued now, until you cancel" in released
 

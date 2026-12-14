@@ -58,3 +58,11 @@ def test_the_server_speaks_mcp_over_stdio(tmp_path):
     assert out["review"].is_error and "No fact has id 999999" in out["review"].content[0].text
     assert body(out["demo"])["workspace"] == "demo"
     assert body(out["demo_status"])["demo"] is True and body(out["demo_status"])["objects"]["deal"] == 300
+
+
+def test_the_preview_tool_description_names_a_check_s_fields():
+    from hunter import mcp_server
+
+    doc = " ".join(mcp_server.hunter_preview_action.__doc__.split())
+    for field in ("slug", "question", "role", "source", "pattern", "10 to 150", "2 to 40", "must", "nice", "offer"):
+        assert field in doc, field

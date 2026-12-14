@@ -254,8 +254,10 @@ def hunter_record_checks(account_id: int, answers: list[dict]) -> dict:
 
 @tool
 def hunter_preview_action(action: str, target_id: int = 0, inputs: dict | None = None) -> dict:
-    """Say what an action will do and return its preview_id. Actions: save_checks (inputs: checks, offer),
-    release_lead, cancel_lead, recheck_lead (target_id: the company), accept_check_change and
+    """Say what an action will do and return its preview_id. Actions: save_checks (inputs: checks, offer; each check has a
+    slug of 2 to 40 lower-case letters, digits or _, a question of 10 to 150 characters ending with ?, a role
+    must or nice, and a source offer or pattern; a pattern check also carries pattern, copied whole from the
+    candidate; a set has 3 to 8 checks and at least one must), release_lead, cancel_lead, recheck_lead (target_id: the company), accept_check_change and
     decline_check_change (target_id: the suggestion). Show will_happen to the person before running it."""
     with closing(store.connect()) as con:
         return actions.preview(con, action, target_id, inputs)

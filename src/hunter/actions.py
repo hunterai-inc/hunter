@@ -76,7 +76,8 @@ def _accept_describe(con, target_id, inputs):
     _, suggestion = _suggestion(con, target_id)
     return f"proposal:{target_id}", (
         f"This changes the checks: {suggestion['why']} Each company keeps its last reading, "
-        "so no cold email waits because of this change. Nothing is sent."
+        "so no cold email waits because of this change, and companies that were waiting only because of this check "
+        "may now get cold email. Nothing is sent."
     )
 
 
