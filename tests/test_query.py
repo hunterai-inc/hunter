@@ -1,0 +1,55 @@
+import pytest
+from conftest import COMPLEX
+
+from hunter import facts, query
+
+
+def test_status_counts_objects_and_names_the_gaps(world):
+    status = query.status(world)
+    assert status["objects"] == {"account": 3, "deal": 3, "interaction": 2}
+    assert status["deals"] == {"won": 1, "lost": 1, "open": 1}
+    assert status["gaps"]["conversations_not_read"] == 2
+    assert status["gaps"]["conversations_not_linked"] == ["b"]
+    assert status["gaps"]["deals_without_account"] == 0
+    assert {s["kind"] for s in status["sources"]} == {"deal", "interaction"}
+    assert status["demo"] is False and "2 conversations are unread" in status["next"]
+
+
+def test_search_filters_by_text_and_type(world):
+    assert [r["name"] for r in query.search(world, "acme", "deal")] == ["Acme expansion"]
+    assert len(query.search(world, type_="account")) == 3
+    assert query.search(world, "nothing matches this") == []
+
+
+def test_get_shows_properties_with_sources_links_and_facts(world):
+    interaction = world.execute("SELECT id FROM object WHERE key='files:a.md'").fetchone()["id"]
+    facts.record(world, interaction, [{"type": "objection", "value": "complexity", "quote": COMPLEX}])
+    deal_id = query.search(world, "acme", "deal")[0]["id"]
+    deal = query.get(world, deal_id)
+    outcome = next(p for p in deal["properties"] if p["name"] == "outcome")
+    assert outcome["value"] == "won" and outcome["source"]["source"] == "csv:deals"
+    assert {(l["relation"], l["type"]) for l in deal["links"]} == {("deal_account", "account"), ("interaction_deal", "interaction")}
+    assert deal["facts"][0]["quote"] == COMPLEX and deal["facts"][0]["file"] == "a.md"
+    assert COMPLEX in query.get(world, interaction)["text"]
+
+
+def test_get_refuses_an_unknown_id(world):
+    with pytest.raises(ValueError, match="No object has id 999"):
+        query.get(world, 999)
+
+
+def test_sql_reads_and_truncates(world):
+    result = query.sql("SELECT name FROM object WHERE type='deal' ORDER BY id", limit=2)
+    assert result == {"columns": ["name"], "rows": [["Acme expansion"], ["Bolt pilot"]], "truncated": True}
+
+
+@pytest.mark.parametrize("statement", [
+    "DELETE FROM object",
+    "UPDATE object SET name='x'",
+    "ATTACH DATABASE 'other.db' AS other",
+    "PRAGMA journal_mode=DELETE",
+    "SELECT 1; SELECT 2",
+])
+def test_sql_refuses_anything_but_one_select(world, statement):
+    with pytest.raises(ValueError, match="Query refused"):
+        query.sql(statement)

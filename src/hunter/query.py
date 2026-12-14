@@ -1,0 +1,125 @@
+"""Reading the ontology: status and gaps, search, one object's full trail, and read-only SQL."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+from . import facts, store
+
+READ_ONLY = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
+
+
+def status(con) -> dict:
+    """What is loaded, where it came from, and what is missing."""
+    objects = {r["type"]: r["n"] for r in con.execute("SELECT type, COUNT(*) n FROM object GROUP BY type ORDER BY type")}
+    outcomes = {"won": 0, "lost": 0, "open": 0}
+    for r in con.execute("SELECT json_extract(props, '$.outcome') o, COUNT(*) n FROM object WHERE type='deal' GROUP BY o"):
+        if (r["o"] or "open") in outcomes:  # a contact that never replied has the outcome "none": not a sales deal
+            outcomes[r["o"] or "open"] += r["n"]
+    sources = [dict(r) for r in con.execute(
+        "SELECT source, kind, COUNT(*) records, MAX(imported_at) last_import FROM source_record GROUP BY source, kind ORDER BY source, kind"
+    )]
+    unlinked = [r["name"] for r in con.execute(
+        "SELECT name FROM object WHERE type='interaction' AND id NOT IN"
+        " (SELECT from_id FROM link WHERE type IN ('interaction_deal', 'interaction_account')) ORDER BY id"
+    )]
+    no_account = con.execute(
+        "SELECT COUNT(*) n FROM object WHERE type='deal' AND id NOT IN (SELECT from_id FROM link WHERE type='deal_account')"
+    ).fetchone()["n"]
+    events = [(r["type"], json.loads(r["payload"])) for r in con.execute(
+        "SELECT type, payload FROM event WHERE type IN ('possible_duplicate', 'import') ORDER BY id"
+    )]
+    gaps = {
+        "conversations_not_read": len(facts.unread(con)),
+        "conversations_not_linked": unlinked,
+        "deals_without_account": no_account,
+        "possible_duplicate_accounts": [payload for kind, payload in events if kind == "possible_duplicate"],
+        "rows_skipped_on_import": sum(payload.get("skipped_no_identity", 0) for kind, payload in events if kind == "import"),
+    }
+    return {
+        "workspace": str(store.workspace_dir()),
+        "demo": any(s["source"] == "sample" for s in sources),
+        "objects": objects,
+        "deals": outcomes,
+        "facts": {r["status"]: r["n"] for r in con.execute("SELECT status, COUNT(*) n FROM fact GROUP BY status")},
+        "sources": sources,
+        "gaps": gaps,
+        "next": _next(objects, gaps),
+    }
+
+
+def _next(objects: dict, gaps: dict) -> str:
+    """One plain sentence on what to do next, for an agent that has no skill loaded."""
+    if not objects.get("deal"):
+        return (
+            "No deals are loaded. Import exports with hunter_import, pass records from a connector with "
+            "hunter_add_records, read Sellbird with hunter_connect_sellbird, or show the demo with hunter_demo."
+        )
+    if gaps["conversations_not_read"]:
+        return (
+            f"{gaps['conversations_not_read']} conversations are unread. Read them with hunter_next_conversation "
+            "and hunter_record_facts so what buyers said can be counted."
+        )
+    return "Ready. Answer questions with hunter_find_patterns and hunter_win_loss, or write the report with hunter_report."
+
+
+def search(con, text: str = "", type_: str = "", limit: int = 20) -> list[dict]:
+    like = f"%{text}%"
+    rows = con.execute(
+        "SELECT id, type, name, key FROM object WHERE (?='' OR type=?) AND (?='' OR name LIKE ? OR key LIKE ? OR props LIKE ?)"
+        " ORDER BY id LIMIT ?",
+        (type_, type_, text, like, like, like, limit),
+    )
+    return [dict(r) for r in rows]
+
+
+def get(con, object_id: int) -> dict:
+    """One object with every property's source, its links, and its facts with quotes."""
+    row = con.execute("SELECT * FROM object WHERE id=?", (object_id,)).fetchone()
+    if not row:
+        raise ValueError(f"No object has id {object_id}.")
+    props, prop_source = json.loads(row["props"]), json.loads(row["prop_source"])
+    records = {r["id"]: r for r in con.execute(
+        f"SELECT id, source, kind, source_id, text FROM source_record WHERE id IN ({','.join('?' * len(set(prop_source.values())))})",
+        tuple(set(prop_source.values())),
+    )}
+    properties = [{
+        "name": name, "value": value,
+        "source": {k: records[prop_source[name]][k] for k in ("source", "kind", "source_id")} if prop_source.get(name) in records else None,
+    } for name, value in props.items()]
+    links = [dict(r) for r in con.execute(
+        "SELECT l.type relation, 'to' direction, o.id, o.type, o.name FROM link l JOIN object o ON o.id=l.to_id WHERE l.from_id=?"
+        " UNION ALL"
+        " SELECT l.type, 'from', o.id, o.type, o.name FROM link l JOIN object o ON o.id=l.from_id WHERE l.to_id=?",
+        (object_id, object_id),
+    )]
+    fact_rows = [dict(r) for r in con.execute(
+        "SELECT f.id, f.predicate type, f.value, f.status, f.quote, s.source_id file FROM fact f"
+        " JOIN source_record s ON s.id=f.source_record_id WHERE f.object_id=? ORDER BY f.id",
+        (object_id,),
+    )]
+    out = {"id": row["id"], "type": row["type"], "name": row["name"], "key": row["key"],
+           "properties": properties, "links": links, "facts": fact_rows}
+    if row["type"] == "interaction" and prop_source.get("file") in records:
+        out["text"] = records[prop_source["file"]]["text"]
+    return out
+
+
+def _select_only(action, *_):
+    return sqlite3.SQLITE_OK if action in READ_ONLY else sqlite3.SQLITE_DENY
+
+
+def sql(statement: str, limit: int = 200, workspace: str | None = None) -> dict:
+    """Run one SELECT on a connection that cannot write."""
+    con = store.connect_readonly(workspace)
+    con.set_authorizer(_select_only)
+    try:
+        cursor = con.execute(statement)
+        rows = cursor.fetchmany(limit + 1)
+        columns = [c[0] for c in cursor.description or []]
+    except (sqlite3.Error, sqlite3.Warning) as error:
+        raise ValueError(f"Query refused: {error}. Only a single SELECT is allowed.") from error
+    finally:
+        con.close()
+    return {"columns": columns, "rows": [list(r) for r in rows[:limit]], "truncated": len(rows) > limit}
