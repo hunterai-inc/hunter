@@ -126,7 +126,8 @@ The next unread conversation. No parameters.
 Returns `interaction_id`, `name`, `about` (the deal or account it is linked to, or null),
 `text`, `fact_types` with their meanings, `vocabulary` (the values already in use for each
 type, most used first) and `remaining`. When nothing is unread it returns only
-`remaining: 0`.
+`remaining: 0`. A conversation whose facts were all refused goes to the back of the queue,
+after the ones not tried yet.
 
 ### `hunter_record_facts`
 
@@ -175,7 +176,7 @@ Returns:
 | `no_clear_difference` | How many comparisons showed none |
 | `insufficient` | Values with too few deals to test |
 | `one_sided` | Fields recorded for only one outcome, tallied and not compared |
-| `skipped` | Dimensions with more than 30 distinct values |
+| `skipped` | Dimensions not compared, each with its reason: more than 30 distinct values, or a column that restates whether the deal was won or lost |
 | `note` | Present when there is nothing to compare yet |
 
 ### `hunter_win_loss`
@@ -237,6 +238,11 @@ The tables: `object(id, type, key, name, props JSON)`, `link(type, from_id, to_i
 Writes the win/loss report into the workspace. No parameters. Returns the path of the `html`
 file, the path of the `text` file, and the text itself as `summary`.
 
+In the quote tables, the count columns are headed Lost, Won and Open. The text report also
+says how many quotes came from conversations with no deal. A column that restates whether a
+deal was won or lost, such as "Closed Reason", is not compared as a pattern. Pattern results
+list it as skipped, with that reason.
+
 ### `hunter_sellbird_brief`
 
 Hands what Hunter learned to Sellbird, as one section in the knowledge file its agents read.
@@ -269,6 +275,10 @@ Also returns `results` (reply rates for each check's yes against its no, and for
 the person released against leads that passed, each with a label), `suggestions` (changes
 Hunter proposes to the checks), `pattern_candidates` (winning patterns that could become
 checks) and `checking` (whether background checking is running or paused, and why).
+
+A row reference that is malformed is refused with a sentence saying what is wrong: an unknown
+fit, `released` that is not yes or no, a check without an answer or an answer without a check,
+or a check that is not in the current set.
 
 ### `hunter_lead`
 
