@@ -16,11 +16,12 @@ Hunter never writes to a CRM, and it has no live connection of its own to one.
 Say something like "Set up Hunter with the exports in the Sales exports folder on my Desktop". Claude calls
 `hunter_import` with a file or a folder.
 
-**One file.** It must be a `.csv`.
+**One file.** It must be a `.csv`. Hunter detects whether it separates columns with `,`, `;` or a tab, and reads
+amounts written either way (`12,000.50` or `12.000,50`) and dates that carry a timezone.
 
-**A folder.** Hunter imports every `.csv` directly inside the folder, accounts first, then
+**A folder.** Hunter imports every `.csv` in the folder and its subfolders (hidden folders, whose names start with a dot, are skipped), accounts first, then
 deals, then contacts. It also imports every `.md` and `.txt` file in the folder and its
-subfolders as a conversation. CSV files in subfolders are not picked up. Every text file
+subfolders as a conversation. Every text file
 under the folder is treated as a conversation, so point Hunter at a folder that holds only
 exports and transcripts.
 

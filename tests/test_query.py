@@ -68,3 +68,13 @@ def test_a_malformed_row_reference_says_what_is_wrong(con, lead, reference, word
     con.commit()
     with pytest.raises(ValueError, match=words):
         query.rows(con, reference)
+
+
+def test_rows_skipped_counts_only_the_latest_import_of_each_kind(con, tmp_path):
+    from conftest import DEALS, write_csv
+    from hunter import ingest
+
+    path = write_csv(tmp_path / "deals.csv", [*DEALS, {k: "" for k in DEALS[0]}])
+    ingest.import_csv(con, path)
+    ingest.import_csv(con, path)
+    assert query.status(con)["gaps"]["rows_skipped_on_import"] == 1

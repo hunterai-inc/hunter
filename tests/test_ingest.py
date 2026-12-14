@@ -179,3 +179,38 @@ def test_a_deal_does_not_rename_a_known_contact(con):
     ingest.import_rows(con, "contact", [{"email": "dana@harbor.example", "first_name": "Dana", "last_name": "Reyes"}], "t")
     ingest.import_rows(con, "deal", [{"_id": "1", "name": "Harbor deal", "contact_email": "dana@harbor.example"}], "t")
     assert [c["name"] for c in objects(con, "contact")] == ["Dana Reyes"]
+
+
+@pytest.mark.parametrize("raw, want", [
+    ("12.000,00", 12000.0), ("1.234.567", 1234567.0), ("12,50", 12.5),
+    ("$12,000.00", 12000.0), ("12,000", 12000.0), ("-3.5", -3.5), ("", None)])
+def test_numbers_in_either_style(raw, want):
+    assert ingest.parse_number(raw) == want
+
+
+@pytest.mark.parametrize("raw", ["2026-03-01T23:30:00+02:00", "2026-03-01T10:00:00Z", "2026-03-01T10:00:00.123Z"])
+def test_dates_with_a_timezone(raw):
+    assert ingest.parse_date(raw) == "2026-03-01"
+
+
+def test_a_stage_that_says_won_t_is_not_a_win():
+    assert ingest.outcome_of({"stage": "Won't proceed"}) == "open"
+    assert ingest.outcome_of({"stage": "Closed Won"}) == "won"
+
+
+def test_a_folder_import_reads_exports_in_subfolders_but_not_hidden_ones(con, tmp_path):
+    (tmp_path / "exports" / "deals").mkdir(parents=True)
+    (tmp_path / "exports" / ".cache").mkdir()
+    write_csv(tmp_path / "exports" / "deals" / "deals.csv", DEALS)
+    write_csv(tmp_path / "exports" / ".cache" / "old.csv", DEALS)
+    out = ingest.import_path(con, tmp_path / "exports")
+    assert [i["file"] for i in out["imported"]] == ["deals.csv"]
+
+
+def test_a_european_spreadsheet_export_imports_with_the_right_amounts(con, tmp_path):
+    path = tmp_path / "deals.csv"
+    path.write_text("Deal Name;Deal Stage;Amount;Close Date\nAcme;Closed Won;12.000,50;2026-02-01\n", encoding="utf-8-sig")
+    out = ingest.import_path(con, path)
+    assert out["imported"][0]["kind"] == "deal"
+    props = json.loads(con.execute("SELECT props FROM object WHERE type='deal'").fetchone()["props"])
+    assert props["amount"] == 12000.5 and props["outcome"] == "won"

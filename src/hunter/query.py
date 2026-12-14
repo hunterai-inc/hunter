@@ -32,12 +32,16 @@ def status(con) -> dict:
     events = [(r["type"], json.loads(r["payload"])) for r in con.execute(
         "SELECT type, payload FROM event WHERE type IN ('possible_duplicate', 'import') ORDER BY id"
     )]
+    skipped = {}
+    for kind, payload in events:
+        if kind == "import":
+            skipped[(payload.get("source"), payload.get("kind"))] = payload.get("skipped_no_identity", 0)
     gaps = {
         "conversations_not_read": len(facts.unread(con)),
         "conversations_not_linked": unlinked,
         "deals_without_account": no_account,
         "possible_duplicate_accounts": [payload for kind, payload in events if kind == "possible_duplicate"],
-        "rows_skipped_on_import": sum(payload.get("skipped_no_identity", 0) for kind, payload in events if kind == "import"),
+        "rows_skipped_on_import": sum(skipped.values()),
     }
     return {
         "workspace": str(store.workspace_dir()),
