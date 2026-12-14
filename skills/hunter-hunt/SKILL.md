@@ -21,8 +21,12 @@ are not running in Claude Code, say that the hunt needs it and stop.
    its extras.
 2. If not, tell the person what you are about to install and why, and ask before you run:
    `uv tool install "sellbird @ git+https://github.com/ethanplusai/sellbird@b9787e43dd06f75fb000b42aab8cd611fd93abb4" --with "hunter-sellbird @ git+https://github.com/hunterai-inc/hunter@main#subdirectory=connector" --with "hunter-ai @ git+https://github.com/hunterai-inc/hunter@main"`
-3. Run `sellbird connect` once, then help the person through Sellbird's own setup (its mailbox,
-   its finding, its sending limits). Sellbird's setup guide covers those steps.
+3. Run `sellbird connect` once for the person. Per Sellbird's README, it finds Claude Code,
+   Claude desktop and Codex on the machine, shows the line it will add to each agent's
+   settings, and adds them on one yes, so the person is asked that one yes or no; show them
+   what it printed first. Then help the person through Sellbird's own setup (its mailbox, its
+   finding, its sending limits). Sellbird's setup guide covers those steps. Leave Sellbird's
+   email approval on until the person has watched a few held and released emails.
 4. Call `hunter_leads`. If `checking.state` is `paused`, tell the person the reason.
 
 ## Choosing the checks
@@ -33,7 +37,19 @@ are not running in Claude Code, say that the hunt needs it and stop.
    company's mind ("Would they like AI?"). Mark the ones that must be true as must-haves.
 3. Look at `pattern_candidates` from `hunter_leads`. A winning pattern about what buyers said
    can become a check if a website could show it. Give it source `pattern` and copy the
-   pattern's counts into `pattern`.
+   pattern into `pattern` as it is: `dimension`, `value`, `won` and `n`. Hunter needs the
+   dimension and value to stop offering that pattern again.
+
+Each check has:
+
+- `slug`: a short id, lower-case letters, digits and `_`, starting with a letter;
+- `question`: one question a website can answer, ending with `?`, at most 150 characters;
+- `role`: `must` or `nice`;
+- `source`: `offer` (from what they sell) or `pattern` (from a winning pattern), with
+  `pattern` for the second.
+
+A set has three to eight checks and at least one must-have.
+
 4. Say that saving new checks pauses cold email until every company is checked again, except
    leads they released, which keep getting it. Then
    `hunter_preview_action` with `save_checks`, show `will_happen`, and run it only after a
@@ -62,4 +78,4 @@ are not running in Claude Code, say that the hunt needs it and stop.
 
 Repeat the label (strong, preliminary, no clear difference, insufficient data). A difference
 in replies is not a proven cause. `suggestions` holds changes Hunter proposes to the checks;
-offer each one, and accept or decline it only with the person's yes.
+offer each one, and accept or decline it only with the person's yes. Accepting a suggestion keeps each company's last reading, so no email waits because of it.
