@@ -24,6 +24,15 @@ def normalise_value(value) -> str:
     return " ".join(re.findall(r"[^\W_]+", str(value).lower()))
 
 
+def quote_problem(quote: str, text: str, where: str = "source") -> str | None:
+    """Why a quote cannot be stored against this text, or None when it can."""
+    if len(quote) < MIN_QUOTE:
+        return f"The quote must be at least {MIN_QUOTE} characters, copied from the {where}."
+    if _flat(quote) not in _flat(text):
+        return f"The quote does not appear word for word in the {where}."
+    return None
+
+
 def vocabulary(con) -> dict[str, list[str]]:
     """Values already in use for each fact type, most used first, so labels stay consistent."""
     out: dict[str, list[str]] = {}
@@ -90,8 +99,8 @@ def record(con, interaction_id: int, items: list[dict], actor: str = "agent") ->
     row = con.execute("SELECT * FROM object WHERE id=? AND type='interaction'", (interaction_id,)).fetchone()
     if not row:
         raise ValueError(f"No conversation has id {interaction_id}.")
-    src_id, text = _source(con, row)
-    text, target, types = _flat(text), _about(con, interaction_id), ontology()["facts"]
+    src_id, raw = _source(con, row)
+    target, types = _about(con, interaction_id), ontology()["facts"]
     saved, refused = [], []
     for item in items:
         kind, value, quote = str(item.get("type", "")), normalise_value(item.get("value", "")), str(item.get("quote", "")).strip()
@@ -100,10 +109,8 @@ def record(con, interaction_id: int, items: list[dict], actor: str = "agent") ->
             reason = f"'{kind}' is not a fact type. Use one of: {', '.join(types)}."
         elif not value:
             reason = "The value is empty."
-        elif len(quote) < MIN_QUOTE:
-            reason = f"The quote must be at least {MIN_QUOTE} characters, copied from the conversation."
-        elif _flat(quote) not in text:
-            reason = "The quote does not appear word for word in the conversation."
+        else:
+            reason = quote_problem(quote, raw, "conversation")
         if reason:
             refused.append({**item, "reason": reason})
             continue
@@ -128,3 +135,36 @@ def review(con, fact_id: int, verdict: str, actor: str = "human") -> None:
     con.execute("UPDATE fact SET status=? WHERE id=?", (verdict, fact_id))
     log(con, "fact_reviewed", actor, fact_id=fact_id, verdict=verdict)
     con.commit()
+
+
+CHECK_ANSWERS = ("yes", "no")
+
+
+def record_check(con, account_id: int, slug: str, answer: str, quote: str, page_id: int, actor: str = "agent") -> str | None:
+    """Store one yes or no answer to a check, with its quote checked against a saved page of that company.
+
+    Returns None when stored, else the reason it was refused. Does not commit.
+    """
+    if answer not in CHECK_ANSWERS:
+        return "The answer must be yes or no."
+    page = con.execute("SELECT text, payload FROM source_record WHERE id=? AND kind='web_page'", (page_id,)).fetchone()
+    if not page or json.loads(page["payload"]).get("account_id") != account_id:
+        return "That page was not saved for this company."
+    quote = quote.strip()
+    problem = quote_problem(quote, page["text"] or "", "page")
+    if problem:
+        return problem
+    con.execute(
+        "INSERT OR IGNORE INTO fact(object_id, predicate, value, status, source_record_id, quote, created_at, created_by)"
+        " VALUES (?,?,?,?,?,?,?,?)",
+        (account_id, f"check:{slug}", answer, "extracted", page_id, quote, now(), actor),
+    )
+    return None
+
+
+def clear_checks(con, account_id: int, slugs: list[str]) -> None:
+    """Forget the model's earlier answers to these checks before a new reading. A person's review is kept."""
+    con.executemany(
+        "DELETE FROM fact WHERE object_id=? AND predicate=? AND status='extracted'",
+        [(account_id, f"check:{slug}") for slug in slugs],
+    )

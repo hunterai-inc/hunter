@@ -47,3 +47,25 @@ def world(con, tmp_path):
     (calls / "b.txt").write_text("Buyer: we only spoke briefly about timing.\n")
     ingest.import_conversations(con, calls)
     return con
+
+
+BOOKING = "To book a visit, call the front desk. We take appointments by phone only. Open until 8 pm on weekdays."
+TEAM = "Dr. Avery and Dr. Brooks see patients at our practice."
+
+
+@pytest.fixture
+def lead(con):
+    """One company as Sellbird's sync brings it in: Sellbird company c1."""
+    from hunter import ingest
+
+    ingest.import_rows(con, "account", [{"_id": "c1", "name": "Lakeview Dental", "domain": "lakeview.example"}], "sellbird")
+    con.commit()
+    return ingest.find_alias(con, "account", "id:sellbird:c1")
+
+
+def save_page(con, account_id, url, text):
+    """A saved web page, the way checks.save_page stores one."""
+    from hunter import ingest
+
+    page_id, _ = ingest.put_source(con, "web", "web_page", url, {"account_id": account_id, "url": url}, text)
+    return page_id

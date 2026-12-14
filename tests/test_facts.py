@@ -1,5 +1,5 @@
 import pytest
-from conftest import COMPLEX
+from conftest import BOOKING, COMPLEX, save_page
 
 from hunter import facts
 
@@ -80,3 +80,44 @@ def test_review_refuses_bad_input(world):
         facts.review(world, 1, "maybe")
     with pytest.raises(ValueError):
         facts.record(world, 999, [])
+
+
+def test_a_check_answer_is_stored_with_its_quote(con, lead):
+    page = save_page(con, lead, "https://lakeview.example/booking", BOOKING)
+    assert facts.record_check(con, lead, "phone_only_booking", "yes", "We take appointments by phone only.", page) is None
+    row = con.execute("SELECT predicate, value, quote, status FROM fact WHERE object_id=?", (lead,)).fetchone()
+    assert dict(row) == {
+        "predicate": "check:phone_only_booking", "value": "yes",
+        "quote": "We take appointments by phone only.", "status": "extracted",
+    }
+
+
+def test_a_check_answer_whose_quote_is_not_on_the_page_is_refused(con, lead):
+    page = save_page(con, lead, "https://lakeview.example/booking", BOOKING)
+    reason = facts.record_check(con, lead, "phone_only_booking", "yes", "Book online any time you like.", page)
+    assert reason == "The quote does not appear word for word in the page."
+    assert con.execute("SELECT COUNT(*) FROM fact").fetchone()[0] == 0
+
+
+def test_a_check_answer_must_be_yes_or_no_and_quote_that_companys_page(con, lead):
+    other = save_page(con, lead + 999, "https://other.example/", BOOKING)
+    page = save_page(con, lead, "https://lakeview.example/booking", BOOKING)
+    assert facts.record_check(con, lead, "phone_only_booking", "maybe", "We take appointments by phone only.", page) == "The answer must be yes or no."
+    assert facts.record_check(con, lead, "phone_only_booking", "yes", "We take appointments by phone only.", other) == "That page was not saved for this company."
+
+
+def test_clearing_checks_forgets_the_models_answers_but_keeps_a_persons(con, lead):
+    page = save_page(con, lead, "https://lakeview.example/booking", BOOKING)
+    facts.record_check(con, lead, "phone_only_booking", "yes", "We take appointments by phone only.", page)
+    facts.record_check(con, lead, "evening_hours", "yes", "Open until 8 pm on weekdays.", page)
+    con.execute("UPDATE fact SET status='confirmed' WHERE predicate='check:evening_hours'")
+    facts.clear_checks(con, lead, ["phone_only_booking", "evening_hours"])
+    left = [r["predicate"] for r in con.execute("SELECT predicate FROM fact")]
+    assert left == ["check:evening_hours"]
+
+
+def test_conversation_facts_keep_their_own_messages():
+    # quote_problem must not change record()'s wording
+    assert facts.quote_problem("too short", "anything", "conversation") == (
+        "The quote must be at least 12 characters, copied from the conversation."
+    )
