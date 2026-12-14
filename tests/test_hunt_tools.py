@@ -58,3 +58,13 @@ def test_page_text_is_marked_as_information_and_its_cut_is_shown(con, lead):
     long, short = detail["pages"]
     assert len(long["text"]) == checks.PAGE_TEXT_SHOWN and long["text_cut_at"] == 15_000
     assert short["text"] == TEAM and short["text_cut_at"] is None
+
+
+def test_hunter_leads_ranks_the_leads_once(con, lead, monkeypatch):
+    checks.save_set(con, CHECKS, "offer", "t")
+    con.commit()
+    calls, real = [], checks.rank
+    monkeypatch.setattr(checks, "rank", lambda *a, **k: calls.append(1) or real(*a, **k))
+    listed = mcp_server.hunter_leads()
+    assert len(calls) == 1
+    assert listed["counts"]["not checked"] == {"value": 1, "shown": "1", "label": "companies", "rows": "leads?fit=not+checked"}

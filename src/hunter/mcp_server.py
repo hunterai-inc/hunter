@@ -220,7 +220,7 @@ def hunter_leads(fit: str = "", limit: int = 50, offset: int = 0) -> dict:
     with closing(store.connect()) as con:
         checks.suggest_changes(con)
         ranked = checks.rank(con, fit, limit, offset)
-        ranked["counts"] = {f: query.metric(con, "leads", fit=f) for f in checks.FITS}
+        ranked["counts"] = {f: query.counted("leads", n, fit=f) for f, n in ranked["counts"].items()}
         return {**ranked, "results": checks.results(con), "suggestions": checks.suggestions(con),
                 "pattern_candidates": checks.pattern_candidates(con), "checking": checks.checking_status(con)}
 
