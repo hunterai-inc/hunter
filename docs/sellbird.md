@@ -210,16 +210,18 @@ Hunter itself never sends anything and never writes to a CRM. Sellbird sends the
 - Hunter obeys robots.txt for every site it reads, including a site a redirect leads to. If
   robots.txt cannot be loaded (a server error, a network error or a timeout), the site is not
   read. If it is missing (a 4xx answer), there are no rules.
-- Hunter follows redirects itself, at most three, and only within the same site: the domain,
-  its subdomains or its parent. A home page that sends visitors to another site is not read.
+- Hunter follows redirects itself, at most three, and only within the company's site: its
+  domain or its subdomains, never its parent. A home page that sends visitors to another site is not read.
 - The request names Hunter and its repository, never you.
 
 ### How a heartbeat goes
 
 - Up to five new companies a heartbeat. New companies stop starting after 40 seconds, and the
   whole step stops at 100 seconds.
-- A company still running when the step reaches 100 seconds is recorded as unclear, with the
-  reason "Hunter could not finish checking this company in time". The next heartbeat moves on.
+- Only the first company of a heartbeat gets the full 100 seconds. If it is still running at
+  100 seconds it is recorded as unclear, with the reason "Hunter could not finish checking this
+  company in time", and waits for your recheck. A later company that is still running at 100
+  seconds gets no reading and is first in line on the next heartbeat.
 - If one company goes wrong, its answers are recorded as unclear: "Hunter could not check this
   company (<error type>)". It waits for your recheck, and the others are still checked. An
   error inside one company's check, including a timeout inside it, affects that company only.

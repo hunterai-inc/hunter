@@ -19,9 +19,10 @@ Say something like "Set up Hunter with the exports in the Sales exports folder o
 **One file.** It must be a `.csv`. Hunter detects whether it separates columns with `,`, `;` or a tab, and reads
 amounts written either way (`12,000.50` or `12.000,50`) and dates that carry a timezone.
 
-**A folder.** Hunter imports every `.csv` in the folder and its subfolders (hidden folders, whose names start with a dot, are skipped), accounts first, then
-deals, then contacts. It also imports every `.md` and `.txt` file in the folder and its
-subfolders as a conversation. Every text file
+**A folder.** Hunter imports every `.csv` in the folder and its subfolders, accounts first, then
+deals, then contacts. Hidden folders, whose names start with a dot, are skipped for `.csv` files
+only. It also imports every `.md` and `.txt` file in the folder and its
+subfolders as a conversation, hidden folders included. Every text file
 under the folder is treated as a conversation, so point Hunter at a folder that holds only
 exports and transcripts.
 

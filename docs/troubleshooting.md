@@ -158,7 +158,7 @@ site but found no text on it. Ask Claude to recheck it later.
 email waits. The reason after the colon says why:
 
 - "the website could not be reached": no answer came, or it took longer than 10 seconds.
-- "the website redirects too many times": the address sends visitors around in a loop.
+- "the website redirects too many times": the address sends visitors on through more than 3 redirects.
 - "the website answered with status N": the site replied with an error, such as 404 or 403.
 - "the page is not a web page, or is larger than 2 MB": Hunter reads only web pages up to 2 MB.
 - "its robots.txt could not be read": the site's rules for robots did not load, so Hunter does not read it.

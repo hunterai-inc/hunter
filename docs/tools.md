@@ -239,8 +239,8 @@ Writes the win/loss report into the workspace. No parameters. Returns the path o
 file, the path of the `text` file, and the text itself as `summary`.
 
 In the quote tables, the count columns are headed Lost, Won and Open. The text report also
-says, for each value, how many quotes came from conversations with no deal. A column that restates whether a
-deal was won or lost, such as "Closed Reason", is not compared as a pattern. Pattern results
+says, for each value, how many quotes came from conversations with no deal. A column that
+restates whether a deal was won or lost, such as "Closed Reason", is not compared as a pattern. Pattern results
 list it as skipped, with that reason.
 
 ### `hunter_sellbird_brief`

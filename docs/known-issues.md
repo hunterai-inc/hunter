@@ -13,7 +13,8 @@ Where an item says it is for the security review, that review has not been done 
   2026-02-01 are always right. Cold email: no. Dates are not used by the send rule.
 - **A number with one separator and exactly three digits after it ("1.500" or "1,500") is
   read as thousands, so 1500.** An amount really written with three decimals would read 1,000
-  times too large. "0.500" and "0,500" are read as decimals, so 0.5. Cold email: no. Amounts are not used by the send rule.
+  times too large. "0.500" and "0,500" are read as decimals, so 0.5. Cold email: no. Amounts are
+  not used by the send rule.
 
 ## Importing
 
@@ -34,19 +35,22 @@ Where an item says it is for the security review, that review has not been done 
 
 ## The benchmark
 
-- **The benchmark scores a quote as matching when it overlaps the true quote in either
-  direction.** A quote that is much longer or shorter than the true one can still score as
-  right, so the measured numbers can read a little high. Cold email: no. The benchmark
-  grades the pattern finder and is not part of the send rule.
+- **The check benchmark (`bench/checks`) scores a quote as matching when it overlaps the true
+  quote in either direction.** A quote that is much longer or shorter than the true one can
+  still score as right, so the measured numbers can read a little high. Cold email: no. That
+  benchmark grades the same prompt the connector uses to answer checks, and it never decides a
+  send.
 
 ## The preview id
 
 - **Preview ids are unkeyed hashes.** There are two: the Sellbird brief's preview id, and the
   action preview id that guards actions such as `save_checks` and `release_lead`. Each guards
   against a mistake, such as applying something that changed after you saw it. Neither is
-  secret, so anyone who can work one out could use it. Cold email: no. Anyone who can compute
-  one can already write to Hunter's files directly, so the id adds no new way in. Do not treat
-  either id as proof against tampering.
+  secret, so anyone who can work one out could use it. Cold email: no. The action id only runs
+  a pending preview that Hunter already created, with the digest of that preview's own payload,
+  so a computed id runs only what a preview already showed. The Sellbird brief apply rebuilds
+  the text itself from Hunter's store and writes only that text, so a computed id can only
+  write what a preview would have shown. Do not treat either id as proof against tampering.
 
 ## Tests and tidiness
 
@@ -55,9 +59,9 @@ Where an item says it is for the security review, that review has not been done 
   to success, released references that compare 0 with 0, thin tool tests, the paused and
   budget paths of checking, and some unused imports. Cold email: no. These are untested
   paths, not known failures.
-- **A test setup line points tests at a real Sellbird.** The test configuration sets
-  `SELLBIRD_HOME` only when it is not already set. A developer who has it set could have the
-  tests read their own Sellbird. Cold email: no. It affects only a developer running the
+- **A test setup line can point tests at a real Sellbird, but only when `SELLBIRD_HOME` is
+  already set.** The test configuration sets `SELLBIRD_HOME` only when it is not already set.
+  A developer who has it set could have the tests read their own Sellbird. Cold email: no. It affects only a developer running the
   tests, and the tests do not send.
 - **Small code tidiness items.** A parameter shares a name with a function, and recording a fact
   flattens the text of each item. Cold email: no. Nothing visible changes.
@@ -81,12 +85,8 @@ quite right, never with a company released.
 
 ## For the security review
 
-These two are not fixed. They are set aside for the security review.
+This one is not fixed. It is set aside for the security review.
 
-- **A redirect to the parent of a site's domain is followed.** The same-site rule accepts
-  the domain, its subdomains and its parent, so a page read from the parent can be treated as
-  part of the company's site. Cold email: no. It is the reading side. Email still waits
-  unless a check passes from the company's own website.
 - **Page text can imitate the markers that set it apart.** Hunter marks page text as
   information, not instructions, but a page could write text that looks like those markers.
   Cold email: no. A yes or no must still quote the page word for word, and Hunter never sends

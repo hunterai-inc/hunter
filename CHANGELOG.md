@@ -32,6 +32,12 @@ still change behaviour.
 
 ### Fixed
 
+- Reading a company's website stays on its own domain and its subdomains. A link or redirect to
+  the parent of a subdomain company's domain is no longer followed.
+- A company still running at the end of a heartbeat is held as unclear only if it was the first
+  one started; a later one gets no reading and is first in line next heartbeat.
+- The accept-suggestion preview says that companies held only by the check may now get cold email.
+- The `hunter_preview_action` description lists the fields of a check.
 - A page read again with the same text counts as read today, so a recheck or new checks after
   30 days no longer leaves every check unclear. Claude is never asked about a site with no text.
 - Cold email goes only to a company whose own website Hunter checked. A company merged with
