@@ -40,3 +40,51 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
 
 Run `uv run pytest -q`. If you touched `analyze` or `sample`, also run
 `uv run python bench/run.py --seeds 20` and report the numbers as printed.
+
+## Working on this repository
+
+This section is for a coding agent changing the repository itself. The rules above still
+apply. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and
+[SECURITY.md](SECURITY.md) for the trust model.
+
+### Build and checks
+
+```bash
+uv sync                                  # Python 3.11 or newer; one runtime dependency
+uv run pytest -q                         # the whole suite, a few seconds, no network
+uv run pytest -q tests/test_facts.py     # one module
+uv run python bench/run.py --seeds 20    # only after touching analyze or sample
+uv run python scripts/build_bundle.py    # writes dist/hunter.mcpb
+claude plugin validate .                 # the plugin and marketplace manifests
+```
+
+`.github/workflows/tests.yml` runs `uv sync` and `uv run pytest -q` on Linux and macOS with
+Python 3.11 and 3.12. The suite has never been run on Windows.
+
+### Non-obvious rules
+
+- **No real data in the tree.** No real person's name or email address, no real company's
+  data, nothing a real buyer said, in code, tests, docs, commit messages or pull requests.
+  Fixtures are invented and use `.example` domains.
+- **Do not point `HUNTER_HOME` inside the checkout,** and do not run the `hunter` command
+  against the owner's real `~/.hunter` while testing. Set `HUNTER_HOME` to a temporary
+  folder.
+- **Versions move together.** `pyproject.toml`, `manifest.json` and
+  `.claude-plugin/plugin.json` carry the same version. `scripts/build_bundle.py` stops if
+  the first two differ.
+- **The tool list is a contract.** `tests/test_mcp.py` holds the sixteen tool names. Adding,
+  renaming or removing a tool means updating that test, [docs/tools.md](docs/tools.md), the
+  README's tools tables and the skills that name the tool.
+- **Docs follow the code.** A behaviour change updates the matching guide in `docs/` and
+  [CHANGELOG.md](CHANGELOG.md) in the same change. Numbers in the README's benchmark section
+  are copied from [bench/RESULTS.md](bench/RESULTS.md) as printed, never rounded again.
+- **Docs make no claim that cannot be checked.** No user counts, no customer names, no dates
+  for things that are not built, and no statement about what another product lacks.
+- **Every relative link resolves.** The README is shown on GitHub and is also packed into
+  the extension file, so its images and links are relative paths into this repository.
+- **The brand files are fixed.** `docs/brand/` holds the mark and the wordmark as SVG paths.
+  The wordmark's letters are outlines, not text, because GitHub does not load fonts inside
+  an SVG.
+- **Leave `docs/superpowers/` as it is.** The design and plan there are a record of how
+  version 1 was built, including file names that have since moved.
+- **Commits** start with `feat:`, `fix:` or `docs:`, and are signed off (`git commit -s`).
