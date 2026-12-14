@@ -27,7 +27,7 @@ NEEDS = {
     "conversations": {"id", "prospect_id", "channel", "thread_json"},
     "observations": {"company_id", "signal_code", "value_num", "value_text", "observed_at"},
 }
-CONTACTED = {"contacted", "replied", "interested", "accepted_offer", "meeting", "not_interested", "opted_out", "lost"}
+CONTACTED = {"contacted", "replied", "interested", "accepted_offer", "meeting", "not_interested", "opted_out", "lost", "closed"}
 REPLIED = {"replied", "interested", "accepted_offer", "meeting", "not_interested"}
 ADVANCED = {"talking", "meeting_booked", "proposal", "won"}
 MET = {"meeting_booked", "proposal", "won"}
@@ -284,7 +284,7 @@ def brief(con, action: str = "preview", preview_id: str = "", path: str | Path |
         )}
     if current is None:
         raise ValueError(NO_FILE)
-    digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+    digest = hashlib.sha256(f"{text}\0{current or ''}".encode()).hexdigest()[:16]  # the text and the file it lands in
     if action == "preview":
         return {
             "text": text, "preview_id": digest, "file": str(file), "replaces_existing_section": bool(around),
@@ -295,7 +295,7 @@ def brief(con, action: str = "preview", preview_id: str = "", path: str | Path |
         }
     if preview_id != digest:
         raise ValueError(
-            "The brief has changed since it was previewed, or no preview id was given. "
+            "The brief or Sellbird's knowledge file has changed since it was previewed, or no preview id was given. "
             "Preview it again and show the person the new text."
         )
     backups = workspace_dir() / "sellbird-backups"

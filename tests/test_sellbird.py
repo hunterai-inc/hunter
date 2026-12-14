@@ -172,3 +172,23 @@ def test_the_brief_is_written_only_with_the_previewed_id(con, tmp_path):
     assert sellbird.brief(con, "remove")["removed"] is True
     assert knowledge.read_text() == "# Product\n\nWe sell routing software.\n"
     assert sellbird.brief(con, "remove")["removed"] is False
+
+
+def test_a_person_whose_status_is_closed_was_contacted(con, tmp_path):
+    home = make_sellbird(tmp_path / "sellbird", [*SEVEN, ("h", "c1", "Hal", "closed", "new", 0)])
+    sellbird.sync(con, home)
+    assert con.execute("SELECT 1 FROM object WHERE type='deal' AND name LIKE 'Hal %'").fetchone()
+
+
+def test_the_brief_preview_binds_the_file_it_will_change(con, tmp_path):
+    folder = make_sellbird(tmp_path / "sb", FORTY)
+    knowledge = folder / "skills" / "product_knowledge.md"
+    knowledge.parent.mkdir()
+    knowledge.write_text("# Product\n\nWe sell routing software.\n")
+    sellbird.sync(con, folder)
+    nxt = facts.next_conversation(con)
+    facts.record(con, nxt["interaction_id"], [{"type": "objection", "value": "implementation complexity", "quote": COMPLEX}])
+    preview = sellbird.brief(con)
+    knowledge.write_text(knowledge.read_text() + "\nSellbird retrained on the website.\n")
+    with pytest.raises(ValueError, match="changed since it was previewed"):
+        sellbird.brief(con, "apply", preview["preview_id"])

@@ -9,6 +9,7 @@ made (Benjamini-Hochberg). A pattern is a difference in counts, not a cause.
 from __future__ import annotations
 
 import json
+import re
 from math import exp, lgamma
 
 from .facts import read_ids
@@ -16,6 +17,7 @@ from .store import ontology
 
 MIN_N = 5
 MAX_VALUES = 30
+OUTCOME_LIKE = re.compile(r"reason|outcome|stage|won|lost|closed")  # a column that restates the result is not a pattern
 DEAL_SKIP = {"name", "stage", "outcome", "amount", "close_date", "create_date", "replied", "meeting"}
 ACCOUNT_SKIP = {"name", "domain", "employees", "revenue"}
 # goal -> the deal property that decides it, and how to say each side.
@@ -199,6 +201,8 @@ def patterns(con, min_n: int = MIN_N, goal: str = "won") -> dict:
             side = spec["positive"] if outcomes.pop() == "won" else spec["negative"]
             result["one_sided"].append({"dimension": dim, "only_recorded_for": side, "counts": {v: len(ds) for v, ds in top}})
             continue
+        if dim not in fact_types and OUTCOME_LIKE.search(dim):
+            continue  # it restates the outcome (a closed reason), so it would only repeat the answer
         if len(values) > MAX_VALUES:
             result["skipped"].append({"dimension": dim, "reason": f"{len(values)} distinct values, more than {MAX_VALUES}"})
             continue

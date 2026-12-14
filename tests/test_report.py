@@ -4,7 +4,7 @@ import re
 import pytest
 from conftest import COMPLEX
 
-from hunter import facts, ingest, report, sample
+from hunter import facts, ingest, query, report, sample
 
 
 @pytest.fixture
@@ -65,3 +65,15 @@ def test_write_puts_both_files_in_the_workspace(sampled):
     paths = report.write(sampled)
     assert paths["html"].endswith(".html") and "reports" in paths["html"]
     assert open(paths["text"]).read() == paths["summary"]
+
+
+def test_the_text_report_counts_quotes_from_conversations_with_no_deal(world):
+    unlinked = next(r for r in facts.unread(world) if "briefly about timing" in (query.get(world, r["id"]).get("text") or ""))
+    facts.record(world, unlinked["id"], [{"type": "objection", "value": "timing", "quote": "we only spoke briefly about timing"}])
+    assert "1 with no deal" in report.render_text(report.build(world))
+
+
+def test_the_counts_columns_are_short_so_quotes_have_room_on_a_phone(world):
+    facts.record(world, facts.unread(world)[0]["id"], [{"type": "objection", "value": "complexity", "quote": COMPLEX}])
+    html = report.render_html(report.build(world))
+    assert '<th class="n">Lost</th>' in html and "@media" in html

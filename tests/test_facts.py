@@ -121,3 +121,14 @@ def test_conversation_facts_keep_their_own_messages():
     assert facts.quote_problem("too short", "anything", "conversation") == (
         "The quote must be at least 12 characters, copied from the conversation."
     )
+
+
+def test_a_conversation_whose_facts_were_all_refused_goes_to_the_back(world):
+    first = facts.unread(world)[0]["id"]
+    facts.record(world, first, [{"type": "objection", "value": "price", "quote": "words this call never had in it"}])
+    order = [row["id"] for row in facts.unread(world)]
+    assert order[0] != first and order[-1] == first
+
+
+def test_a_quote_padded_with_spaces_is_still_too_short():
+    assert facts.quote_problem("ab" + " " * 40, "ab cd") is not None
