@@ -11,7 +11,7 @@ import random
 from contextlib import closing
 from datetime import datetime, timezone
 
-from hunter import actions, store
+from hunter import actions, checks, store
 from hunter.store import log
 
 from . import batch, find, sb, sendcheck, settings, setup
@@ -72,6 +72,12 @@ async def cycle(*, gmail=None, now: datetime | None = None, sleep=asyncio.sleep,
                 return {"inbox": inbox, "sent": 0}
             sent = await send_due(con, st, gmail, s, now, sleep, rng)
             find.sync(con)
+            try:  # clearing old page text must never stop a cycle that has already sent
+                checks.expire_pages(con)
+                con.commit()
+            except Exception as error:
+                log(con, "outreach_cycle_error", "hunter", error=f"expire_pages: {type(error).__name__}: {error}")
+                con.commit()
         except Exception as error:  # fail closed: whatever broke, nothing more is sent this cycle
             log(con, "outreach_cycle_error", "hunter", error=f"{type(error).__name__}: {error}")
             con.commit()

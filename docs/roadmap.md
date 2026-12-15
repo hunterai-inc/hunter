@@ -1,6 +1,6 @@
 # Roadmap
 
-Hunter is early. This page lists what is built, what is not, and what has never been tried.
+This page lists what is built, what is not, and what has never been tried.
 It carries no dates and no promises. An item under "Not built" may never be built.
 
 ## Built and tested

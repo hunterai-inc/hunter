@@ -22,8 +22,8 @@ Answers come as counts, and every fact about what a buyer said carries their own
   <a href="https://github.com/hunterai-inc/hunter/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/hunterai-inc/hunter?style=flat&logo=github&label=stars&color=333333"></a>
 </p>
 
-> **Status: early.** Everything below is built and tested. No company has used Hunter yet,
-> and no release is published yet: the install steps work once the first release is out.
+> Everything below is built and tested. No company has used Hunter yet, and no release is
+> published yet: the install steps work once the first release is out.
 > See [What Hunter will and will not claim](#what-hunter-will-and-will-not-claim).
 
 ## The report
@@ -380,7 +380,7 @@ the email you approved.
 ## Status
 
 > [!NOTE]
-> Hunter is early. It is built and tested, no company has used it yet, and no release is
+> Hunter is built and tested, no company has used it yet, and no release is
 > published yet. Tool names, the database layout and the file formats can still change
 > from one version to the next.
 

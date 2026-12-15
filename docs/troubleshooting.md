@@ -3,7 +3,7 @@
 Hunter's errors are plain sentences. Most of them say what to do. This page lists the ones
 you are most likely to see, by what Claude tells you, and what fixes each.
 
-Hunter is early. No company has used it yet, so this list comes from the code and the
+No company has used it yet, so this list comes from the code and the
 tests, not from support requests. If you hit something that is not here, please
 [open an issue](https://github.com/hunterai-inc/hunter/issues/new/choose) and leave out real
 names, email addresses and company data.

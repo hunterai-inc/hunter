@@ -4,7 +4,7 @@ Thank you for looking. This file is for anyone changing this repository and open
 requests. If you are a coding agent, read [AGENTS.md](AGENTS.md) as well: it lists the rules
 the code must keep.
 
-Hunter is early and small. No company has used it yet. A clear bug report with invented data
+Hunter is small. No company has used it yet. A clear bug report with invented data
 is as useful as a patch.
 
 ## Set up

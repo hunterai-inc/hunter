@@ -252,3 +252,13 @@ async def test_a_reply_to_an_email_left_failed_still_cancels_the_follow_ups(con)
     gmail = StandInGmail(inbox=[inbound("ana@lakeview.example", "Yes, tell me more please.")])
     await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
     assert statuses() == {1: "failed", 2: "cancelled", 3: "cancelled"} and events(con, "outreach_reply") == 1
+
+
+async def test_a_cycle_clears_the_text_of_pages_read_more_than_90_days_ago(con):
+    account, _ = await sendable(con)
+    checks.save_page(con, account, "https://lakeview.example/old", "An old page.", fetched_at="2026-01-01T00:00:00Z")
+    checks.save_page(con, account, "https://lakeview.example/new", "A fresh page.")
+    con.commit()
+    await sender.cycle(gmail=StandInGmail(), now=NOW, sleep=no_sleep)
+    texts = {p["url"]: p["text"] for p in checks.pages(con, account) if p["url"].endswith(("/old", "/new"))}
+    assert texts == {"https://lakeview.example/old": "", "https://lakeview.example/new": "A fresh page."}

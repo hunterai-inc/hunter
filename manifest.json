@@ -4,7 +4,7 @@
   "display_name": "Hunter",
   "version": "0.1.0",
   "description": "See why you win and lose deals, and who replies, in counts. Every fact about what buyers said carries their own words.",
-  "long_description": "Hunter is the open-source Palantir for revenue. Plug in your CRM exports, call transcripts and Sellbird, then ask Claude why you win, why you lose and who replies. Hunter keeps everything on this computer, does all the counting itself, and refuses any claim that has no word-for-word quote behind it.",
+  "long_description": "Hunter is the open-source Palantir for revenue. Plug in your CRM exports, call transcripts and Sellbird, then ask Claude why you win, why you lose and who replies. In the Claude Code plugin, Hunter also finds companies that fit, drafts emails for your approval, and sends them through your own Gmail. Hunter keeps everything on this computer, does all the counting itself, and refuses any claim that has no word-for-word quote behind it.",
   "author": { "name": "Hunter AI", "url": "https://github.com/hunterai-inc/hunter" },
   "repository": { "type": "git", "url": "https://github.com/hunterai-inc/hunter" },
   "license": "Apache-2.0",
