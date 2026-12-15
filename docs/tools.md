@@ -81,8 +81,10 @@ Safe to repeat: unchanged rows are skipped.
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `path` | required | A `.csv` file or a folder |
-| `kind` | empty | `deal`, `account` or `contact`. Set it only when a single CSV cannot be recognised on its own |
+| `path` | required | A `.csv` file, a folder, a Slack export (`.zip` or folder) or a folder of product docs |
+| `kind` | empty | `deal`, `account`, `contact` or `feedback`, only when a single CSV cannot be recognised on its own; `product_doc` for the company's own docs |
+| `product` | empty | With `product_doc`: the product the docs are about |
+| `columns` | empty | For one CSV: Hunter's names mapped to its headers, such as `{"score": "NPS", "text": "Why?"}` |
 
 Returns:
 
@@ -124,7 +126,7 @@ emailed recently may still reply.
 
 ### `hunter_next_conversation`
 
-The next unread conversation. No parameters.
+The next unread conversation. `kind` (empty, `conversation`, `slack_thread` or `feedback`) reads that kind only. Product docs are never handed out.
 
 Returns `interaction_id`, `name`, `about` (the deal or account it is linked to, or null),
 `text`, `fact_types` with their meanings, `vocabulary` (the values already in use for each

@@ -1492,10 +1492,14 @@ def import_path(con, path: str | Path, kind: str | None = None, product: str | N
 
 RECORD_KINDS = ("deal", "account", "contact", "slack_message", "product_doc", "feedback")
 STORED_AS = {"slack_message": "slack_thread"}  # the source record kind a record kind is kept under
+NO_TRANSCRIPTS = ("Hunter does not take conversations or transcripts as records. Ask the person to download them "
+                  "as .md or .txt files into one folder, then import that folder with hunter_import.")
 
 
 def import_records(con, kind: str, records: list[dict], source: str = "agent") -> dict:
     """Import records an agent pulled from a connector. Field names are mapped as a CSV's columns are."""
+    if kind in ("conversation", "transcript", "interaction", "call", "email"):
+        raise ValueError(NO_TRANSCRIPTS)
     if kind not in RECORD_KINDS:
         raise ValueError(f"kind must be one of: {', '.join(RECORD_KINDS)}.")
     if len(records) > MAX_RECORDS:

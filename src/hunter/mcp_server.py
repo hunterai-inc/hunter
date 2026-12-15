@@ -72,14 +72,17 @@ def hunter_ontology() -> dict:
 
 
 @tool
-def hunter_import(path: str, kind: str = "") -> dict:
-    """Import a CSV export, or a folder of CSV exports and conversation files (.md, .txt).
+def hunter_import(path: str, kind: str = "", product: str = "", columns: dict | None = None) -> dict:
+    """Import a CSV export; a folder of CSV exports and conversation files (.md, .txt); a Slack export (its .zip or
+    folder, after set_slack_channels); or the company's own product docs.
 
-    Safe to repeat: unchanged rows are skipped. Set kind to deal, account or contact only when a
-    single CSV cannot be recognised on its own.
+    Safe to repeat: unchanged rows are skipped. Set kind to deal, account, contact or feedback only when a single
+    CSV cannot be recognised on its own, or to product_doc for .md, .txt and .html docs, with product naming what
+    they are about. columns maps Hunter's names to one CSV's headers when they cannot be told, for example
+    {"score": "How likely are you to recommend us?", "text": "Why?"}.
     """
     with closing(store.connect()) as con:
-        return ingest.import_path(con, path, kind or None)
+        return ingest.import_path(con, path, kind or None, product or None, columns or None)
 
 
 @tool
@@ -146,18 +149,24 @@ def hunter_backtest(kind: str = "deal", as_of: str = "") -> dict:
 
 
 @tool
-def hunter_next_conversation() -> dict:
-    """The next unread conversation: its text, what it is about, the fact types, and the vocabulary already in use."""
+def hunter_next_conversation(kind: str = "") -> dict:
+    """The next unread conversation: its text, what it is about, the fact types, and the vocabulary already in use.
+
+    kind (conversation, slack_thread or feedback) reads that kind only, to read one kind first. Product docs are
+    never handed out.
+    """
     with closing(store.connect()) as con:
-        return fact_store.next_conversation(con)
+        return fact_store.next_conversation(con, kind or None)
 
 
 @tool
 def hunter_record_facts(interaction_id: int, facts: list[dict]) -> dict:
     """Record what a conversation said. Each fact is {"type", "value", "quote"}.
 
-    The quote must be copied word for word from the conversation, or the fact is refused. Reuse a value
-    from the vocabulary when one fits. Send an empty list when the conversation holds nothing to record.
+    The quote must be copied word for word from the conversation, or the fact is refused. In a Slack thread it
+    must sit inside one message, and every type but strategy must quote a buyer's message. A buyer_role fact may
+    add "contact" (an email address) to set that contact's role. Reuse a value from the vocabulary when one fits.
+    Send an empty list when the conversation holds nothing to record.
     """
     with closing(store.connect()) as con:
         return fact_store.record(con, interaction_id, facts)
@@ -184,11 +193,14 @@ def hunter_sql(query: str, limit: int = 200) -> dict:
 
 @tool
 def hunter_add_records(kind: str, records: list[dict], source: str) -> dict:
-    """Add records you pulled from a connector the person has plugged in, such as a CRM.
+    """Add records you pulled from a connector the person has plugged in, such as a CRM, Slack or a help desk.
 
-    kind is deal, account or contact. source names where they came from, such as hubspot. Send at most 200
-    records per call, with the source's own field names and each record's own id. The result gives the running
-    total Hunter holds for that source: compare it with the source's own count before going on.
+    kind is deal, account or contact; slack_message (channel, channel_id, ts, thread_ts, text, author_email,
+    channel_type; approved channels only, never direct messages); product_doc (id, title, text, product, date);
+    or feedback (each with its own id). Transcripts are not taken as records: import them as files. source names
+    where they came from, such as hubspot. Send at most 200 records per call, with the source's own field names
+    and each record's own id. The result gives the running total Hunter holds for that source: compare it with
+    the source's own count before going on.
     """
     with closing(store.connect()) as con:
         return ingest.import_records(con, kind, records, source)
@@ -286,7 +298,9 @@ def hunter_preview_action(action: str, target_id: int = 0, inputs: dict | None =
     slug of 2 to 40 lower-case letters, digits or _, a question of 10 to 150 characters ending with ?, a role
     must or nice, and a source offer or pattern; a pattern check also carries pattern, copied whole from the
     candidate; a set has 3 to 8 checks and at least one must), release_lead, cancel_lead, recheck_lead (target_id: the company), accept_check_change and
-    decline_check_change (target_id: the suggestion). Show will_happen to the person before running it."""
+    decline_check_change (target_id: the suggestion), set_slack_channels (inputs: channels, each a name with an
+    optional account, deal and since; team_domains, the owner's own email domains) and forget_source (inputs:
+    channel, or source and kind). Show will_happen to the person before running it."""
     with closing(store.connect()) as con:
         return actions.preview(con, action, target_id, inputs)
 

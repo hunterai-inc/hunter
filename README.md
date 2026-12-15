@@ -166,7 +166,7 @@ Claude talks to the brain through twenty-three tools.
 
 | Tool | What it does |
 |---|---|
-| `hunter_import` | Imports a CSV export, or a folder of exports and conversation files. Safe to repeat. |
+| `hunter_import` | Imports a CSV export (deals, accounts, contacts or feedback), a folder of exports and conversation files, a Slack export or product docs. Safe to repeat. |
 | `hunter_add_records` | Takes records Claude pulled from a connector, at most 200 per call. |
 | `hunter_connect_sellbird` | Reads Sellbird's companies, people, replies and signals. Read-only. |
 

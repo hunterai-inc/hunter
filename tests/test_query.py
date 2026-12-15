@@ -78,3 +78,24 @@ def test_rows_skipped_counts_only_the_latest_import_of_each_kind(con, tmp_path):
     ingest.import_csv(con, path)
     ingest.import_csv(con, path)
     assert query.status(con)["gaps"]["rows_skipped_on_import"] == 1
+
+
+def test_status_counts_interactions_by_kind_and_the_new_gaps(crm, tmp_path):
+    from pathlib import Path
+
+    from hunter import actions, ingest
+
+    fixtures = Path(__file__).parent / "fixtures"
+    shown = actions.preview(crm, "set_slack_channels", inputs={"channels": ["ext-northwind", "deals"],
+                                                                "team_domains": ["lanternfly.example"]})
+    actions.run(crm, shown["preview_id"], "chat")
+    ingest.import_path(crm, fixtures / "slack_export")
+    ingest.import_path(crm, fixtures / "product_docs", kind="product_doc", product="Route Planner")
+    ingest.import_path(crm, fixtures / "feedback" / "tickets.csv")
+    status = query.status(crm)
+    assert status["interactions"] == {"slack_thread": 3, "product_doc": 3, "feedback": 4}
+    assert status["product_docs"] == {"Fleet Tracker": 1, "Route Planner": 2}
+    assert status["slack_channels"] == ["ext-northwind", "deals"]
+    assert (status["gaps"]["slack_threads_not_linked"], status["gaps"]["feedback_not_linked"]) == (1, 2)
+    assert status["gaps"]["conversations_not_linked"] == []
+    assert status["gaps"]["conversations_not_read"] == 3 + 4

@@ -57,3 +57,9 @@ def test_the_scanner_catches_every_spelling(tmp_path):
         path.write_text(text + "\n")
         assert network_uses(path.read_text()), text
     assert not network_uses("from urllib.parse import urlencode\nfrom importlib import resources\nimport asyncio\n")
+
+
+def test_the_scan_covers_the_modules_that_read_slack_feedback_and_forget():
+    scanned = {p.name for p in (ROOT / "src/hunter").rglob("*.py")}
+    assert {"ingest.py", "facts.py", "actions.py", "query.py", "mcp_server.py"} <= scanned
+    assert importers("src/hunter") == set()  # forget's VACUUM and the Slack reader import no network module

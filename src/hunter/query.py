@@ -7,7 +7,7 @@ import sqlite3
 import time
 from urllib.parse import parse_qsl
 
-from . import checks, facts, store
+from . import checks, facts, ingest, store
 
 READ_ONLY = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
 
@@ -22,10 +22,25 @@ def status(con) -> dict:
     sources = [dict(r) for r in con.execute(
         "SELECT source, kind, COUNT(*) records, MAX(imported_at) last_import FROM source_record GROUP BY source, kind ORDER BY source, kind"
     )]
-    unlinked = [r["name"] for r in con.execute(
-        "SELECT name FROM object WHERE type='interaction' AND id NOT IN"
-        " (SELECT from_id FROM link WHERE type IN ('interaction_deal', 'interaction_account')) ORDER BY id"
-    )]
+    kinds: dict[str, int] = {}
+    unlinked, not_linked = [], {"slack_thread": 0, "feedback": 0}
+    linked = {r["from_id"] for r in con.execute(
+        "SELECT from_id FROM link WHERE type IN ('interaction_deal', 'interaction_account', 'interaction_contact')")}
+    to_deal_or_account = {r["from_id"] for r in con.execute(
+        "SELECT from_id FROM link WHERE type IN ('interaction_deal', 'interaction_account')")}
+    for r in con.execute("SELECT * FROM object WHERE type='interaction' ORDER BY id"):
+        kind = facts.kind_of(r)
+        kinds[kind] = kinds.get(kind, 0) + 1
+        if kind == "conversation" and r["id"] not in to_deal_or_account:
+            unlinked.append(r["name"])
+        elif kind == "slack_thread" and r["id"] not in to_deal_or_account:
+            not_linked["slack_thread"] += 1
+        elif kind == "feedback" and r["id"] not in linked:
+            not_linked["feedback"] += 1
+    docs = {r["name"]: r["n"] for r in con.execute(
+        "SELECT p.name, COUNT(*) n FROM link l JOIN object p ON p.id=l.to_id JOIN object d ON d.id=l.from_id"
+        " WHERE l.type='interaction_product' AND d.key LIKE 'product_doc:%' GROUP BY p.name ORDER BY p.name")}
+    approved = ingest.approved_slack(con)
     no_account = con.execute(
         "SELECT COUNT(*) n FROM object WHERE type='deal' AND id NOT IN (SELECT from_id FROM link WHERE type='deal_account')"
     ).fetchone()["n"]
@@ -39,6 +54,8 @@ def status(con) -> dict:
     gaps = {
         "conversations_not_read": len(facts.unread(con)),
         "conversations_not_linked": unlinked,
+        "slack_threads_not_linked": not_linked["slack_thread"],
+        "feedback_not_linked": not_linked["feedback"],
         "deals_without_account": no_account,
         "possible_duplicate_accounts": [payload for kind, payload in events if kind == "possible_duplicate"],
         "rows_skipped_on_import": sum(skipped.values()),
@@ -49,6 +66,9 @@ def status(con) -> dict:
         "objects": objects,
         "deals": outcomes,
         "facts": {r["status"]: r["n"] for r in con.execute("SELECT status, COUNT(*) n FROM fact GROUP BY status")},
+        "interactions": kinds,
+        "product_docs": docs,
+        "slack_channels": [c["name"] for c in approved["channels"]] if approved else None,
         "sources": sources,
         "gaps": gaps,
         "next": _next(objects, gaps, any(s["source"] == "sample" for s in sources)),
