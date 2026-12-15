@@ -304,3 +304,13 @@ async def drafted(con, **settings_changes):
     out = await drafts.save(con, account, emails(url), now=DRAFTED_AT)
     assert out["saved"], out
     return account, [item["id"] for item in out["items"]]
+
+
+async def approve(con, ids):
+    from hunter import actions
+    from hunter_outreach import batch
+
+    shown = batch.preview(con, ids)
+    done = actions.run(con, shown["preview_id"], "test")
+    await batch.after_run(con, done)
+    return done

@@ -1,0 +1,69 @@
+import sqlite3
+
+import pytest
+from conftest import approve, drafted, save_settings
+
+from hunter import actions
+from hunter_outreach import batch, sb
+
+
+async def test_one_preview_shows_every_email_with_its_time_and_reasons(con):
+    _, ids = await drafted(con)
+    shown = batch.preview(con)
+    assert [e["id"] for e in shown["emails"]] == ids
+    first = shown["emails"][0]
+    assert first["to"] == "ana@lakeview.example" and first["company"] == "Lakeview Dental" and first["person"] == "Ana Avery"
+    assert first["angle"] == "Phone only booking misses evening callers" and first["sources"]
+    assert "Tue 01 Dec 2026, 09:00" in first["not_before"]  # America/Chicago
+    assert "3 emails to 1 people" in shown["will_happen"] and "Nothing else is sent" in shown["will_happen"]
+
+
+async def test_approval_marks_each_email_approved_and_logs_its_fingerprint(con):
+    _, ids = await drafted(con)
+    done = await approve(con, ids)
+    assert set(done["approved"]) == set(ids)
+    assert {r["status"] for r in sb.rows("SELECT status FROM outbox")} == {"approved"}
+    marks = batch.approvals(con)
+    row = sb.rows("SELECT * FROM outbox WHERE id=?", (ids[0],))[0]
+    assert marks[ids[0]]["fingerprint"] == batch.fingerprint(row) and marks[ids[0]]["from"] == "sam@owner.example"
+
+
+@pytest.mark.parametrize("field, value", [("body", "Changed text"), ("to_email", "someone@else.example"),
+                                          ("send_at", "2026-12-02T15:00:00")])
+async def test_changing_any_recipient_text_or_time_after_the_preview_makes_approval_fail(con, field, value):
+    _, ids = await drafted(con)
+    shown = batch.preview(con, ids)
+    raw = sqlite3.connect(sb.db_path())
+    raw.execute(f"UPDATE outbox SET {field}=? WHERE id=?", (value, ids[1]))
+    raw.commit()
+    raw.close()
+    with pytest.raises(ValueError, match="changed after it was shown"):
+        actions.run(con, shown["preview_id"], "test")
+    assert batch.approvals(con) == {}
+
+
+async def test_only_the_emails_the_preview_showed_are_approved(con):
+    _, ids = await drafted(con)
+    await approve(con, ids[:1])
+    states = {r["id"]: r["status"] for r in sb.rows("SELECT id, status FROM outbox")}
+    assert states[ids[0]] == "approved" and states[ids[1]] == states[ids[2]] == "pending_review"
+    with pytest.raises(ValueError, match="not drafts waiting"):
+        batch.preview(con, ["no-such-id"])
+
+
+async def test_changing_the_sending_address_after_the_preview_makes_approval_fail(con):
+    _, ids = await drafted(con)
+    shown = batch.preview(con, ids)
+    save_settings(con, address="other@owner.example")
+    with pytest.raises(ValueError, match="sending address changed"):
+        actions.run(con, shown["preview_id"], "test")
+
+
+async def test_an_email_cancelled_before_the_approval_landed_stays_cancelled(con):
+    _, ids = await drafted(con)
+    shown = batch.preview(con, ids)
+    done = actions.run(con, shown["preview_id"], "test")
+    st = await sb.state()
+    await st.update_outbox_item(ids[2], status="cancelled", error="replied")
+    await batch.after_run(con, done)
+    assert {r["id"]: r["status"] for r in sb.rows("SELECT id, status FROM outbox")}[ids[2]] == "cancelled"
