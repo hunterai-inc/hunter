@@ -121,7 +121,10 @@ def _arm(con, account_id: int) -> dict | None:
         return None
     mine = plan.assignments(con).get(account_id)
     live = {a["id"]: a for a in plan.live(con, v)}
-    if not mine or mine["arm"] not in live:
+    if mine and mine["arm"] not in live:
+        raise ValueError("This company's arm is no longer live under the plan: its arm is no longer live; ask for its "
+                         "draft context again (outreach_draft_context).")
+    if not mine:
         raise ValueError("Ask for this company's draft context first (outreach_draft_context): it gives the company "
                          "its arm under the plan.")
     return _arm_out(plan._arm_view(v, live[mine["arm"]], mine["allocation"]))
@@ -130,8 +133,11 @@ def _arm(con, account_id: int) -> dict | None:
 def _cites(source: dict, evidence: dict) -> bool:
     """True when a draft's source is the arm's pain or proof evidence."""
     if evidence["kind"] == "fact":
-        return source.get("kind") == "buyer" and str(source.get("fact_id")) == str(evidence["fact_id"])
-    return source.get("kind") == evidence["kind"] and str(source.get("source_id")) == str(evidence["source_id"])
+        same = source.get("kind") == "buyer" and str(source.get("fact_id")) == str(evidence["fact_id"])
+    else:
+        same = source.get("kind") == evidence["kind"] and str(source.get("source_id")) == str(evidence["source_id"])
+    cited, wanted = (" ".join(str(q or "").lower().split()) for q in (source.get("quote"), evidence.get("quote")))
+    return same and bool(cited) and bool(wanted) and (cited in wanted or wanted in cited)
 
 
 def _source_problem(con, account_id: int, domain: str, source: dict) -> str | None:
