@@ -495,6 +495,14 @@ def test_a_calibration_table_needs_two_hundred_of_each():
     assert table["shown"] and len(table["rows"]) == 10 and sum(r["units"] for r in table["rows"]) == 400
 
 
+def test_tied_estimates_share_one_calibration_row():
+    tied = [(0.3, int(i < 400), 1.0, str(i)) for i in range(1000)]
+    assert predict.calibration(tied)["rows"] == [{"mean_estimate": 0.3, "observed_rate": 0.4, "units": 1000, "yes": 400, "no": 600}]
+    two = [(0.1 if i % 2 else 0.5, int(i % 5 == 0), 1.0, str(i)) for i in range(2000)]
+    rows = predict.calibration(two)["rows"]
+    assert [(r["mean_estimate"], r["units"], r["observed_rate"]) for r in rows] == [(0.1, 1000, 0.2), (0.5, 1000, 0.2)]
+
+
 def test_origins_start_once_twenty_are_decided_and_keep_the_latest_24():
     found = [unit(i, i % 2, start="2020-01-01", decided=f"20{20 + i // 12}-{i % 12 + 1:02d}-15") for i in range(72)]
     origins = predict.origins_for(found, "2025-12-31")
@@ -999,3 +1007,46 @@ def test_a_deal_s_linked_products_are_a_feature(con):
     found = {u.name: [f for f in u.features if f.name == "product"] for u in units}
     assert [(f.value, f.known_at, f.known_from) for f in found["Deal 1"]] == [("Fleet Tracker; Route Planner", None, "record_snapshot")]
     assert found["Deal 2"] == []
+
+
+# --- decided deals with no close date (audit C1) ---------------------------------------------------
+
+
+def no_close_dates(con, lost_dated=False):
+    """400 decided deals with no signal (35% won), 30 open; lost deals carry no close date unless lost_dated."""
+    rng, now = random.Random(7), date.fromisoformat(predict.today())
+    rows = []
+    for i in range(400):
+        created = now - timedelta(days=rng.randrange(80, 700))
+        won = rng.random() < 0.35
+        closed = (created + timedelta(days=rng.randrange(10, 50))).isoformat()
+        rows.append(deal(i, "Closed Won" if won else "Closed Lost", created.isoformat(),
+                         closed if won or lost_dated else ""))
+    for i in range(400, 430):
+        rows.append(deal(i, "Proposal", (now - timedelta(days=6 + 50 * (i % 2))).isoformat()))
+    add_deals(con, rows)
+    return con
+
+
+def test_a_decided_deal_with_no_close_date_invents_no_days_open_signal(con):
+    result = predict.predict(no_close_dates(con), "deal", limit=100)
+    base = result["base_rate"]["estimate"]
+    assert all(abs(e["estimate"] - base) < 0.1 for e in result["estimates"]), \
+        sorted({(e["estimate"], e["tier"]) for e in result["estimates"]})
+    assert "days_open" not in (result.get("model") or {}).get("fields", [])
+    assert any("no close date" in n for n in result["notes"])
+
+
+def test_decided_deals_with_no_close_date_are_seen_once_with_no_dated_numbers():
+    found = [unit(i, i % 3 == 0, start="2025-01-01", decided="2025-03-01") for i in range(150)]
+    for u in found[::2]:
+        u.features += [predict.Feature(predict.DAYS_OPEN, 0.0, None, "create_date", predict.DAYS_OPEN)]
+        u.decided_at, u.close_known = "2026-06-01", False
+    assert predict._row_times(found[0], "deal", "2026-06-02") == ["2026-06-01"]
+    fitted = predict.fit_tiers(found, "2026-06-02")
+    assert predict.DAYS_OPEN not in fitted.kept and predict.DAYS_OPEN not in fitted.numbers
+
+
+def test_with_every_close_date_known_days_open_still_counts(con):
+    result = predict.predict(no_close_dates(con, lost_dated=True), "deal", limit=100)
+    assert not any("no close date" in n for n in result["notes"])
