@@ -493,6 +493,8 @@ dependencies = [
     { name = "keyring" },
     { name = "mcp" },
     { name = "sellbird" },
+    { name = "starlette" },
+    { name = "uvicorn" },
 ]
 
 [package.dev-dependencies]
@@ -509,6 +511,8 @@ requires-dist = [
     { name = "keyring", specifier = ">=24,<26" },
     { name = "mcp", specifier = ">=2,<3" },
     { name = "sellbird", git = "https://github.com/ethanplusai/sellbird?rev=b9787e43dd06f75fb000b42aab8cd611fd93abb4" },
+    { name = "starlette", specifier = ">=1,<2" },
+    { name = "uvicorn", specifier = ">=0.30,<1" },
 ]
 
 [package.metadata.requires-dev]

@@ -77,6 +77,10 @@ def main(argv: list[str] | None = None) -> None:
     commands.add_parser("mcp", help="run the outreach MCP server over stdio")
     commands.add_parser("send", help="run the background sender").add_argument("--once", action="store_true")
     commands.add_parser("trial", help="print the trial's counts and timings")
+    dashboard = commands.add_parser("dashboard", help="Hunter's dashboard on this computer: start it and print a "
+                                                      "one-use sign-in link")
+    dashboard.add_argument("--port", type=int, help="serve in this process on 127.0.0.1:PORT (how it is started)")
+    dashboard.add_argument("--stop", action="store_true", help="stop this workspace's dashboard")
     args = parser.parse_args(argv)
     if args.command == "mcp":
         from .mcp_server import main as serve
@@ -84,6 +88,16 @@ def main(argv: list[str] | None = None) -> None:
         serve()
     elif args.command == "send":
         sys.exit(send(args.once))
+    elif args.command == "dashboard":
+        from .dashboard import run
+
+        if args.stop:
+            print("Hunter's dashboard stopped." if run.stop() else "No dashboard was running for this workspace.")
+        elif args.port:
+            run.serve(args.port)
+        else:
+            address = run.ensure()
+            print(run.link(address, run.mint(address)))
     else:
         from . import report
 
