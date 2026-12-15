@@ -14,7 +14,7 @@ Each fact has three parts.
 | Value | `implementation complexity` |
 | Quote | "Honestly, the implementation looks complex for a team our size." |
 
-There are six types.
+There are nine types.
 
 | Type | What it means |
 |---|---|
@@ -24,6 +24,9 @@ There are six types.
 | `competitor` | Another vendor or alternative the buyer named |
 | `decision_criterion` | Something the buyer said the decision depends on |
 | `buyer_role` | The job of the person who drove or blocked the decision |
+| `buying_signal` | Something the buyer said that shows intent or timing |
+| `feature_request` | Something the buyer asked the product to do |
+| `strategy` | What the seller did that the buyer responded to, quoted from the conversation |
 
 ## The quote check
 
@@ -47,10 +50,30 @@ and never to reword a quote to make it pass.
 
 - It proves the words are in the conversation. It does not prove the type and value are a
   fair reading of them. That judgement is Claude's, and you can overrule it (see below).
-- It does not check who was speaking. Claude is told to record only what the buyer said, but
-  Hunter cannot tell a buyer's line from a rep's.
+- Outside Slack it does not check who was speaking. Claude is told to record only what the
+  buyer said, but Hunter cannot tell a buyer's line from a rep's. In a Slack thread it can,
+  from the speaker labels (see below).
 - How well an agent reads conversations has not been measured. The
   [benchmark](benchmark.md) tests the counting only.
+
+## In a Slack thread
+
+Each message in a thread starts with its speaker: a contact Hunter holds by name and their
+company's domain, "someone at <domain>" for a known company, and "person 1", "person 2" for
+anyone else, including your own team. For a Slack thread the check adds two rules:
+
+- the quote must sit inside one message, not run across two;
+- every type but `strategy` must quote a buyer's message, meaning a named contact or someone at a
+  company. A line from "person N" can back only a `strategy`.
+
+A fact that breaks the second rule is refused with a sentence such as "In a Slack thread, a
+buyer fact must quote a message from someone at the buyer's company. This one is from person 1."
+(with the speaker's label).
+
+## Product docs
+
+Hunter refuses every fact on a product doc: "A product doc is your own text, not a buyer's.
+Hunter does not store buyer facts from it." Docs are never handed to Claude to read for facts.
 
 ## Values and the vocabulary
 
@@ -70,7 +93,17 @@ an account and no deal, it belongs to the account. If it is linked to nothing, i
 the conversation itself and cannot be counted against an outcome. When a conversation is
 later linked to a deal, its facts move to that deal.
 
+A Slack thread's facts go to its deal, else its account, else a contact who wrote in it.
+Feedback's go to its company, else its contact, never a deal.
+
 The same type and value from the same conversation is stored once.
+
+## Roles
+
+A `buyer_role` fact may carry `contact`, an email address. If that contact is linked to the
+conversation, to its deal or to its company, their `role` is set, with the conversation as its
+source. A role that came from an import is never overwritten. Otherwise the fact is still
+stored, and `role_not_set` in the result says why.
 
 ## Read and unread
 

@@ -37,7 +37,7 @@ layer below it.
 | Layer | What it holds | The rule code enforces |
 |---|---|---|
 | Source records | Your rows and files, as imported | Importing the same file twice changes nothing |
-| Objects and links | Accounts, contacts, deals, conversations | Every property names the record it came from |
+| Objects and links | Accounts, contacts, deals, products, conversations | Every property names the record it came from |
 | Facts | What buyers said | Refused unless the quote is in the source, word for word |
 | Event log | What was imported, read and decided | Append-only |
 
@@ -45,8 +45,9 @@ layer below it.
 content. On the next import, a row whose hash has not changed is skipped. A row that changed
 updates its object in place.
 
-**Objects and links.** There are four object types: account, contact, deal and interaction
-(a call, meeting, email or note). Five link types join them, such as "this deal is with this
+**Objects and links.** There are five object types: account, contact, deal, product and interaction
+(a call, meeting, email, note, Slack thread, product doc or piece of feedback). Each interaction
+has a kind: conversation, slack_thread, product_doc or feedback. Eight link types join them, such as "this deal is with this
 account" and "this conversation was about this deal". Each property on an object records
 which source record set it, so any value can be followed back to a row.
 
@@ -70,6 +71,8 @@ written are logged. Two database triggers stop any update or delete on that tabl
    network, for example) is never used to identify a company.
 5. Conversation files are stored with their full text and linked to a deal or an account
    when their first lines say which.
+6. Slack threads, product docs and feedback become interactions of their own kind, linked only
+   to companies, contacts, deals and products Hunter already holds.
 
 The details, with every recognised column, are in
 [Connecting your data](connecting-your-data.md).
@@ -77,7 +80,7 @@ The details, with every recognised column, are in
 ## What happens when Claude reads a conversation
 
 1. Claude asks Hunter for the next unread conversation. Hunter returns the text, what the
-   conversation is about, the six fact types, and the values already in use.
+   conversation is about, the nine fact types, and the values already in use. Product docs are never handed out.
 2. Claude reads it and sends back a list of facts, each with a quote.
 3. Hunter checks each quote against the stored text. A fact whose quote is not there is
    refused, with the reason. The rest are saved.

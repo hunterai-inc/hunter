@@ -44,11 +44,14 @@ Returns:
 |---|---|
 | `workspace` | The folder in use |
 | `demo` | `true` while the invented company is loaded |
-| `objects` | How many accounts, contacts, deals and interactions |
+| `objects` | How many accounts, contacts, deals, products and interactions |
 | `deals` | Deals by outcome: `won`, `lost`, `open` |
 | `facts` | Facts by status |
 | `sources` | For each source and kind: how many records, and the last import time |
-| `gaps` | `conversations_not_read` (a count), `conversations_not_linked` (their names), `deals_without_account` (a count), `possible_duplicate_accounts`, `rows_skipped_on_import` (a count) |
+| `interactions` | Interactions by kind: `conversation`, `slack_thread`, `feedback`, `product_doc` |
+| `product_docs` | Product docs per product |
+| `slack_channels` | The approved Slack channel names, or null when none are approved |
+| `gaps` | `conversations_not_read` (a count), `conversations_not_linked` (the names of conversations only), `slack_threads_not_linked` (a count), `feedback_not_linked` (a count), `deals_without_account` (a count), `possible_duplicate_accounts`, `rows_skipped_on_import` (a count) |
 | `next` | One plain sentence saying what to do next |
 
 ### `hunter_ontology`
@@ -76,8 +79,8 @@ would be loaded into that workspace.
 
 ### `hunter_import`
 
-Imports a CSV export, or a folder of CSV exports and conversation files (`.md`, `.txt`).
-Safe to repeat: unchanged rows are skipped.
+Import a CSV export; a folder of CSV exports and conversation files (`.md`, `.txt`); a Slack export (its `.zip` or
+folder, after `set_slack_channels`); or the company's own product docs. Safe to repeat: unchanged rows are skipped.
 
 | Parameter | Default | Meaning |
 |---|---|---|
@@ -90,19 +93,26 @@ Returns:
 
 | Field | What it holds |
 |---|---|
-| `imported` | For each CSV: `file`, `kind`, `rows`, `new_or_changed`, `skipped_no_identity` |
-| `not_imported` | Each CSV Hunter could not recognise, with the reason |
+| `imported` | For each CSV: `file`, `kind`, `rows`, `new_or_changed`, `skipped_no_identity`. For a feedback CSV also `columns_not_kept` (the headers that were dropped), `linked`, `unlinked` and `no_text` (rows kept for their score only) |
+| `not_imported` | Each file Hunter could not read, with the reason. A CSV it could not recognise also carries its `headers`, so Claude can ask which column is which. A Slack day file or a product doc it could not read is listed here too |
 | `conversations` | `files`, `new_or_changed`, `linked_to_deal`, `unlinked`, `ambiguous_deal`; or null when the folder holds no text files |
+| `slack` | For a Slack export: `messages`, `threads`, `new_or_changed`, `linked`, `unlinked`, `ambiguous`, `threads_cut`, `buyer_messages`, `before_since`, `refused_channel`, `skipped_no_ts`, `skipped_other`, `channels`, `channels_not_named`, `direct_message_folders_skipped`, `channels_not_found` |
+| `product_docs` | For product docs: `files`, `new_or_changed`, `by_product` |
 
 ### `hunter_add_records`
 
-Adds records the agent pulled from a connector the person has plugged in.
+Add records you pulled from a connector the person has plugged in, such as a CRM, Slack or a help desk.
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `kind` | required | `deal`, `account` or `contact` |
+| `kind` | required | `deal`, `account`, `contact`, `slack_message`, `product_doc` or `feedback` |
 | `records` | required | A list of at most 200 records, with the source's own field names and each record's own id |
-| `source` | required | Where they came from, such as `hubspot` |
+| `source` | required | Where they came from, such as `hubspot`. For `slack_message` it is always `slack` |
+
+`slack_message` records have `channel`, `channel_id`, `ts`, `thread_ts`, `text`, `author_email` and
+`channel_type`; only the channels you approved are taken, never a direct message, and any other field is
+dropped. `product_doc` records have `id`, `title`, `text`, `product` and `date`. Feedback records each need
+their own id. A transcript is refused: import transcripts as files.
 
 Returns `kind`, `source`, `rows`, `new_or_changed`, `skipped_no_identity` and
 `total_from_this_source`, the running total Hunter holds for that source and kind. A
@@ -126,12 +136,13 @@ emailed recently may still reply.
 
 ### `hunter_next_conversation`
 
-The next unread conversation. `kind` (empty, `conversation`, `slack_thread` or `feedback`) reads that kind only. Product docs are never handed out.
+The next unread conversation. `kind` (empty, `conversation`, `slack_thread` or `feedback`) reads that kind only. A product doc, and feedback with no text, are never handed out.
 
-Returns `interaction_id`, `name`, `about` (the deal or account it is linked to, or null),
+Returns `interaction_id`, `name`, `kind`, `about` (the deal or account it is linked to, or null),
 `text`, `fact_types` with their meanings, `vocabulary` (the values already in use for each
 type, most used first) and `remaining`. When nothing is unread it returns only
-`remaining: 0`. A conversation whose facts were all refused goes to the back of the queue,
+`remaining: 0`; with `kind` set it also gives `other_kinds_remaining`, the unread items of other kinds. For a
+Slack thread it adds `rule`, how to read the speaker labels. A conversation whose facts were all refused goes to the back of the queue,
 after the ones not tried yet.
 
 ### `hunter_record_facts`
@@ -143,10 +154,14 @@ Records what a conversation said.
 | `interaction_id` | required | The conversation's id, from `hunter_next_conversation` |
 | `facts` | required | A list of `{"type", "value", "quote"}`. An empty list means the conversation holds nothing to record |
 
-Each quote must be copied word for word from the conversation, or that fact is refused.
+Each quote must be copied word for word from the conversation, or that fact is refused. In a Slack
+thread the quote must sit inside one message, and every type but `strategy` must quote a buyer's
+message. A fact on a product doc is refused. A `buyer_role` fact may add `contact`, an email address,
+to set that contact's role.
 
 Returns `saved` (type and value of each fact stored), `refused` (each refused fact with its
-`reason`), the updated `vocabulary`, and `remaining`.
+`reason`), the updated `vocabulary`, and `remaining`. When a `buyer_role` fact carried a `contact`, it adds
+`role_set` (the contacts whose role was set) and `role_not_set` (each with the reason).
 
 ### `hunter_review_fact`
 
@@ -353,10 +368,15 @@ whose quote is not on the named page is kept as unclear.
 ### `hunter_preview_action` and `hunter_run_action`
 
 Every change is an action: `save_checks`, `release_lead`, `cancel_lead`, `recheck_lead`,
-`accept_check_change`, `decline_check_change`. The preview returns a sentence saying what will
+`accept_check_change`, `decline_check_change`, `set_slack_channels` and `forget_source`. The preview returns a sentence saying what will
 happen and an id that works once, for 30 minutes. Claude shows the sentence and runs the action
 only after a yes. Every action is logged with its target, so what happened next can be counted
 against it.
+
+| Action | Inputs |
+|---|---|
+| `set_slack_channels` | `channels`, each with a `name` and optionally `account`, `deal` and `since`; `team_domains`, your own email domains. Nothing from Slack is imported until a list is approved, and the newest list wins. A channel dropped from it is not deleted: the result says so |
+| `forget_source` | `channel` (a Slack channel name), or `source` with `kind` (`slack_thread`, `feedback` or `product_doc`). Its preview counts what will go. It deletes the records, the conversations built from them, their links, every fact quoting them and any role they set, then rewrites the database file. Result: `records`, `interactions`, `facts`, `roles_cleared`, `file_rewritten`, and a note if the file could not be cleared yet (Hunter tries again the next time it opens) |
 
 ## Outreach tools
 

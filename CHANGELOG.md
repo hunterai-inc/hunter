@@ -9,6 +9,16 @@ still change behaviour.
 
 ### Added
 
+- Slack, product docs and customer feedback as sources (sub-project 4). Slack from a workspace
+  export or the owner's own Slack connector, from the channels the owner approves in a preview
+  and no others; direct messages are never imported. Threads carry speaker labels, link exactly to
+  companies and deals Hunter holds, and are cut at 300 messages or 30,000 characters. Product docs
+  from `.md`, `.txt` and `.html` files or text Claude passes, linked to a product and never counted
+  as buyer evidence. Feedback from a CSV (with `columns` for survey headers) or a connector, linked
+  by contact, domain or company name, and kept out of won-vs-lost patterns.
+- The product object, three fact types (`buying_signal`, `feature_request`, `strategy`), a `role`
+  on contacts, and the actions `set_slack_channels` and `forget_source`. `forget_source` deletes a
+  channel's or source's text and facts and rewrites the database file.
 - Estimated chances (`src/hunter/predict.py`): for each open deal and each person emailed from
   Hunter, from the company's own history, in three tiers (a base rate, segment rates and a ridge
   logistic regression) chosen by counts and labelled by a monthly replay of that history. Every
@@ -69,6 +79,12 @@ still change behaviour.
 
 ### Changed
 
+- A deal's product column becomes products the deal links to, and the dimension `product`, instead
+  of a free-text property.
+- A single CSV Hunter cannot recognise is listed under `not_imported` with its column names, instead
+  of stopping the import, so Claude can ask which column is which.
+- A fact is counted only when its source is a conversation, a Slack thread or feedback. The
+  benchmark's numbers did not move.
 - Reply rates in `outreach_report` leave out opt-outs, including the by-angle and by-source
   breakdowns, and count opt-outs and interested replies apart. Reply rates shown before this
   change counted an opt-out as a reply, so they read lower now.

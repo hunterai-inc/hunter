@@ -31,9 +31,22 @@ A dimension is anything a deal can be grouped by:
 - every property on the deal's account, except its name, domain, employee count and
   revenue;
 - the account's size band, from its employee count: 1-10, 11-50, 51-200, 201-1000, 1001+;
+- the products the deal is for, from a product column (the dimension `product`);
 - every fact type, where a deal can hold several values at once.
 
 If a deal and its account both have a property with the same name, the deal's is used.
+
+## Which text counts
+
+Buyer evidence is conversations, Slack threads and feedback. That list is fixed in the code,
+not in `ontology.toml`, so a file you edit cannot change it.
+
+- Product docs never count. A fact that reaches one by any path is left out of every count.
+- A Slack thread counts against a deal only when its channel names that deal. A thread linked
+  only to a company is not in won-vs-lost patterns.
+- Feedback never reaches won-vs-lost patterns. It comes from customers, nearly all of them won
+  deals, so every feature request would look like it "wins more" by construction. Feedback facts
+  show on the company, and in the tallies under "not a deal".
 
 ## One comparison
 

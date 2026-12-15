@@ -25,6 +25,7 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 
 ## Built, not yet tried by anyone
 
+- **Slack, product docs and customer feedback as sources.** Tested on an invented Slack export, invented feedback files and invented docs; not yet run on a real workspace.
 - **Estimated chances** for open deals and for people emailed from Hunter, each with its interval,
   tier and label, checked by replaying your history (`hunter_predict`, `hunter_backtest`). Tested
   on invented data; the benchmark is described in [benchmark.md](benchmark.md#prediction).
@@ -60,7 +61,6 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 - A next-step suggestion for each open deal.
 - When a deal closes, money-weighted or quarterly forecasts, and meetings as an estimated outcome.
 - Saying which field made one deal's estimate high or low.
-- Slack, product docs and customer feedback as sources.
 - Working with outbound tools other than Sellbird.
 - Writing anything back to a CRM.
 - Shared team workspaces.

@@ -19,6 +19,21 @@ Where an item says it is for the security review, that review has not been done 
 
 ## Importing
 
+- **A Slack author with no email in either route is "person N".** No buyer fact can come from
+  their messages. The import result counts buyer-side messages, so a zero shows at once. Cold
+  email: no.
+- **"person N" numbers restart when a later import carries only part of a thread.** New unknown
+  authors are numbered after the highest number already stored, so one person can get two
+  numbers in one thread. Cold email: no.
+- **Slack's export layout is not a published format.** Hunter reads the layout it was tested on
+  and lists any day file it cannot read under `not_imported`. Cold email: no.
+- **A feedback row with no id whose text is edited comes in as a new row.** The result counts new
+  rows, so a jump is visible. Cold email: no.
+- **A contacts CSV with both a text-like column (Comments, Description) and a Title or Subject
+  column is read as feedback.** Import it with `kind` set to `contact`. Cold email: no.
+- **A folder of transcripts still follows symbolic links.** A link inside the folder to a file
+  elsewhere is read as a conversation. This is an old limit. A Slack export folder refuses every
+  link, and a product docs folder refuses links that point outside it. Cold email: no.
 - **When two different deal exports are imported, "rows skipped on import" counts only the
   later file's skipped rows.** The number in the report's data gaps can be too low. Cold
   email: no. The number is only shown.

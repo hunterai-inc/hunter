@@ -16,7 +16,8 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
 - `manifest.json`, `server.py` and `scripts/build_bundle.py` make the Claude Desktop extension file.
 - `bench/run.py` measures the pattern finder against planted patterns.
 - `bench/predict/` measures estimated chances on invented deals with known chances and, by hand, on one public dataset.
-- `tests/` has one file per module. Run `uv run pytest -q`.
+- `tests/` has one file per module, one per new source (`test_slack`, `test_feedback`, `test_product_docs`,
+  `test_forget`), and invented fixtures under `tests/fixtures/`. Run `uv run pytest -q`.
 
 ## Rules that must hold
 

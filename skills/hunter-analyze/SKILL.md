@@ -34,6 +34,7 @@ How to report a pattern:
 - A pattern is a difference in counts. Do not call it a cause. Offer it as something to
   check, and say what would check it.
 - Fields under `one_sided` (such as a lost reason) are tallies, not comparisons.
+- Slack threads linked only to a company, and all customer feedback, are not in won-vs-lost patterns: feedback comes from customers, so counting it would make every request look like it wins. Their facts show on each company with `hunter_get`, and in the report's tallies under "not a deal". Product docs never count.
 - If nothing passed, say so plainly. Do not reach for a weaker claim to fill the gap.
 
 How to report an estimated chance:

@@ -9,6 +9,8 @@ ask Claude in chat, and Claude calls the tool.
 | A connector you already added to Claude, such as HubSpot | Claude pulls the records and passes them to Hunter. The brain holds no keys. | Hundreds of records |
 | [Sellbird](https://github.com/ethanplusai/sellbird) on the same computer | Hunter reads Sellbird's database, read-only | Everything Sellbird has done |
 
+Slack, your product docs and customer feedback come in the same two ways: a file or folder Claude points `hunter_import` at, or records Claude passes from a connector you added to Claude. See [Slack](#slack), [Product docs](#product-docs) and [Customer feedback](#customer-feedback).
+
 Hunter never writes to a CRM, and it has no live connection of its own to one.
 
 ## Export files
@@ -30,13 +32,14 @@ exports and transcripts.
 
 It looks at the column names:
 
-1. a stage column or a close date column means **deals**;
-2. otherwise an email column means **contacts**;
-3. otherwise a domain, industry or name column means **accounts**.
+1. a feedback text column together with a score, a subject, or a ticket, response or review id, and no close date or stage column other than `Status`, means **feedback**;
+2. otherwise a stage column or a close date column means **deals**;
+3. otherwise, if any column name ends with `?`, the file is a survey and is listed with its columns;
+4. otherwise an email column means **contacts**;
+5. otherwise a domain, industry or name column means **accounts**.
 
-If none of those match, the file is listed under `not_imported` and nothing is guessed.
-Tell Claude what the file holds and it imports it again with `kind` set to `deal`, `account`
-or `contact`.
+If none of those match, the file is listed under `not_imported` with its column names, and nothing is guessed.
+Tell Claude what the file holds and it imports it again with `kind` set to `deal`, `account`, `contact` or `feedback`, or with `columns` naming which column is which.
 
 ### Columns Hunter recognises
 
@@ -62,6 +65,9 @@ common hand-made ones.
 | the company's id | Associated Company ID, Company ID, Account ID, AccountId |
 | the deal's contact | Associated Contact Email, Contact Email, Email |
 | closed flags | hs_is_closed_won, Is Closed Won, IsWon, hs_is_closed, Is Closed, IsClosed |
+| product | Product, Product Name, Products |
+
+A product column makes a product for each name (several in one cell are split on `;`) and links the deal to it. Products become something you can group deals by.
 
 **Accounts**
 
@@ -87,6 +93,7 @@ common hand-made ones.
 | the contact's company | Company Name, Company, Associated Company |
 | the company's domain | Company Domain, Company Domain Name, Website |
 | the company's id | Associated Company ID, Company ID |
+| role | Role, Contact Role, Buying Role |
 
 **Any other column is kept.** Its name is tidied (lower case, with underscores), and it
 becomes something you can group deals by. A column called `Segment` becomes the dimension
@@ -172,13 +179,14 @@ Hunter does not record calls and does not transcribe audio. It reads text files.
 
 ## Records from a connector
 
-If you have added a connector to Claude, such as HubSpot or a call recorder, Claude can pull
+If you have added a connector to Claude, such as HubSpot, Slack or a help desk, Claude can pull
 records with that connector's own tools and pass them to Hunter with `hunter_add_records`.
 Hunter never talks to the connector and never sees its key.
 
 - Claude sends at most 200 records per call. Hunter refuses more.
-- Each call names the kind (`deal`, `account` or `contact`) and the source, such as
+- Each call names the kind (`deal`, `account`, `contact`, `slack_message`, `product_doc` or `feedback`) and the source, such as
   `hubspot`.
+- Call and meeting transcripts are not taken as records. Download them from the call recorder as `.md` or `.txt` files into one folder and import the folder.
 - Field names are mapped the same way as CSV columns. Records in HubSpot's API shape, with
   the fields nested under `properties`, are understood.
 - Each result gives the running total Hunter holds for that source. Claude is told to
@@ -188,6 +196,136 @@ Hunter never talks to the connector and never sees its key.
 
 This route suits hundreds of records. The onboarding skill suggests an export file for more
 than about 2,000.
+
+## Slack
+
+**Name the channels first.** Nothing from Slack is stored until you approve a channel list.
+Claude previews the action `set_slack_channels` with `hunter_preview_action`. Each channel has
+a `name` (without `#`) and, if you want, an `account` (its domain or name, matched exactly to
+an account Hunter already holds), a `deal` (its name or record id) and a `since` date. The
+action also takes `team_domains`, your own email domains: a person at one of them is never the
+buyer. Hunter will not import until `team_domains` is set. The preview reads, for example:
+"Hunter will import 3 Slack channels: ext-northwind (northwind.example), ext-blueharbor and
+deals, from 2026-01-01. Direct messages and group messages are never imported." Your yes runs
+it. The newest list wins, and a channel dropped from it is not deleted: the result says so and
+points to `forget_source` (see [Forgetting a source](privacy-and-data.md#forgetting-a-source)).
+Direct messages and any name starting `mpdm-` are refused.
+
+**Route 1: the export.** Claude calls `hunter_import` on the `.zip` Slack gives you, or its
+unzipped folder. Hunter knows it is a Slack export by `channels.json` at its top.
+
+- Only the named channels are opened. Direct messages and group direct messages never are, even
+  if you name one.
+- `users.json` is read in memory to match authors to contacts by email address. Nothing from it
+  is stored.
+- A zip is read in place and never extracted. A member over 20 MB uncompressed is not read, the
+  members read together are capped at 500 MB, and every member is read into memory.
+- A folder export refuses every symbolic link, whether it points inside the folder or outside.
+- Exports on some Slack plans hold public channels only, so private channels then come through
+  the connector.
+- Slack's export layout is not a published format. A day file Hunter cannot read is listed under
+  `not_imported`.
+
+**Route 2: the connector.** Claude passes messages from your own Slack connector with
+`hunter_add_records`, kind `slack_message`. Each record has `channel`, `channel_id`, `ts`,
+`thread_ts`, `text`, `author_email` and `channel_type`. A message from a direct message or from a
+channel that is not on your list is refused and counted under `refused_channel`. Any other field
+is dropped before anything is stored. The source is always `slack`, so both routes fill the same
+threads.
+
+**Threads.** A message with its replies is one conversation. A channel's messages outside
+threads on one day (UTC) are one conversation. An edited message replaces the old text and makes
+the thread unread again. Files, attachments, reactions, joins, leaves and bot messages are never
+read.
+
+**Speaker labels.** Each message starts with who said it, decided from the author's email
+address, which is then forgotten:
+
+```text
+[Dana Reyes, northwind.example] We need this live before our Q3 peak.
+[person 1] Understood. I'll send the rollout plan today.
+```
+
+- A contact Hunter holds is shown by name and their company's domain.
+- Someone at a known company's domain is shown as "someone at <domain>".
+- Anyone else, and anyone at your own domains, is "person 1", "person 2", numbered within
+  that thread. Hunter does not tell a teammate from a guest, so these are not the buyer.
+
+**Linking.** Hunter tries four steps in order, and the first that finds exactly one company wins:
+
+1. the channel's `account` and `deal` from your list;
+2. the domains of the buyer-side authors, if they all belong to one account;
+3. the channel's name: an account's domain without its last part, or its name, as whole words
+   (`ext-northwind` matches Northwind; `northwinds` does not). A name shorter than 4 characters
+   never links a channel on its own;
+4. an account domain written in full in the thread's text.
+
+A step that finds two companies stops the search, and the thread is counted as ambiguous. Hunter
+never creates an account, contact or deal from Slack. Naming a channel's `deal` is the one way
+what was said in Slack can count against that deal's outcome.
+
+**The cap.** A thread is stored up to 300 messages or 30,000 characters. The thread gets
+`cut_at` (the messages kept) and the result counts `threads_cut`. One message over 30,000
+characters is cut at that length and marked `[cut]`.
+
+**The result** counts `messages`, `threads`, `new_or_changed`, `linked`, `unlinked`, `ambiguous`,
+`threads_cut`, `buyer_messages` (so a zero shows at once if no author could be matched),
+`before_since`, `refused_channel`, the channels opened, and the channels you named that the export
+does not hold.
+
+## Product docs
+
+Claude calls `hunter_import` with the folder, `kind` set to `product_doc` and `product` set to
+what the docs are about.
+
+- Hunter reads `.md`, `.txt`, `.html` and `.htm` files in the folder and its subfolders. Hidden
+  folders are left out. A link to a file outside the folder is refused.
+- A `product:`, `title:` or `date:` line at the top of a `.md` or `.txt` file sets that value.
+- HTML is stored as text, with scripts, styles and navigation removed.
+- A PDF or other file is listed under `not_imported` with "Hunter does not read PDFs. Ask Claude
+  to pass this file's text." A file over 2 MB is listed too.
+- Claude can pass a doc's text with `hunter_add_records`, kind `product_doc`: each record has
+  `id`, `title`, `text`, `product` and `date`.
+
+A product doc is your own text. It is linked only to its product, it is never handed to Claude to
+read for buyer facts, and nothing in it counts in your win and loss patterns.
+
+## Customer feedback
+
+Claude calls `hunter_import` on a CSV, or on a folder, where Hunter detects it. Matching ignores
+upper and lower case.
+
+| Hunter's name | Column names it recognises |
+|---|---|
+| id | ID, Ticket ID, Response ID, Review ID |
+| text | Comment, Comments, Feedback, Review, Response, Message, Body, Description |
+| subject | Subject, Title, Summary |
+| score | Score, NPS, NPS Score, Rating, CSAT, Stars |
+| feedback_type | Type, Channel, Feedback Type |
+| date | Date, Created, Created At, Submitted At, Response Date |
+| email | Email, Email Address, Requester Email, Customer Email |
+| the company's name | Company, Company Name, Organization, Account |
+| the company's domain | Domain, Website, Company Domain |
+| product | Product, Product Name |
+
+A survey tool often puts the question in the header, so nothing matches and the file is listed
+with its headers. Claude then asks which column is which and imports again with `columns`, for
+example `{"score": "How likely are you to recommend us to a friend?", "text": "What could we do
+better?"}`. `columns` works for any single CSV, and it wins over the names above.
+
+- **Stored:** the subject and the text; the score, the type and the date. The email address is
+  used to link and is not stored. Other columns are dropped and named under `columns_not_kept`. A
+  row with no text is kept for its score and never read.
+- **Linking:** to a contact by email; else to a company by domain (unless it is free mail); else by
+  company name; and to a product if the product column names one that exists. It links only to
+  what Hunter already holds.
+- **Identity:** a row's own id; without one, a hash of its date, email or company, and text, under a
+  short hash of the file's headers. A tool that changes its columns brings its rows in again, and
+  the result counts new rows, so a jump is visible.
+- A lead or account export is not mistaken for feedback.
+
+Feedback facts sit on the company, and never in won-vs-lost patterns. See
+[Patterns and statistics](patterns-and-statistics.md#which-text-counts).
 
 ## Sellbird
 
@@ -205,6 +343,8 @@ can report:
 | Deals without an account | The deal row named no company | An export with a company name, domain or id |
 | Possible duplicate accounts | One company name under more than one domain | Check whether they are one company |
 | Rows skipped on import | The row had no id, email, domain or name | An export that includes a record id |
+| Slack threads not linked | No rule matched exactly one company | Name the channel's account or deal in the channel list |
+| Feedback not linked | No contact, domain or company name matched | Import the contacts or companies first, then the feedback again |
 
 With fewer than about 20 closed deals, most patterns come back as "insufficient data".
 

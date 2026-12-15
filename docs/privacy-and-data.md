@@ -56,6 +56,10 @@ knowledge file, which Hunter can remove for you.
 |---|---|
 | The CSV and text files you point it at | Read once, at import. The rows and the full text of each conversation are copied into Hunter's database |
 | Records Claude passes from a connector | Stored as they arrive. Hunter never contacts the connector and never sees its key |
+| A Slack export | Only the channels you named. `users.json` is read in memory and nothing from it is stored. A zip is read in place, never extracted |
+| Slack messages Claude passes | Only the channels you named. Any field but the seven Hunter takes (`channel`, `channel_id`, `ts`, `thread_ts`, `text`, `author_email`, `channel_type`) is dropped |
+| Product docs | The text. The HTML of a page is not kept |
+| Feedback files | Only the columns that map. The rest are dropped |
 | Sellbird's database | A copy is opened read-only. Sellbird's folder is left as it was |
 | Sellbird's `skills/product_knowledge.md` | Read only when you preview, apply or remove a brief |
 
@@ -137,6 +141,47 @@ uses. The preview tells Claude to say so before you decide.
 Protocol Python SDK. It is downloaded, with its own dependencies, when Hunter is installed or
 first started. That download is done by `uv` or by Claude Desktop, not by Hunter's code.
 
+## Slack
+
+Slack holds what people say when they think only their team is reading. The rule is: store the
+text needed to check quotes, from the channels you named, and nothing else.
+
+**Stored, in `hunter.db` in the workspace:**
+
+- the approved channel list (names, the account or deal named, the start date, your own domains);
+- for each thread: the channel id and name, and each message's `ts`, speaker label, side and text;
+- links to accounts, deals and contacts Hunter already held;
+- for feedback: the subject, text, score, type and date of each row;
+- for product docs: the text, title, date and file name;
+- facts with their quotes;
+- in the event log: imports and actions with counts, the approved channel names, and a line for
+  each forget. Never a message's text or a person's name.
+
+**Never stored:**
+
+- direct messages and group direct messages, from either route;
+- channels you did not name, and messages before the `since` date;
+- Slack user profiles: names, titles, photos, phone numbers, time zones, status;
+- Slack user ids, and email addresses (read in memory to match a known contact, then dropped).
+  Authors are remembered only as a hash, keyed by a secret held in the workspace that the SQL
+  tool cannot read, different in every thread;
+- files, attachments, images, reactions, edit history, bot and join messages;
+- feedback columns that do not map;
+- the HTML of product docs.
+
+Reading a thread or a ticket sends its text into the chat, like any conversation. If a channel must not reach a model provider, do not name it.
+
+## Forgetting a source
+
+Ask Claude to forget a Slack channel, or a source and kind (`slack_thread`, `feedback` or
+`product_doc`). Claude previews `forget_source`, which counts what will go, and runs it after
+your yes. It deletes the records, the conversations built from them, their links, every fact
+quoting them and any role they set. It logs one line with the counts, and rewrites the database
+file so the deleted text is not left in it. If clearing the file fails, Hunter says so and tries
+again the next time it opens. A channel is also taken off the approved list.
+
+Copies outside Hunter, such as a backup or the export zip itself, are yours to delete.
+
 ## What is stored about people
 
 Hunter stores what your exports contain: company names and domains, contact names, email
@@ -153,7 +198,7 @@ can read your home folder can read the database.
 ## The event log
 
 Hunter logs imports, conversations read, facts reviewed, Sellbird syncs, briefs written
-or removed, and every outreach send, hold, cancel and decision. The log is append-only: the database refuses updates and deletes on that table.
+or removed, the channel list you approved, one line for each forget, and every outreach send, hold, cancel and decision. The log is append-only: the database refuses updates and deletes on that table.
 It is a record for you, kept in the same file. It is not sent anywhere.
 Each estimate on new data adds one `backtest` event, holding counts and scores only: no names, values or quotes.
 
