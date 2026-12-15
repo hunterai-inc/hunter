@@ -119,3 +119,33 @@ def test_a_domain_check_older_than_thirty_days_must_be_run_again(con):
 
 def test_the_checklist_says_it_is_not_legal_advice():
     assert len(setup.CHECKLIST) >= 5 and "not legal advice" in setup.NOT_ADVICE
+
+
+async def test_a_failed_re_sign_in_with_another_client_keeps_the_working_sign_in(con, tmp_path):
+    s = save_settings(con)
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    a.write_text(json.dumps({"installed": {"client_id": "client-a", "client_secret": "sa"}}))
+    b.write_text(json.dumps({"installed": {"client_id": "client-b", "client_secret": "sb"}}))
+
+    def good(client_id, client_secret, *, save, expected_address):
+        save({"refresh_token": "r-a"})
+        return True
+
+    assert (await setup.connect_gmail(con, str(a), auth=good))["connected"]
+    out = await setup.connect_gmail(con, str(b), auth=lambda *a, **k: False)
+    assert not out["connected"]
+    assert keychain.gmail_client()["client_id"] == "client-a"
+    assert keychain.Tokens("sam@owner.example").load() == {"refresh_token": "r-a"}
+    assert setup.connected(s)
+
+
+async def test_the_sign_in_s_progress_lines_go_to_stderr_not_the_protocol_stream(con, tmp_path, capsys):
+    save_settings(con)
+
+    def chatty(client_id, client_secret, *, save, expected_address):
+        print("progress line")
+        return True
+
+    await setup.connect_gmail(con, client_file(tmp_path), auth=chatty)
+    captured = capsys.readouterr()
+    assert "progress line" not in captured.out and "progress line" in captured.err

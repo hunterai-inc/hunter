@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,10 +53,16 @@ async def connect_gmail(con, client_file: str, *, auth=None) -> dict:
     """Run Sellbird's Google sign-in in the browser. The token goes to the keychain, never to a file."""
     s = _need_settings(con)
     client = _client(client_file)
-    keychain.put("gmail-client", json.dumps(client))
     tokens = keychain.Tokens(s["address"])
-    ok = await asyncio.to_thread(auth or sb.run_auth_flow, client["client_id"], client["client_secret"],
-                                 save=tokens.save, expected_address=s["address"])
+    flow = auth or sb.run_auth_flow
+
+    def run():
+        with contextlib.redirect_stdout(sys.stderr):  # Sellbird prints progress; stdout carries the protocol
+            return flow(client["client_id"], client["client_secret"], save=tokens.save, expected_address=s["address"])
+
+    ok = await asyncio.to_thread(run)
+    if ok:
+        keychain.put("gmail-client", json.dumps(client))
     log(con, "gmail_connected" if ok else "gmail_not_connected", "chat", address=s["address"])
     con.commit()
     if not ok:
