@@ -78,8 +78,9 @@ reply. A reply, bounce or opt-out has already cancelled that person's follow-ups
   winner.
 - Change one thing at a time: the segments or the angles. Preview `save_plan`; Hunter refuses a
   version that changes both. A new offer is a new plan (`new_plan: true`).
-- An arm the guardrail paused stays paused until a new version sets it live; its preview says the
-  rule fired.
+- An arm the guardrail paused cannot go live again while its counts still break the rule; Hunter
+  refuses that version. Offer a new segment or angle, which makes a new arm, or a new plan. An arm
+  whose counts do not break the rule can go live in a new version; its preview says the rule fired.
 - "Stop the plan": preview `retire_plan`. Outreach goes back to one target.
 - After a new plan version, call `outreach_draft_context` for a company before previewing
   `approve_emails`; the batch preview cannot be shown until then.
