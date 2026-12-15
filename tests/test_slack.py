@@ -170,3 +170,78 @@ def test_a_long_thread_is_cut_at_300_messages_and_one_long_message_at_30000_char
     ingest.import_records(slack, "slack_message", [msg("x" * 31000, 0, channel="deals", channel_id="C03")], "slack")
     long = [r for r in thread_rows(slack) if r["source_id"].startswith("C03")][0]
     assert long["text"].endswith("x [cut]") and len(long["text"]) == len("[person 1] ") + 30000 + len(" [cut]")
+
+
+def links(con, thread_id):
+    rows = con.execute("SELECT l.type, o.name FROM link l JOIN object o ON o.id=l.to_id JOIN object i ON i.id=l.from_id"
+                       " JOIN source_record s ON s.id=json_extract(i.prop_source, '$.file')"
+                       " WHERE s.kind='slack_thread' AND s.source_id=? ORDER BY l.type, o.name", (thread_id,))
+    return [tuple(r) for r in rows]
+
+
+ALONE = "C02/day/2026-01-05"
+
+
+def test_the_channel_s_named_account_links_its_threads(crm):
+    approve(crm, [{"name": "ops-shared", "account": "Northwind"}])
+    out = ingest.import_records(crm, "slack_message", [msg("Anyone around?", 0, channel="ops-shared", channel_id="C02")], "slack")
+    assert out["linked"] == 1 and links(crm, ALONE) == [("interaction_account", "Northwind")]
+
+
+def test_the_channel_s_named_deal_links_the_deal_and_its_account(crm):
+    approve(crm, [{"name": "ops-shared", "deal": "Northwind rollout"}])
+    ingest.import_records(crm, "slack_message", [msg("Anyone around?", 0, channel="ops-shared", channel_id="C02")], "slack")
+    assert links(crm, ALONE) == [("interaction_account", "Northwind"), ("interaction_deal", "Northwind rollout")]
+
+
+def test_buyer_side_authors_of_one_account_link_the_thread(slack):
+    out = ingest.import_records(slack, "slack_message", [msg("Pricing question for you.", 0, "kim@blueharbor.example", channel="deals",
+                                                             channel_id="C02")], "slack")
+    assert out["linked"] == 1 and links(slack, ALONE) == [("interaction_account", "Blue Harbor")]
+
+
+def test_the_channel_name_links_by_whole_words_only(crm):
+    approve(crm, ["ext-northwind", "northwinds"])
+    ingest.import_records(crm, "slack_message", [msg("Status update.", 0), msg("Status update.", 0, channel="northwinds",
+                                                                                 channel_id="C02")], "slack")
+    assert links(crm, "C01/day/2026-01-05") == [("interaction_account", "Northwind")]
+    assert links(crm, ALONE) == []
+
+
+def test_a_full_domain_in_the_text_links_but_a_company_name_does_not(slack):
+    ingest.import_records(slack, "slack_message", [
+        msg("Sent the quote to ops@blueharbor.example this morning.", 0, channel="deals", channel_id="C02"),
+        msg("Blue Harbor asked about pricing.", 0, channel="deals", channel_id="C03")], "slack")
+    assert links(slack, ALONE) == [("interaction_account", "Blue Harbor")]
+    assert links(slack, "C03/day/2026-01-05") == []
+
+
+def test_a_channel_named_after_the_owner_s_own_company_never_links_to_it(slack):
+    approve(slack, ["lanternfly-ops"])
+    out = ingest.import_records(slack, "slack_message", [msg("Standup notes.", 0, "sam@lanternfly.example", channel="lanternfly-ops",
+                                                             channel_id="C02")], "slack")
+    assert out["unlinked"] == 1 and links(slack, ALONE) == []
+
+
+def test_two_matches_leave_the_thread_unlinked_and_counted_as_ambiguous(slack):
+    out = ingest.import_records(slack, "slack_message", [
+        msg("Joint call next week?", 0, "lee@northwind.example", channel="deals", channel_id="C02", thread=0),
+        msg("Works for us.", 60, "kim@blueharbor.example", channel="deals", channel_id="C02", thread=0)], "slack")
+    assert (out["linked"], out["ambiguous"], out["unlinked"]) == (0, 1, 0)
+    assert links(slack, f"C02/{DAY}.000100") == []
+
+
+def test_slack_never_creates_an_account_contact_or_deal_and_links_known_contacts(slack):
+    before = slack.execute("SELECT type, COUNT(*) FROM object WHERE type != 'interaction' GROUP BY type").fetchall()
+    ingest.import_records(slack, "slack_message", THREAD + [msg("From a stranger.", 300, "x@unknown-co.example", thread=0)], "slack")
+    after = slack.execute("SELECT type, COUNT(*) FROM object WHERE type != 'interaction' GROUP BY type").fetchall()
+    assert [tuple(r) for r in before] == [tuple(r) for r in after]
+    assert ("interaction_contact", "Dana Reyes") in links(slack, f"C01/{DAY}.000100")
+
+
+def test_a_thread_imported_before_its_account_links_when_imported_again(con):
+    approve(con, ["ext-harbor"], team_domains=())
+    record = msg("See you at the depot.", 0, "kim@harbor.example", channel="ext-harbor", channel_id="C02")
+    assert ingest.import_records(con, "slack_message", [record], "slack")["unlinked"] == 1
+    ingest.import_rows(con, "account", [{"_id": "h", "name": "Harbor", "domain": "harbor.example"}], "hubspot")
+    assert ingest.import_records(con, "slack_message", [record], "slack")["linked"] == 1

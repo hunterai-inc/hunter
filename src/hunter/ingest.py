@@ -798,8 +798,8 @@ def slack_day(ts: str) -> str:
 
 
 def slack_counts() -> dict:
-    return {"messages": 0, "threads": 0, "new_or_changed": 0, "threads_cut": 0, "buyer_messages": 0,
-            "skipped_no_ts": 0, "skipped_other": 0, "before_since": 0, "refused_channel": {}}
+    return {"messages": 0, "threads": 0, "new_or_changed": 0, "linked": 0, "unlinked": 0, "ambiguous": 0, "threads_cut": 0,
+            "buyer_messages": 0, "skipped_no_ts": 0, "skipped_other": 0, "before_since": 0, "refused_channel": {}}
 
 
 def _speaker(con, email: str | None, team: set[str], numbers: dict, key: str, offset: int) -> tuple[str, str]:
@@ -854,6 +854,60 @@ def _put_thread(con, channel: dict, team: set[str], thread_id: str, batch: list[
     return {"interaction": interaction, "src_id": src_id, "changed": changed, "cut": cut, "messages": messages}
 
 
+def _whole_word(needle: str, haystack: str, inner: str = "a-z0-9") -> bool:
+    return bool(needle) and re.search(rf"(?<![{inner}]){re.escape(needle)}(?![{inner}])", haystack) is not None
+
+
+def _one(found: set) -> tuple[int | None, bool]:
+    """(the match, whether the step found more than one). A step with no match lets the next one try."""
+    return (next(iter(found)), False) if len(found) == 1 else (None, len(found) > 1)
+
+
+def _link_thread(con, channel: dict, team: set[str], thread: dict, batch: list[dict]) -> str:
+    """Link a thread to an account or deal Hunter already holds, by the four rules in order.
+
+    1. the channel's own account and deal, as the owner approved them; 2. the buyer-side authors' domains, if
+    they all belong to one account; 3. an account's domain without its last part, or its normalised name, as
+    whole words in the channel name; 4. an account's domain written in full in the text. The first step that
+    finds exactly one wins; one that finds more stops the search. Never creates an account, contact or deal.
+    Returns linked, unlinked or ambiguous.
+    """
+    interaction, src_id, messages = thread["interaction"], thread["src_id"], thread["messages"]
+    for email in {(m.get("author_email") or "").strip().lower() for m in batch} - {""}:
+        contact = con.execute("SELECT id FROM object WHERE type='contact' AND key=?", (email,)).fetchone()
+        if contact and email.rpartition("@")[2] not in team:
+            add_link(con, "interaction_contact", interaction, contact["id"], src_id)
+    accounts = []
+    for r in con.execute("SELECT id, name, props FROM object WHERE type='account' ORDER BY id"):
+        domain = json.loads(r["props"]).get("domain") or ""
+        if domain not in team:
+            accounts.append((r["id"], r["name"], domain))
+    deal = find_deal(con, "slack", channel["deal"])[0] if channel.get("deal") else None
+    account = named_account(con, channel["account"]) if channel.get("account") else None
+    if deal and not account:
+        row = con.execute("SELECT to_id FROM link WHERE type='deal_account' AND from_id=?", (deal,)).fetchone()
+        account = row["to_id"] if row else None
+    ambiguous = False
+    if not (deal or account):
+        domains = {m["speaker"].split()[-1] for m in messages if m["side"] == "buyer"}
+        account, ambiguous = _one({a for a, _, d in accounts if d and d in domains})
+    if not (deal or account or ambiguous):
+        words = re.sub(r"[-_.]+", "_", channel["name"])
+        account, ambiguous = _one({a for a, name, d in accounts
+                                   if _whole_word(re.sub(r"[-_.]+", "_", d.rpartition(".")[0]), words) or _whole_word(norm_name(name), words)})
+    if not (deal or account or ambiguous):
+        text = "\n".join(m["text"] for m in messages).lower()
+        account, ambiguous = _one({a for a, _, d in accounts if d and _whole_word(d, text, "a-z0-9.-")})
+    if not (deal or account):
+        return "ambiguous" if ambiguous else "unlinked"
+    for link_type, target in (("interaction_deal", deal), ("interaction_account", account)):
+        if target:
+            con.execute("DELETE FROM link WHERE type=? AND from_id=? AND to_id!=?", (link_type, interaction, target))
+            add_link(con, link_type, interaction, target, src_id)
+    con.execute("UPDATE OR IGNORE fact SET object_id=? WHERE source_record_id=?", (deal or account, src_id))
+    return "linked"
+
+
 def store_slack(con, approved: dict, messages: list[dict], counts: dict) -> None:
     """Group checked messages into threads (a thread with its replies; else one channel's day) and store them."""
     channels = {c["name"]: c for c in approved["channels"]}
@@ -865,8 +919,11 @@ def store_slack(con, approved: dict, messages: list[dict], counts: dict) -> None
             continue
         thread = m.get("thread_ts") if SLACK_TS.match(m.get("thread_ts") or "") else None
         threads.setdefault(f"{m['channel_id']}/{thread}" if thread else f"{m['channel_id']}/day/{slack_day(m['ts'])}", []).append(m)
+    team = set(approved["team_domains"])
     for thread_id, batch in threads.items():
-        stored = _put_thread(con, channels[batch[0]["channel"]], set(approved["team_domains"]), thread_id, batch)
+        channel = channels[batch[0]["channel"]]
+        stored = _put_thread(con, channel, team, thread_id, batch)
+        counts[_link_thread(con, channel, team, stored, batch)] += 1
         counts["messages"] += len(batch)
         counts["threads"] += 1
         counts["new_or_changed"] += stored["changed"]
