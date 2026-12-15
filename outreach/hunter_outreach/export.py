@@ -93,15 +93,15 @@ def _why_not(con, s: dict, lead: dict, person: dict, stops: dict, include: set[s
         return "the address is on your do-not-contact list"
     if sb.do_not_contact_match(email, stops["suppressed"]):
         return "the address is on do-not-contact in the outreach records"
-    stopped = sendcheck.stop_reason(con, email)
+    stopped = sendcheck.stop_reason(con, email, stops["read"])
     if stopped:
         return stopped[0].lower() + stopped[1:]
     if str(person.get("email") or "").strip().lower() != email:  # check 2's hold: the drafts' address is not the person's
         return "the address no longer matches the person's"
     if person["id"] in stops["emailed"]:
         return "Hunter already emailed this person"
-    replied = stops["replied"].get(email)
-    if replied and email not in include:
+    replied = stops["replied"].get(sendcheck.canonical(email))
+    if replied and sendcheck.canonical(email) not in include:
         return (f"they replied in {platforms.TOOL_NAMES[replied['source']]}'s results ({replied['campaign']}); name them "
                 "in include to export them anyway")
     if any(s["opt_out_line"] not in e["body"] or s["postal_address"] not in e["body"] for e in lead["emails"]):
@@ -130,8 +130,9 @@ def select(con, v: dict, include=()) -> tuple[list[dict], list[dict]]:
         "c.domain FROM prospects p LEFT JOIN companies c ON c.id=p.company_id")}
     stops = {"suppressed": [r["value"] for r in sb.rows("SELECT value FROM suppressions")],
              "emailed": {r["prospect_id"] for r in rows if r["status"] in ("approved", "sending", "sent", "failed")},
-             "replied": {h["email"]: h for h in platforms.history(con) if h["replied"]}}
-    named = {str(e).strip().lower() for e in include or ()}
+             "replied": {sendcheck.canonical(h["email"]): h for h in platforms.history(con) if h["replied"]},
+             "read": sendcheck.stops(con)}  # imported and exported stops, read once for every lead
+    named = {sendcheck.canonical(e) for e in include or ()}  # replies and names are compared in canonical form
     leads, left = [], []
     for campaign, items in sorted(waiting.items()):
         person = persons.get(items[0]["prospect_id"], {"id": items[0]["prospect_id"]})

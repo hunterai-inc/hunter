@@ -516,3 +516,16 @@ def test_the_do_not_contact_file_is_proper_csv_whatever_a_value_holds():
     assert list(csv.reader(io.StringIO(text))) == [["email_or_domain"], *[[v] for v in values[:2]], ["'=cmd@x.example"],
                                                     ["plain.example"]]
     assert quoted == ["=cmd@x.example"]
+
+
+@pytest.mark.parametrize("written", ["ana+spring@haulier1.example", "Ana@WWW.Haulier1.example", "ana@haulier1.example."])
+async def test_a_reply_imported_under_another_form_of_the_address_leaves_the_lead_out(con, tmp_path, written):
+    await approved_plan(con)
+    await planned_draft(con, 1)
+    path = tmp_path / "results.csv"
+    path.write_text(f"email,campaign,status,sent_date\n{written},Spring,interested,2026-10-01\n")
+    platforms.import_outbound(con, path, "generic")
+    leads, left = export.select(con, plan.current(con))
+    assert leads == [] and left[0]["reason"].startswith("they replied in another tool's results")
+    leads, left = export.select(con, plan.current(con), include=["ANA+x@haulier1.example"])
+    assert [l["email"] for l in leads] == ["ana@haulier1.example"] and left == []

@@ -135,6 +135,9 @@ still change behaviour.
 - The do-not-contact file an export writes is proper CSV, so a value holding a comma or a quote
   stays one value. An import's email cell holding several addresses, separated by commas or
   semicolons, puts each of them on do-not-contact when the row shows a stop.
+- A reply in imported results is matched in the same canonical form, as are the addresses named in
+  `include`, so a reply under `ana+spring@www.example.com` leaves out `ana@example.com` from approvals
+  and exports.
 - A Slack message's text keeps no Slack user id or email address: a mention becomes the author's
   speaker label in the thread or "@someone", an address becomes its domain, and a channel reference
   becomes `#name`.

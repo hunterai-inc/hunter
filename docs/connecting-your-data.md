@@ -441,7 +441,8 @@ addresses, separated by commas or semicolons, stops each of them. An address
 is matched however it is written: both the stop and the address an email goes to are read in one
 form, lowercase with the +tag dropped, trailing dots and a leading `www.` taken off the domain, and
 an international domain in its ASCII form. So `name+tag@www.company.com` stops `name@company.com`,
-and `name@bücher.example` stops `name@xn--bcher-kva.example`. See [Privacy and data](privacy-and-data.md#other-tools-exports-and-inbound-leads).
+and `name@bücher.example` stops `name@xn--bcher-kva.example`. A reply found in an import is matched
+the same way when approvals and exports leave out people who replied. See [Privacy and data](privacy-and-data.md#other-tools-exports-and-inbound-leads).
 
 Imported history shows apart: reports and patterns say how many deals each source gave, and
 `hunter_find_patterns` and `hunter_win_loss` take a `source` filter. Drafts, plan proposals (the find

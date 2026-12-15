@@ -155,14 +155,16 @@ def left_out(con, rows: list[dict], include=()) -> tuple[list[dict], list[dict]]
     owner named their address in include."""
     from . import sendcheck
 
-    named = {str(e).strip().lower() for e in include or ()}
-    replied = {h["email"]: h for h in platforms.history(con) if h["replied"]}
+    named = {sendcheck.canonical(e) for e in include or ()}  # replies and names are compared in canonical form
+    replied = {sendcheck.canonical(h["email"]): h for h in platforms.history(con) if h["replied"]}
+    read = sendcheck.stops(con)
     keep, left = [], {}
     for r in rows:
         email = str(r["to_email"]).strip().lower()
-        why = sendcheck.stop_reason(con, email)
-        if not why and email in replied and email not in named:
-            h = replied[email]
+        why = sendcheck.stop_reason(con, email, read)
+        plain = sendcheck.canonical(email)
+        if not why and plain in replied and plain not in named:
+            h = replied[plain]
             why = (f"They replied in {platforms.TOOL_NAMES[h['source']]}'s results ({h['campaign']}). Name them in "
                    "include to approve these emails anyway")
         if why:

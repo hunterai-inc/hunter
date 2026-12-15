@@ -136,3 +136,17 @@ async def test_a_left_out_person_is_never_approved_even_when_others_are(con, tmp
     shown = batch.preview(con)
     assert shown["left_out"] == [{"to": "ana@lakeview.example", "reason": "The address opted out in another tool's results"}]
     assert {e["to"] for e in shown["emails"]}.isdisjoint({"ana@lakeview.example"}) and shown["emails"]
+
+
+@pytest.mark.parametrize("written", ["ana+spring@lakeview.example", "Ana@WWW.Lakeview.example", "ana@lakeview.example."])
+async def test_a_reply_imported_under_another_form_of_the_address_still_leaves_the_person_out(con, tmp_path, written):
+    from hunter import platforms
+
+    _, ids = await drafted(con)
+    path = tmp_path / "results.csv"
+    path.write_text(f"email,campaign,status,sent_date\n{written},Spring,interested,2026-10-01\n")
+    platforms.import_outbound(con, path, "generic")
+    with pytest.raises(ValueError, match="replied in another tool's results"):
+        batch.preview(con)
+    shown = batch.preview(con, include=["ana+x@lakeview.example"])
+    assert [e["id"] for e in shown["emails"]] == ids
