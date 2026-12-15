@@ -168,3 +168,23 @@ async def think(prompt: str) -> dict:
         else:
             answers.append({"slug": slug, "answer": "unclear", "reason": "not on the pages"})
     return {"answers": answers}
+
+
+def connect(address="sam@owner.example"):
+    """Gmail connected, as the sign-in would leave it: the client and the token in the keychain."""
+    import json
+
+    from hunter_outreach import keychain
+
+    keychain.put("gmail-client", json.dumps({"client_id": "cid", "client_secret": "csecret"}))
+    keychain.Tokens(address).save({"refresh_token": "r1"})
+
+
+def domain_checked(con, domain="owner.example", ready=True, ts=None):
+    import json
+
+    from hunter.store import now
+
+    con.execute("INSERT INTO event(ts, type, actor, payload) VALUES (?, 'domain_checked', 'test', ?)",
+                (ts or now(), json.dumps({"domain": domain, "ready": ready, "results": []})))
+    con.commit()
