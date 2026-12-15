@@ -366,7 +366,8 @@ Also returns `results` (reply rates for each check's yes against its no, and for
 the person released against leads that passed, each with a label), `suggestions` (changes
 Hunter proposes to the checks), `pattern_candidates` (winning patterns that could become
 checks), `need_set` (the active need signals and the level that holds email) and `need_results`
-(interested-reply rates by need tier, and for each signal seen against not seen, each with a label).
+(interested-reply rates by need tier, and for each signal seen against not seen, each with a label;
+counted per emailed company, not per person).
 
 A row reference that is malformed is refused with a sentence saying what is wrong: an unknown
 fit, `released` that is not yes or no, a check without an answer or an answer without a check,

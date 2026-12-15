@@ -17,8 +17,8 @@ still change behaviour.
   evidence, No need evidence found, Not checked enough, then Need may already be met.
   `hunter_lead` shows each signal's quote and page, or the pages read. An optional `min_tier`
   (`some` or `strong`) holds email below it, with the reason. Drafts may quote the evidence and
-  never mention a sign not seen. `hunter_leads` gives interested-reply rates by tier and by signal.
-  No tool was added. See [Need ranking](docs/need-ranking.md).
+  never mention a sign not seen. `hunter_leads` gives interested-reply rates by tier and by signal,
+  counted per emailed company, not per person. No tool was added. See [Need ranking](docs/need-ranking.md).
 
 ### Fixed (the live end-to-end run of 2026-12-15)
 

@@ -225,7 +225,31 @@ def test_results_are_empty_without_a_need_set(con):
     assert needs.results(con) == {"decided": 0, "by_tier": [], "by_signal": [], "note": needs.RESULTS_NOTE}
 
 
-def test_reply_rates_by_tier_and_by_signal_carry_counts_and_labels(con):
+def test_reply_rates_by_tier_and_by_signal_count_companies_and_carry_labels(con):
+    needs.save_set(con, NEEDS, "x", "test")
+    con.commit()
+    for i in range(8):  # two people at each company: a company is yes when anyone there replied interested
+        strong = company(con, f"s{i}", [("voicemail_language", "evidenced"), ("call_to_book", "evidenced")])
+        emailed(con, strong, f"s{i}a", i < 7)
+        emailed(con, strong, f"s{i}b", False)
+        none = company(con, f"n{i}", [(s["slug"], "not_found") for s in NEEDS])
+        emailed(con, none, f"n{i}a", i < 1)
+        emailed(con, none, f"n{i}b", False)
+    con.commit()
+    out = needs.results(con)
+    tiers = {t["key"]: t for t in out["by_tier"]}
+    assert out["decided"] == 16 and list(tiers) == list(needs.TIERS)
+    assert tiers["strong"]["title"] == "Strong need evidence"
+    assert tiers["strong"]["this"] == {"decided": 8, "interested": 7, "rate": 0.875}
+    assert tiers["strong"]["the rest"] == {"decided": 8, "interested": 1, "rate": 0.125}
+    assert tiers["strong"]["label"] == "strong" and tiers["some"]["label"] == "insufficient data"
+    voice = next(s for s in out["by_signal"] if s["key"] == "voicemail_language")
+    assert voice["seen"] == {"decided": 8, "interested": 7, "rate": 0.875} and voice["not seen"]["decided"] == 8
+    met = next(s for s in out["by_signal"] if s["key"] == "answering_service")
+    assert met["seen"]["decided"] == 0 and met["label"] == "insufficient data"
+
+
+def test_many_people_at_one_company_count_as_one_company(con):
     needs.save_set(con, NEEDS, "x", "test")
     con.commit()
     strong = company(con, "c1", [("voicemail_language", "evidenced"), ("call_to_book", "evidenced")])
@@ -236,23 +260,53 @@ def test_reply_rates_by_tier_and_by_signal_carry_counts_and_labels(con):
     con.commit()
     out = needs.results(con)
     tiers = {t["key"]: t for t in out["by_tier"]}
-    assert out["decided"] == 20 and list(tiers) == list(needs.TIERS)
-    assert tiers["strong"]["title"] == "Strong need evidence"
-    assert tiers["strong"]["this"] == {"decided": 10, "interested": 8, "rate": 0.8}
-    assert tiers["strong"]["the rest"] == {"decided": 10, "interested": 1, "rate": 0.1}
-    assert tiers["strong"]["label"] == "strong" and tiers["some"]["label"] == "insufficient data"
-    voice = next(s for s in out["by_signal"] if s["key"] == "voicemail_language")
-    assert voice["seen"] == {"decided": 10, "interested": 8, "rate": 0.8} and voice["not seen"]["decided"] == 10
-    met = next(s for s in out["by_signal"] if s["key"] == "answering_service")
-    assert met["seen"]["decided"] == 0 and met["label"] == "insufficient data"
+    assert out["decided"] == 2
+    assert tiers["strong"]["this"] == {"decided": 1, "interested": 1, "rate": None}
+    assert tiers["strong"]["the rest"] == {"decided": 1, "interested": 1, "rate": None}  # one of ten said yes
+    assert tiers["strong"]["label"] == "insufficient data" and tiers["strong"]["p_value"] is None
 
 
-def test_a_few_people_get_counts_but_no_rate(con):
+def test_a_company_found_met_counts_on_the_seen_side_of_its_met_signal(con):
+    needs.save_set(con, NEEDS, "x", "test")
+    con.commit()
+    met = company(con, "c1", [("answering_service", "evidenced"), ("voicemail_language", "evidenced")])
+    other = company(con, "c2", [(s["slug"], "not_found") for s in NEEDS])
+    emailed(con, met, "m1", True)
+    emailed(con, other, "o1", False)
+    con.commit()
+    out = needs.results(con)
+    answering = next(s for s in out["by_signal"] if s["key"] == "answering_service")
+    assert answering["seen"] == {"decided": 1, "interested": 1, "rate": None}
+    assert answering["not seen"] == {"decided": 1, "interested": 0, "rate": None}
+    assert next(t for t in out["by_tier"] if t["key"] == "met")["this"]["decided"] == 1
+
+
+def test_undecided_people_and_people_with_no_company_are_left_out(con):
     needs.save_set(con, NEEDS, "x", "test")
     con.commit()
     account = company(con, "c1", [("voicemail_language", "evidenced")])
-    emailed(con, account, "p1", True)
-    emailed(con, account, "p2", False)
+    emailed(con, account, "p1", False)
+    # a reply not sorted yet keeps p2's answer open
+    event(con, "2026-01-04T10:00:00Z", "person_found", target=f"account:{account}", prospect="p2", sendable=True)
+    event(con, "2026-01-05T10:00:00Z", "outreach_sent", target="outbox:p2-1", step=1, prospect="p2")
+    event(con, "2026-01-07T11:00:00Z", "outreach_reply", target="prospect:p2", conversation="c-p2")
+    # p3 was emailed with no company on record, and replied interested
+    event(con, "2026-01-05T10:00:00Z", "outreach_sent", target="outbox:p3-1", step=1, prospect="p3")
+    event(con, "2026-01-07T11:00:00Z", "outreach_reply", target="prospect:p3", conversation="c-p3")
+    event(con, "2026-01-07T12:00:00Z", "reply_sorted", target="prospect:p3", conversation="c-p3", sort="interested",
+          quote="a quote from the reply")
+    con.commit()
+    out = needs.results(con)
+    some = next(t for t in out["by_tier"] if t["key"] == "some")
+    assert out["decided"] == 1 and some["this"] == {"decided": 1, "interested": 0, "rate": None}
+
+
+def test_a_few_companies_get_counts_but_no_rate(con):
+    needs.save_set(con, NEEDS, "x", "test")
+    con.commit()
+    for cid, interested in (("c1", True), ("c2", False)):
+        account = company(con, cid, [("voicemail_language", "evidenced")])
+        emailed(con, account, f"{cid}-p", interested)
     con.commit()
     some = next(t for t in needs.results(con)["by_tier"] if t["key"] == "some")
     assert some["this"] == {"decided": 2, "interested": 1, "rate": None} and some["label"] == "insufficient data"

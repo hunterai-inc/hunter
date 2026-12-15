@@ -33,10 +33,11 @@ OFF_SITE = "page not on this company's own site"
 REJECTED = "its quote was rejected"
 ALLOWED = {"any": TIERS, "some": ("strong", "some"), "strong": ("strong",)}
 NOT_YET = "not checked against these signals yet"
-RESULTS_NOTE = ("Each person emailed from Hunter counts once their answer is decided: yes when their reply is sorted "
-                "interested; no when it is sorted not now or no, when they opt out, or 14 days after the last email "
-                "with no answer. Tiers are today's, not those at the time of sending. A difference in reply rates is "
-                "not a cause.")
+RESULTS_NOTE = ("Each company emailed from Hunter counts once, when at least one person there has a decided answer: "
+                "yes when anyone there replied and the reply was sorted interested; no otherwise. A person's answer is "
+                "no when their reply is sorted not now or no, when they opt out, or 14 days after the last email with "
+                "no answer. People whose answer is still open, or who are not linked to a company, are left out. "
+                "Tiers are today's, not those at the time of sending. A difference in reply rates is not a cause.")
 
 
 def _text(signal: dict, key: str) -> str:
@@ -284,15 +285,25 @@ def _compare(key: str, title: str, first: tuple, second: tuple) -> dict:
     return out
 
 
+def decided_companies(units) -> dict[int, bool]:
+    """One outcome per company from people's decided answers: yes when anyone there said yes. A company is decided
+    once any of its people is; undecided people and people with no company are left out."""
+    out: dict[int, bool] = {}
+    for u in units:
+        if u.outcome is not None and u.account is not None:
+            out[u.account] = out.get(u.account, False) or u.outcome == 1
+    return out
+
+
 def results(con) -> dict:
-    """Interested-reply rates by need tier, and for each signal seen against not seen, for people whose answer is
-    decided, with analyze's labels and minimums."""
+    """Interested-reply rates by need tier, and for each signal seen against not seen, for emailed companies whose
+    answer is decided (one outcome per company, see RESULTS_NOTE), with analyze's labels and minimums."""
     current = active_set(con)
     if not current:
         return {"decided": 0, "by_tier": [], "by_signal": [], "note": RESULTS_NOTE}
     units, _ = predict.prospect_units(con, predict.today())
-    decided = [(u.account, u.outcome == 1) for u in units if u.outcome is not None and u.account is not None]
-    got = {a: findings(con, a, current) for a in {a for a, _ in decided}}
+    decided = sorted(decided_companies(units).items())
+    got = {a: findings(con, a, current) for a, _ in decided}
     tiers = {a: score(current, got[a])["tier"] for a in got}
 
     def seen(account: int, signal: dict) -> bool:
