@@ -12,7 +12,7 @@ from datetime import datetime
 from hunter import analyze, checks
 from hunter.store import log
 
-from . import login, sb, settings, setup, target
+from . import allocate, login, plan, sb, settings, setup, target
 
 
 def _count(con, type_: str) -> int:
@@ -55,7 +55,8 @@ async def status(con) -> dict:
     held = Counter(decisions[f"outbox:{i['id']}"]["details"]["reason"] for i in items
                    if i["status"] == "approved" and decisions.get(f"outbox:{i['id']}", {}).get("action") == "hold_email")
     ready = {"settings": bool(s), "gmail": setup.connected(s), "domain": bool(s) and setup.domain_ready(con, s)[0],
-             "target": target.current(con) is not None, "checks": checks.active_set(con) is not None,
+             "target": target.current(con) is not None or plan.current(con) is not None,
+             "checks": checks.active_set(con) is not None,
              "sender_started": login.installed()}
     return {
         "setup": ready, "paused": await st.get_setting("sending_paused") or None,
@@ -123,7 +124,53 @@ def measures(con) -> dict:
     return {"contacted": len(firsts), "replied": sum(f["prospect"] in replied for f in firsts),
             "opted_out": sum(f["prospect"] in opted for f in firsts),
             "interested": sum(f["prospect"] in interested for f in firsts),
-            "by_angle": _by(by_angle), "by_source": _by(by_source), "by_check": checks.results(con)["checks"]}
+            "by_angle": _by(by_angle), "by_source": _by(by_source), "by_check": checks.results(con)["checks"],
+            "plans": plans(con)}
+
+
+def plans(con) -> dict:
+    """Plan versions and arms tried, and each arm of the latest version with its counts and label."""
+    versions = plan.approved_versions(con)
+    tried = {a["id"] for v in versions for a in v["arms"]}
+    if not versions:
+        return {"versions": 0, "arms": 0, "by_arm": [], "caveat": plan.CAVEAT}
+    latest = plan.current(con) or versions[-1]
+    got = plan.counts(con, latest)
+    marks = plan.labels(got)
+    return {"versions": len(versions), "arms": len(tried), "plan_version": f"{latest['plan']}.{latest['version']}",
+            "by_arm": [{"arm": a["id"], "name": plan.arm_name(latest, a), "status": a["status"], **got[a["id"]],
+                        "label": marks[a["id"]]} for a in plan.arms(con, latest)],
+            "caveat": plan.CAVEAT}
+
+
+def _plan_counts(con) -> dict:
+    """For the trial, counts only: plan versions, arms, allocations re-run from their seeds, quotes checked again."""
+    versions = plan.approved_versions(con)
+    logged = [json.loads(r[0]) for r in con.execute("SELECT payload FROM event WHERE type='gtm_allocation' ORDER BY id")]
+    matched = sum(allocate.allocate([(a["arm"], a["alpha"], a["beta"]) for a in x["arms"]], x["seed"], x["batch_size"],
+                                    x["floor"]) == {k: x[k] for k in ("chance", "shares", "slots")} for x in logged)
+    checked = found = 0
+    for v in versions:
+        for angle in v["angles"]:
+            for part in ("pain", "proof"):
+                checked += 1
+                found += plan._part(con, "", angle[part], []) is not None
+    return {"plan_versions": len(versions), "arms": len({a["id"] for v in versions for a in v["arms"]}),
+            "allocations": len(logged), "allocations_matched_on_rerun": matched,
+            "plan_quotes": checked, "plan_quotes_found_word_for_word": found}
+
+
+def _wikidata_counts(con) -> dict:
+    current = checks.active_set(con)
+    found = readable = fitting = 0
+    for row in sb.rows("SELECT id FROM companies WHERE source='wikidata'"):
+        found += 1
+        account = checks.account_for_company(con, row["id"])
+        if account and any(p["text"] for p in checks.pages(con, account)):
+            readable += 1
+            fitting += bool(current) and checks.fit(current, checks.answers(con, account, current)) == "fits"
+    return {"wikidata_companies_found": found, "wikidata_companies_readable": readable,
+            "wikidata_companies_fitting": fitting}
 
 
 def _ts(text: str) -> datetime:
@@ -167,7 +214,7 @@ def trial(con) -> dict:
         "people_emailed": len(people), "replied": len(replied), "reply_rate": _rate(len(replied), len(people)),
         "opted_out": len(opted), "opt_out_rate": _rate(len(opted), len(people)),
         "interested": len(interested), "interested_rate": _rate(len(interested), len(people)),
-        "minutes_per_batch": batches, "minutes_per_reply": handled,
+        "minutes_per_batch": batches, "minutes_per_reply": handled, **_plan_counts(con), **_wikidata_counts(con),
     }
 
 

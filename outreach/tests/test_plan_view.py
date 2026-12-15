@@ -1,0 +1,82 @@
+import json
+from datetime import datetime
+
+from conftest import approved_plan, first_sent, plan_inputs, reply_event
+
+from hunter import actions
+from hunter.store import log
+from hunter_outreach import plan, report
+
+SENT = "2026-11-02T15:00:00"
+LATER = datetime(2026, 12, 1, 15, 0)
+
+
+async def test_the_plan_view_shows_each_arm_s_counts_chance_label_guardrail_and_the_caveat(con):
+    _, v = await approved_plan(con)
+    a, b = (arm["id"] for arm in v["arms"])
+    for n in range(6):
+        await first_sent(con, a, f"a{n}", SENT)
+        await first_sent(con, b, f"b{n}", SENT)
+    for n in range(3):
+        reply_event(con, f"a{n}", sort="interested")
+    out = await plan.view(con, now=LATER)
+    rows = {r["arm"]: r for r in out["arms"]}
+    assert (rows[a]["sent"], rows[a]["counted"], rows[a]["interested"], rows[a]["alpha"], rows[a]["beta"]) == (6, 6, 3, 4, 4)
+    assert rows[a]["chance_of_being_best_from_these_counts"] > rows[b]["chance_of_being_best_from_these_counts"]
+    assert rows[a]["next_slots"] > rows[b]["next_slots"] >= 4 and out["split"] == "next"
+    assert {r["label"] for r in out["arms"]} <= {"strong", "preliminary", "no clear difference", "insufficient data"}
+    assert rows[a]["guardrail"] == "ok" and out["caveat"] == plan.CAVEAT
+    text = json.dumps(out)
+    assert "winner" not in text and "proven" not in text and "drives" not in text
+    assert con.execute("SELECT COUNT(*) FROM event WHERE type='gtm_allocation'").fetchone()[0] == 0  # nothing logged
+
+
+async def test_the_view_suggests_retiring_only_past_100_counted_and_under_5_percent(con, monkeypatch):
+    _, v = await approved_plan(con)
+    a, b = (arm["id"] for arm in v["arms"])
+    fake = {a: {"sent": 120, "counted": 100, "interested": 0, "failures": 100, "replied": 0, "opted_out": 0,
+                "bounced": 0, "alpha": 1, "beta": 101},
+            b: {"sent": 120, "counted": 100, "interested": 12, "failures": 88, "replied": 12, "opted_out": 0,
+                "bounced": 0, "alpha": 13, "beta": 89}}
+    monkeypatch.setattr(plan, "counts", lambda con, version, now=None: fake)
+    out = await plan.view(con)
+    assert len(out["suggestions"]) == 1 and "Hunter suggests retiring" in out["suggestions"][0]
+    assert "from these counts" in out["suggestions"][0]
+
+
+async def test_a_paused_arm_is_shown_with_its_rule_and_every_arm_paused_says_what_to_do(con):
+    _, v = await approved_plan(con)
+    for arm in v["arms"]:
+        log(con, "gtm_arm_paused", "hunter", plan=1, version=1, arm=arm["id"], rule="bounces: 1 of 10", sent=10,
+            opted_out=0, bounced=1, cancelled=0)
+    con.commit()
+    out = await plan.view(con)
+    assert {r["guardrail"] for r in out["arms"]} == {"bounces: 1 of 10"} and len(out["suggestions"]) == 2
+    assert out["next"].startswith("Every arm is paused")
+
+
+async def test_retiring_an_arm_the_counts_do_not_show_doing_worse_says_so(con):
+    sources, v = await approved_plan(con)
+    inputs = plan_inputs(sources, v["check_set"])
+    inputs["angles"], inputs["arms"] = inputs["angles"][:1], inputs["arms"][:1]
+    shown = plan.preview(con, inputs)
+    assert "The counts do not show" in shown["will_happen"] and "from these counts" in shown["will_happen"]
+
+
+async def test_the_report_counts_plans_arms_and_re_runs_every_allocation(con):
+    _, v = await approved_plan(con)
+    a = v["arms"][0]["id"]
+    await first_sent(con, a, "a1", SENT)
+    plan.open_allocation(con)
+    measured, trial = report.measures(con), report.trial(con)
+    assert measured["plans"]["versions"] == 1 and measured["plans"]["arms"] == 2
+    assert measured["plans"]["caveat"] == plan.CAVEAT and len(measured["plans"]["by_arm"]) == 2
+    assert (trial["plan_versions"], trial["arms"], trial["allocations"], trial["allocations_matched_on_rerun"]) == (1, 2, 1, 1)
+    assert trial["plan_quotes"] == trial["plan_quotes_found_word_for_word"] == 4
+    assert trial["wikidata_companies_found"] == 0
+    assert not [value for value in trial.values() if isinstance(value, str)]
+
+
+async def test_without_a_plan_the_view_says_how_to_make_one(con):
+    out = await plan.view(con)
+    assert out["plan"] is None and "outreach_read_own_site" in out["next"]

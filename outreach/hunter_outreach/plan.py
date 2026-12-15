@@ -584,6 +584,65 @@ def as_target(version: dict, seg: dict) -> dict:
             "company_size": seg["size_band"], "titles": seg["titles"], "offer": version["offer"]}
 
 
+def next_split(con, version: dict, now: datetime | None = None) -> dict:
+    """The split the next allocation would give, from the counts now and its seed. Nothing is logged."""
+    got = counts(con, version, now)
+    arms_in = [(a["id"], got[a["id"]]["alpha"], got[a["id"]]["beta"]) for a in live(con, version)]
+    if not arms_in:
+        return {"chance": {}, "shares": {}, "slots": {}}
+    seed = int(version["seed"]) + len(allocations(con, version))
+    return allocate.allocate(arms_in, seed, version["batch_size"], version["floor"])
+
+
+def labels(got: dict[str, dict]) -> dict[str, str]:
+    """Each arm against the rest, on interested of counted, with Hunter's usual test and labels."""
+    groups = {arm: [True] * c["interested"] + [False] * c["failures"] for arm, c in got.items()}
+    if len(groups) < 2:
+        return dict.fromkeys(groups, "insufficient data")
+    tests = [checks._compare(arm, arm, ("this", group, ""),
+                             ("the rest", [x for other, g in groups.items() if other != arm for x in g], ""))
+             for arm, group in groups.items()]
+    checks._label(tests)
+    return {t["key"]: t["label"] for t in tests}
+
+
+async def view(con, *, now: datetime | None = None) -> dict:
+    """The plan and how each arm is doing, the open or next split, Hunter's suggestions and the caveat."""
+    await guard(con, now=now)
+    v = current(con)
+    if not v:
+        return {"plan": None, "versions_tried": len(approved_versions(con)), "caveat": CAVEAT,
+                "next": "There is no approved plan. Ask for the owner's website and two or three sentences on who they "
+                        "sell to, save them with outreach_read_own_site, then use outreach_find_options and preview "
+                        "save_plan."}
+    got = counts(con, v, now)
+    is_open = open_allocation(con, create=False)
+    split = is_open or next_split(con, v, now)
+    marks, paused = labels({a["id"]: got[a["id"]] for a in live(con, v)}), pauses(con, v)
+    rows, suggestions = [], []
+    for a in arms(con, v):
+        c, chance = got[a["id"]], split["chance"].get(a["id"])
+        rows.append({"arm": a["id"], "name": arm_name(v, a), "status": a["status"], **c,
+                     "chance_of_being_best_from_these_counts": chance, "label": marks.get(a["id"], "insufficient data"),
+                     "guardrail": paused[a["id"]]["rule"] if a["id"] in paused else "ok",
+                     "next_slots": split["slots"].get(a["id"], 0)})
+        if a["id"] in paused:
+            suggestions.append(f"The guardrail paused {arm_name(v, a)} ({paused[a['id']]['rule']}). Preview a version "
+                               "with a new segment or angle to replace it, or retire_plan.")
+        elif chance is not None and allocate.retire_suggested(c["counted"], chance):
+            suggestions.append(f"Hunter suggests retiring {arm_name(v, a)}: {c['counted']} counted first emails and a "
+                               f"{chance:.0%} chance of being best, from these counts. Preview a version without it.")
+    everything_paused = not live(con, v)
+    return {"plan": {k: v[k] for k in ("plan", "version", "parent", "segments", "offer", "angles", "batch_size",
+                                       "spend_cap", "check_set")},
+            "arms": rows, "split": "open" if is_open else "next", "suggestions": suggestions,
+            "versions_tried": len(approved_versions(con)), "caveat": CAVEAT,
+            "next": ("Every arm is paused: preview a version with a new segment or angle, or retire_plan."
+                     if everything_paused else
+                     "Read each arm's counts with the owner, with the label and the caveat. To change one thing, "
+                     "preview save_plan; to run the next batch, preview find_companies with a segment.")}
+
+
 def _kept_counts(con, version: dict, parent: dict | None) -> dict[str, dict]:
     if not parent:
         return {}
@@ -649,6 +708,12 @@ def _sentence(con, v: dict, parent: dict | None) -> str:
         gone = [a for a in live(con, parent) if a["id"] not in {x["id"] for x in v["arms"] if x["status"] == "live"}]
         if gone:
             parts.append("Approved emails on arms that are no longer live are cancelled before anything else is sent.")
+            got, chance = counts(con, parent), next_split(con, parent)["chance"]
+            for a in gone:
+                c, p = got[a["id"]], chance.get(a["id"], 0.0)
+                if not allocate.retire_suggested(c["counted"], p):
+                    parts.append(f"The counts do not show {arm_name(parent, a)} doing worse: {c['counted']} counted "
+                                 f"first emails and a {p:.0%} chance of being best, from these counts.")
     parts.append(f"Each batch has {v['batch_size']} first emails, and its searches may spend up to "
                  f"${v['spend_cap']:.2f}. Every live arm gets at least {allocate.FLOOR:.0%} of each batch; the split "
                  f"follows interested replies once each person's {REPLY_WINDOW_DAYS}-day reply window closes.")
