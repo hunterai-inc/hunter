@@ -125,7 +125,14 @@ def _finding(con, account_id: int, signal: dict, item: dict | None, saved: dict,
     problem = facts.record_need(con, account_id, signal["slug"], value, quote, page["page_id"], actor)
     if problem:
         return {"state": "not_checked", "reason": checks._refusal(problem)}
-    return {"state": value, "quote": quote, "url": page["url"]}
+    # a row the person reviewed on this page stays as it is, whatever the new quote: report what is stored
+    stored = con.execute(
+        "SELECT quote, status FROM fact WHERE object_id=? AND predicate=? AND value=? AND source_record_id=?",
+        (account_id, f"need:{signal['slug']}", value, page["page_id"]),
+    ).fetchone()
+    if stored and stored["status"] == "rejected":
+        return {"state": "not_checked", "reason": REJECTED}
+    return {"state": value, "quote": stored["quote"] if stored else quote, "url": page["url"]}
 
 
 def _log(con, account_id: int, current: dict, results: dict, actor: str) -> None:

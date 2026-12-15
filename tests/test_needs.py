@@ -136,6 +136,22 @@ def test_a_finding_whose_quote_the_owner_rejected_reads_as_not_checked(con, read
     assert needs.score(current, again)["tier"] == "some"
 
 
+def test_recording_again_reports_what_is_stored_after_a_review(con, ready):
+    needs.record(con, ready, [need("voicemail_language"), need("call_to_book")], "test")
+    found = needs.findings(con, ready, needs.active_set(con))
+    facts.review(con, found["voicemail_language"]["fact_id"], "rejected")
+    facts.review(con, found["call_to_book"]["fact_id"], "confirmed")
+    got = needs.record(con, ready, [
+        {**need("voicemail_language"), "quote": "please leave a message and we will call you back"},
+        {**need("call_to_book"), "quote": "Call us to schedule your visit"},
+    ], "test")  # the same page keeps the reviewed row, whatever the new quote
+    assert got["voicemail_language"] == {"state": "not_checked", "reason": needs.REJECTED}
+    assert got["call_to_book"] == {"state": "evidenced", "quote": NEED_QUOTES["call_to_book"], "url": NEED_URL}
+    shown = needs.findings(con, ready, needs.active_set(con))
+    assert shown["voicemail_language"] == got["voicemail_language"]
+    assert {k: v for k, v in shown["call_to_book"].items() if k != "fact_id"} == got["call_to_book"]
+
+
 def test_findings_belong_to_one_need_set_and_one_website(con, ready):
     needs.record(con, ready, [need("voicemail_language"), need("call_to_book")], "test")
     assert not needs.missing(con, ready, needs.active_set(con))
