@@ -20,6 +20,14 @@ still change behaviour.
   never mention a sign not seen. `hunter_leads` gives interested-reply rates by tier and by signal,
   counted per emailed company, not per person. No tool was added. See [Need ranking](docs/need-ranking.md).
 
+### Changed
+
+- Reply rates per check (`results` in `hunter_leads`, `by_check` in `outreach_report`) count
+  emailed companies, not people: a company replied when anyone emailed there replied, and each
+  side's rows open those companies. Before, ten colleagues at one practice counted as ten tries,
+  so a label could rest on two companies. A check is suggested for dropping after 40 companies
+  emailed, not 40 people.
+
 ### Fixed (the live end-to-end run of 2026-12-15)
 
 - A company's own published address is emailed when no named person has a verified address or

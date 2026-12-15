@@ -505,6 +505,20 @@ def _emailed(con) -> list[tuple[int, bool]]:
     return out
 
 
+def by_company(pairs) -> list[tuple[int, bool]]:
+    """One outcome per company from (account id, yes) pairs: yes when anyone there said yes. A tier or an answer
+    belongs to a company, so colleagues at one company are not separate tries and count once."""
+    out: dict[int, bool] = {}
+    for account, yes in pairs:
+        out[account] = out.get(account, False) or bool(yes)
+    return sorted(out.items())
+
+
+def _emailed_companies(con) -> list[tuple[int, bool]]:
+    """(account id, replied) for every company Sellbird emailed: replied when anyone emailed there replied."""
+    return by_company(_emailed(con))
+
+
 def _side(group: list[bool], rows_ref: str) -> dict:
     n = len(group)
     return {"emailed": n, "replied": sum(group), "reply_rate": round(sum(group) / n, 3) if n >= analyze.MIN_N else None,
@@ -529,11 +543,14 @@ def _label(tests: list[dict]) -> None:
 
 
 def results(con) -> dict:
-    """Reply rates for each check's yes against its no, and for released leads against leads that passed."""
+    """Reply rates for each check's yes against its no, and for released leads against leads that passed.
+
+    Counts companies, not people: `emailed` is the companies Sellbird emailed with a known reply, `replied` those
+    where anyone emailed replied. Each side's `rows` opens those companies."""
     current = active_set(con)
     if not current:
         return {"checks": [], "released_vs_passed": None, "released_failing": []}
-    emailed = _emailed(con)
+    emailed = _emailed_companies(con)
     got = {a: answers(con, a, current) for a in {a for a, _ in emailed}}
     state = {a: lead_state(con, a) for a in got}
 
@@ -541,22 +558,22 @@ def results(con) -> dict:
         return ((got.get(account) or {}).get(slug) or {}).get("answer")
 
     passed = [r for a, r in emailed if state[a] != "released" and fit(current, got[a]) == "fits"]
-    passed_side = ("passed", passed, ref("emailed", fit="fits", released="no"))
+    passed_side = ("passed", passed, ref("emailed_companies", fit="fits", released="no"))
     tests = [
         _compare(c["slug"], c["question"],
-                 ("yes", [r for a, r in emailed if answer(a, c["slug"]) == "yes"], ref("emailed", check=c["slug"], answer="yes")),
-                 ("no", [r for a, r in emailed if answer(a, c["slug"]) == "no"], ref("emailed", check=c["slug"], answer="no")))
+                 ("yes", [r for a, r in emailed if answer(a, c["slug"]) == "yes"], ref("emailed_companies", check=c["slug"], answer="yes")),
+                 ("no", [r for a, r in emailed if answer(a, c["slug"]) == "no"], ref("emailed_companies", check=c["slug"], answer="no")))
         for c in current["checks"]
     ]
     failing = [
         _compare(c["slug"], c["question"],
                  ("released", [r for a, r in emailed if state[a] == "released" and answer(a, c["slug"]) == "no"],
-                  ref("emailed", released="yes", check=c["slug"], answer="no")),
+                  ref("emailed_companies", released="yes", check=c["slug"], answer="no")),
                  passed_side)
         for c in current["checks"] if c["role"] == "must"
     ]
     overall = _compare("released_vs_passed", "Held leads you released, against leads that passed",
-                       ("released", [r for a, r in emailed if state[a] == "released"], ref("emailed", released="yes")),
+                       ("released", [r for a, r in emailed if state[a] == "released"], ref("emailed_companies", released="yes")),
                        passed_side)
     _label(tests)
     _label(failing)
@@ -600,7 +617,7 @@ def suggest_changes(con) -> list[int]:
         n = t["yes"]["emailed"] + t["no"]["emailed"]
         if t["label"] == "no clear difference" and n >= DROP_AFTER:
             made += _suggest(con, current, t["key"], "drop", (
-                f"\"{t['title']}\" made no clear difference to replies across {n} people emailed: "
+                f"\"{t['title']}\" made no clear difference to replies across {n} companies emailed: "
                 f"{t['yes']['replied']} of {t['yes']['emailed']} replied where the answer was yes, "
                 f"{t['no']['replied']} of {t['no']['emailed']} where it was no. Drop it?"))
     for t in out["released_failing"]:

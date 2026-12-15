@@ -205,14 +205,29 @@ def _people_rows(con, filters: dict, replied_only: bool) -> list[dict]:
     for r in rows:
         replied = json.loads(r["props"]).get("replied")
         if r["account"] in accounts and replied in ("yes", "no") and (replied == "yes" or not replied_only):
-            out.append({"deal_id": r["id"], "name": r["name"], "company": accounts[r["account"]]["name"], "replied": replied})
+            out.append({"deal_id": r["id"], "name": r["name"], "account_id": r["account"],
+                        "company": accounts[r["account"]]["name"], "replied": replied})
     return out
+
+
+def _company_rows(con, filters: dict, replied_only: bool) -> list[dict]:
+    """The companies behind _people_rows, one row each: replied when anyone emailed there replied."""
+    out: dict[int, dict] = {}
+    for person in _people_rows(con, filters, False):
+        row = out.setdefault(person["account_id"], {"account_id": person["account_id"], "company": person["company"],
+                                                    "people": 0, "replied": "no"})
+        row["people"] += 1
+        if person["replied"] == "yes":
+            row["replied"] = "yes"
+    return [r for r in out.values() if r["replied"] == "yes" or not replied_only]
 
 
 METRICS = {
     "leads": ("companies", lambda con, f: _lead_rows(con, f)),
     "emailed": ("people emailed", lambda con, f: _people_rows(con, f, False)),
     "replied": ("people who replied", lambda con, f: _people_rows(con, f, True)),
+    "emailed_companies": ("companies emailed", lambda con, f: _company_rows(con, f, False)),
+    "replied_companies": ("companies where someone replied", lambda con, f: _company_rows(con, f, True)),
 }
 
 

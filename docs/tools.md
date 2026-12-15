@@ -363,7 +363,9 @@ The companies outreach found, ranked by fit: `fits` (every must-have is yes), `u
 A company appears once, even when several Sellbird companies share it; `sellbird_companies`
 says how many.
 Also returns `results` (reply rates for each check's yes against its no, and for held leads
-the person released against leads that passed, each with a label), `suggestions` (changes
+the person released against leads that passed, each with a label; counted per emailed company, so
+a company replied when anyone emailed there replied, and each side's `rows` opens those
+companies), `suggestions` (changes
 Hunter proposes to the checks), `pattern_candidates` (winning patterns that could become
 checks), `need_set` (the active need signals and the level that holds email) and `need_results`
 (interested-reply rates by need tier, and for each signal seen against not seen, each with a label;

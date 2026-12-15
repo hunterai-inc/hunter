@@ -101,7 +101,8 @@ Each signal has `slug`, `question` (10 to 150 characters, ending with `?`), `obs
 - for each check, companies where the answer was yes against companies where it was no;
 - held leads the person released, against leads that passed.
 
-Repeat the label (strong, preliminary, no clear difference, insufficient data). A difference
+Each emailed company counts once, however many people there were emailed: it replied when anyone
+there replied. Repeat the label (strong, preliminary, no clear difference, insufficient data). A difference
 in replies is not a proven cause. `suggestions` holds changes Hunter proposes to the checks;
 offer each one. To accept it, preview `accept_check_change`; to decline it, preview
 `decline_check_change`, each with the suggestion's id as `target_id`. Show `will_happen` and run it only after the person's yes. Accepting a

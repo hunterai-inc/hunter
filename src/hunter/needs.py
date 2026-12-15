@@ -285,14 +285,11 @@ def _compare(key: str, title: str, first: tuple, second: tuple) -> dict:
     return out
 
 
-def decided_companies(units) -> dict[int, bool]:
-    """One outcome per company from people's decided answers: yes when anyone there said yes. A company is decided
-    once any of its people is; undecided people and people with no company are left out."""
-    out: dict[int, bool] = {}
-    for u in units:
-        if u.outcome is not None and u.account is not None:
-            out[u.account] = out.get(u.account, False) or u.outcome == 1
-    return out
+def decided_companies(units) -> list[tuple[int, bool]]:
+    """One outcome per company from people's decided answers (checks.by_company): yes when anyone there said yes,
+    decided once any of its people is. Undecided people and people with no company are left out."""
+    return checks.by_company((u.account, u.outcome == 1) for u in units
+                             if u.outcome is not None and u.account is not None)
 
 
 def results(con) -> dict:
@@ -302,7 +299,7 @@ def results(con) -> dict:
     if not current:
         return {"decided": 0, "by_tier": [], "by_signal": [], "note": RESULTS_NOTE}
     units, _ = predict.prospect_units(con, predict.today())
-    decided = sorted(decided_companies(units).items())
+    decided = decided_companies(units)
     got = {a: findings(con, a, current) for a, _ in decided}
     tiers = {a: score(current, got[a])["tier"] for a in got}
 

@@ -139,7 +139,8 @@ approved in Sellbird's records, through Sellbird's own approval step.
 "How's outreach going?" shows sent, waiting, held (with reasons), bounced, opted out and
 replied. Claude reads each new reply with you and sorts it: interested, not now, no or out of
 office, with a quote. Counts of reply rates by angle, source, fit check and plan arm come from
-`outreach_report`, with Hunter's usual labels.
+`outreach_report`, with Hunter's usual labels. The fit check rates count emailed companies, not
+people: a company replied when anyone emailed there replied.
 
 ### Pause
 
