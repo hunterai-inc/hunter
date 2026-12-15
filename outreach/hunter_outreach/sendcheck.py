@@ -122,6 +122,13 @@ def _plain(value) -> str:
     return f"{local.split('+', 1)[0]}@{host}" if at else text
 
 
+def _same(address: str, value: str) -> bool:
+    """Whether a stored stop covers this address. Sellbird's matcher decides, but it rewrites an address (www. and a
+    trailing dot dropped, an international domain made ASCII) and gives "" for a local part with a character such as
+    & or é, so an exact repeat of what was stopped is also matched by its plain form."""
+    return bool(sb.do_not_contact_match(address, [str(value)])) or _plain(value) == _plain(address)
+
+
 def stop_reason(con, email: str) -> str:
     """Why another tool's results, or an export, stop Hunter emailing this address; "" when nothing does.
 
@@ -130,16 +137,12 @@ def stop_reason(con, email: str) -> str:
     matches the same mailbox with any +tag, and a domain covers its subdomains: Sellbird's own matcher decides.
     """
     address = str(email or "").strip().lower()
-    stops: dict[str, dict] = {}
     for value, entry in sorted(platforms.blocked(con).items(), key=lambda kv: kv[1]["reason"] != "opted_out"):
-        stops.setdefault(_plain(value), entry)  # an opt-out wins over a bounce
-    entry = stops.get(sb.do_not_contact_match(address, list(stops)))
-    if entry:
-        return f"The address {platforms.why(entry)}"
-    sent = {_plain(value): found for value, found in platforms.exported(con).items()}
-    found = sent.get(sb.do_not_contact_match(address, list(sent)))
-    if found:
-        return f"The address was exported to {platforms.TOOL_NAMES.get(found[0]['tool'], found[0]['tool'])} for plan {found[0]['plan']}"
+        if _same(address, value):  # an opt-out is tried before a bounce
+            return f"The address {platforms.why(entry)}"
+    for value, found in platforms.exported(con).items():
+        if _same(address, value):
+            return f"The address was exported to {platforms.TOOL_NAMES.get(found[0]['tool'], found[0]['tool'])} for plan {found[0]['plan']}"
     return ""
 
 

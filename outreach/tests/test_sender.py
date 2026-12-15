@@ -490,3 +490,23 @@ async def test_an_imported_bounce_cancels_approved_emails_only_while_they_are_st
     assert done == {"suppressed": 1, "cancelled": 2} and statuses() == {1: "sent", 2: "cancelled", 3: "cancelled"}
     assert await st.is_suppressed("ana@lakeview.example") == "bounced"
     assert await sender.imported_stops(con, st) == {"suppressed": 0, "cancelled": 0}
+
+
+async def test_imported_stops_run_before_any_send_in_every_cycle(con, monkeypatch):
+    await sendable(con)
+    calls = []
+    real = sender.imported_stops
+
+    async def stops(*args):
+        calls.append("stops")
+        return await real(*args)
+
+    async def send_due(*args, **kwargs):
+        assert calls == ["stops"], "send_due ran before imported_stops"
+        calls.append("send")
+        return {"sent": 0}
+
+    monkeypatch.setattr(sender, "imported_stops", stops)
+    monkeypatch.setattr(sender, "send_due", send_due)
+    out = await sender.cycle(gmail=StandInGmail(), now=NOW, sleep=no_sleep)
+    assert calls == ["stops", "send"] and "error" not in out

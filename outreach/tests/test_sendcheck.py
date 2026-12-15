@@ -331,3 +331,42 @@ async def test_a_stop_for_one_address_does_not_stop_another_person_at_the_same_c
     _, ids = await sendable(con)
     log_stop(con, "bob@lakeview.example")
     assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == ("send", "")
+
+
+ODD = ["ana@www.lakeview.example", "ana@lakeview.example.", "ana@müller.example", "a&b@x.example"]
+
+
+@pytest.mark.parametrize("stored", ODD)
+@pytest.mark.parametrize("how", ["opt_out", "bounce", "export"])
+@pytest.mark.parametrize("tagged", [False, True])
+async def test_an_exact_repeat_of_a_stopped_address_is_stopped_however_sellbird_would_rewrite_it(con, stored, how, tagged):
+    from hunter.store import log
+
+    if how == "export":
+        log(con, "campaign_exported", "chat", plan=1, version=1, layout="instantly", files=[], preview_id="1-x",
+            leads=[{"email": stored, "arm": "arm-1"}])
+        con.commit()
+    else:
+        log(con, "do_not_contact_added" if how == "opt_out" else "address_bounced", "hunter", value=stored,
+            kind="address", source="instantly", reason="opted_out" if how == "opt_out" else "bounced")
+        con.commit()
+    local, _, host = stored.partition("@")
+    address = f"{local}+tag@{host}" if tagged else stored
+    assert sendcheck.stop_reason(con, address), (stored, address)
+    assert not sendcheck.stop_reason(con, "someone.else@lakeview.example")
+
+
+async def test_an_opt_out_is_named_before_a_bounce_and_an_export_for_the_same_odd_address(con):
+    from hunter.store import log
+
+    log(con, "address_bounced", "hunter", value="a&b@x.example", kind="address", source="instantly", reason="bounced")
+    log(con, "do_not_contact_added", "hunter", value="a&b@x.example", kind="address", source="smartlead",
+        reason="opted_out")
+    con.commit()
+    assert sendcheck.stop_reason(con, "a&b@x.example") == "The address opted out in Smartlead's results"
+
+
+async def test_the_address_no_longer_matches_hold_still_fires_when_nothing_stops_the_address(con):
+    _, ids = await sendable(con)
+    row = {**item(ids[0]), "to_email": "ana@elsewhere.example"}
+    assert await sendcheck.person(await ctx_for(con), row) == ("hold", "The address no longer matches the person's")
