@@ -667,8 +667,12 @@ def why(entry: dict) -> str:
 def exported(con) -> dict[str, list[dict]]:
     """Every address Hunter exported to another tool: {email: [{tool, plan, version, arm, day}]}."""
     out: dict[str, list[dict]] = {}
+    voided = {json.loads(r["payload"]).get("preview_id") for r in con.execute(
+        "SELECT payload FROM event WHERE type='campaign_export_failed'")}  # the log is append-only: a failure voids
     for r in con.execute("SELECT ts, payload FROM event WHERE type='campaign_exported' ORDER BY id"):
         p = json.loads(r["payload"])
+        if p.get("preview_id") in voided:
+            continue
         for lead in p["leads"]:
             out.setdefault(str(lead["email"]).strip().lower(), []).append({"tool": p["layout"], "plan": p["plan"], "version": p["version"],
                                                       "arm": lead["arm"], "day": r["ts"][:10]})

@@ -1,6 +1,7 @@
 import csv
 import io
 import sqlite3
+from pathlib import Path
 
 import pytest
 from conftest import DRAFTED_AT, approved_plan, arm_emails, planned_company, save_settings
@@ -270,7 +271,11 @@ async def test_after_the_export_hunter_never_sends_to_that_person(con, tmp_path)
     assert batch.left_out(con, [{"to_email": "ana@haulier1.example"}])[1][0]["reason"].startswith("The address was exported")
 
 
-@pytest.mark.parametrize("change", ["draft", "blocked", "plan", "git"])
+REFUSALS = {"draft": export.CHANGED, "name": export.CHANGED, "blocked": "No lead of plan 1 is ready to export",
+            "plan": "There is no approved plan to export", "git": "inside a Git working tree"}
+
+
+@pytest.mark.parametrize("change", ["draft", "name", "blocked", "plan", "git"])
 async def test_anything_changed_after_the_preview_makes_the_run_refuse_and_write_nothing(con, tmp_path, change):
     from hunter import actions
 
@@ -279,13 +284,18 @@ async def test_anything_changed_after_the_preview_makes_the_run_refuse_and_write
     shown = export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))})
     if change == "draft":
         edit(sb.rows("SELECT id FROM outbox WHERE step=3")[0]["id"], subject="A new subject")
+    elif change == "name":
+        raw = sqlite3.connect(sb.db_path())
+        raw.execute("UPDATE companies SET name='Renamed Ltd'")
+        raw.commit()
+        raw.close()
     elif change == "blocked":
         import_results(con, tmp_path, "ana@haulier1.example", "unsubscribed", unsubscribed="yes")
     elif change == "plan":
         actions.run(con, plan.retire_preview(con)["preview_id"], "test")
     else:
         (out_folder(tmp_path) / ".git").mkdir()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=REFUSALS[change]):
         actions.run(con, shown["preview_id"], "test")
     assert statuses() == ["pending_review"] * 3
     assert not [p for p in out_folder(tmp_path).iterdir() if p.suffix in (".csv", ".txt")]
@@ -304,7 +314,7 @@ async def test_a_failure_after_writing_removes_the_files_and_leaves_the_drafts_a
     assert not out["written"] and "database is locked" in out["error"]
     assert list(out_folder(tmp_path).iterdir()) == [] and statuses() == ["pending_review"] * 3
     assert con.execute("SELECT COUNT(*) FROM event WHERE type='campaign_export_failed'").fetchone()[0] == 1
-    assert not con.execute("SELECT 1 FROM event WHERE type='campaign_exported'").fetchone()
+    assert platforms.exported(con) == {}  # the export logged before the cancel is voided: it stops nothing
 
 
 async def test_cancelling_the_drafts_is_all_or_none(con):
@@ -377,4 +387,112 @@ async def test_exporting_the_same_plan_again_finds_no_lead_and_says_why(con, tmp
     await planned_draft(con)
     await run_export(con, export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))}))
     with pytest.raises(ValueError, match="No lead of plan 1 is ready to export"):
+        export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))})
+
+
+async def test_two_interleaved_exports_each_write_their_own_run(con, tmp_path):
+    from hunter import actions
+
+    await approved_plan(con)
+    await planned_draft(con)
+    a = export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))})
+    b = export.preview(con, {"plan_id": 1, "layout": "lemlist", "folder": str(out_folder(tmp_path))})
+    done_a = actions.run(con, a["preview_id"], "test")
+    done_b = actions.run(con, b["preview_id"], "test")  # the later run is logged before the earlier one is written
+    out = await export.after_run(con, done_a)
+    assert out["written"] and Path(out["files"]["csv"]).name.startswith("instantly-")
+    later = await export.after_run(con, done_b)
+    assert not later["written"]  # its leads were exported by the first
+    logged = con.execute("SELECT payload FROM event WHERE type='campaign_exported'").fetchall()
+    assert len(logged) == 1 and a["preview_id"] in logged[0][0]
+
+
+async def test_a_cancel_that_fails_leaves_no_stop_and_no_files_and_one_that_works_keeps_its_stop(con, tmp_path, monkeypatch):
+    await approved_plan(con)
+    await planned_draft(con)
+    shown = export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))})
+    real = sb.cancel_drafts
+
+    async def refused(*args):
+        return False
+
+    monkeypatch.setattr(sb, "cancel_drafts", refused)
+    out = await run_export(con, shown)
+    assert not out["written"] and platforms.exported(con) == {} and list(out_folder(tmp_path).iterdir()) == []
+    monkeypatch.setattr(sb, "cancel_drafts", real)
+    again = await run_export(con, export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))}))
+    assert again["written"] and list(platforms.exported(con)) == ["ana@haulier1.example"]
+
+
+async def test_a_locked_database_after_the_cancel_cannot_lose_the_stop(con, tmp_path, monkeypatch):
+    await approved_plan(con)
+    await planned_draft(con)
+    shown = export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))})
+    real = sb.cancel_drafts
+
+    async def cancel_then_lock(*args):
+        done = await real(*args)
+        monkeypatch.setattr(export, "log", lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("locked")))
+        return done
+
+    monkeypatch.setattr(sb, "cancel_drafts", cancel_then_lock)
+    out = await run_export(con, shown)
+    assert out["written"] and statuses() == ["cancelled"] * 3
+    assert list(platforms.exported(con)) == ["ana@haulier1.example"]
+
+
+@pytest.mark.parametrize("field, before", [("subject", "\t"), ("subject", "\r"), ("body", "\t=SUM(1) ")])
+async def test_a_tab_or_carriage_return_at_the_start_holds_the_lead_even_before_stripping(con, field, before):
+    await approved_plan(con)
+    await planned_draft(con)
+    row = sb.rows("SELECT * FROM outbox WHERE step=2")[0]
+    edit(row["id"], **{field: before + row[field]})
+    leads, left = export.select(con, plan.current(con))
+    assert leads == [] and "may run as a formula" in left[0]["reason"]
+
+
+async def test_an_arm_name_that_starts_like_a_formula_holds_the_lead(con, monkeypatch):
+    await approved_plan(con)
+    await planned_draft(con)
+    monkeypatch.setattr(plan, "arm_name", lambda v, arm: "=HYPERLINK(1)")
+    leads, left = export.select(con, plan.current(con))
+    assert leads == [] and "may run as a formula" in left[0]["reason"]
+
+
+async def test_the_do_not_contact_file_quotes_a_value_a_spreadsheet_could_run_and_the_run_says_so(con, tmp_path):
+    await approved_plan(con)
+    await planned_draft(con)
+    save_settings(con, do_not_contact=["rival.example"])
+    log(con, "do_not_contact_added", "hunter", value="=cmd@x.example", kind="address", source="instantly")
+    con.commit()
+    out = await run_export(con, export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))}))
+    text = Path(out["files"]["do_not_contact"]).read_text()
+    assert "\n'=cmd@x.example\n" in text and "\nrival.example\n" in text and out["do_not_contact_quoted"] == ["=cmd@x.example"]
+
+
+async def test_a_failure_to_remove_a_file_still_logs_the_failure(con, tmp_path, monkeypatch):
+    await approved_plan(con)
+    await planned_draft(con)
+    shown = export.preview(con, {"plan_id": 1, "layout": "lemlist", "folder": str(out_folder(tmp_path))})
+
+    async def broken(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    def stuck(self, missing_ok=False):
+        raise PermissionError("not allowed")
+
+    monkeypatch.setattr(sb, "cancel_drafts", broken)
+    monkeypatch.setattr(Path, "unlink", stuck)
+    out = await run_export(con, shown)
+    assert not out["written"] and "could not be removed" in out["next"]
+    assert con.execute("SELECT COUNT(*) FROM event WHERE type='campaign_export_failed'").fetchone()[0] == 1
+
+
+async def test_drafts_made_with_no_plan_are_not_exported(con, tmp_path):
+    from hunter import actions
+
+    await approved_plan(con)
+    await planned_draft(con)
+    actions.run(con, plan.retire_preview(con)["preview_id"], "test")
+    with pytest.raises(ValueError, match="There is no approved plan to export"):
         export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))})

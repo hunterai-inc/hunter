@@ -10,6 +10,7 @@ real upload in the trial.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import os
@@ -25,7 +26,7 @@ from . import batch, people, plan, sb, sendcheck, settings
 LAYOUTS = ("instantly", "smartlead", "lemlist", "generic")
 NAMES = {"instantly": "Instantly", "smartlead": "Smartlead", "lemlist": "lemlist", "generic": "the generic layout"}
 STEPS = (1, 2, 3)
-FORMULA = ("=", "+", "-", "@")  # a spreadsheet may run a cell that starts with one of these as a formula
+FORMULA = ("=", "+", "-", "@", "\t", "\r")  # a spreadsheet may run a cell that starts with one of these as a formula
 VENDOR = {"subject": "hunter_subject_{}", "body": "hunter_body_{}", "day": None, "tracking": ("hunter_plan", "hunter_arm")}
 UPLOAD = {  # UNVERIFIED for all three vendors
     "instantly": {"lead": ("email", "first_name", "last_name", "company_name", "website"), **VENDOR},
@@ -49,8 +50,14 @@ def _version(con, plan_id) -> dict:
     return v
 
 
+def _who(lead: dict) -> str:
+    """A hash of the names, company, domain and arm name the file will hold, so a rename after the preview refuses the run."""
+    text = json.dumps([lead[k] for k in ("first_name", "last_name", "company", "domain", "arm_name")])
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
 def _cells(lead: dict) -> list[str]:
-    return [lead["email"], lead["first_name"], lead["last_name"], lead["company"], lead["domain"],
+    return [lead["email"], lead["first_name"], lead["last_name"], lead["company"], lead["domain"], lead["arm_name"],
             *[part for e in lead["emails"] for part in (e["subject"], e["body"])]]
 
 
@@ -97,8 +104,8 @@ def _why_not(con, s: dict, lead: dict, person: dict, stops: dict, include: set[s
                 "in include to export them anyway")
     if any(s["opt_out_line"] not in e["body"] or s["postal_address"] not in e["body"] for e in lead["emails"]):
         return "its emails lack the opt-out line or postal address now in your settings; draft them again"
-    if any(str(c).lstrip().startswith(FORMULA) for c in _cells(lead)):
-        return "a field starts with =, +, - or @, which a spreadsheet may run as a formula; Hunter does not change approved text"
+    if any(str(c).startswith(FORMULA) or str(c).lstrip().startswith(FORMULA) for c in _cells(lead)):
+        return "a field starts with =, +, -, @, a tab or a line break, which a spreadsheet may run as a formula; Hunter does not change approved text"
     if any("{{" in str(c) or "}}" in str(c) for c in _cells(lead)):
         return "its text contains {{ or }}, which the other tool would read as a variable"
     return ""
@@ -204,6 +211,13 @@ def do_not_contact(con) -> list[str]:
     return sorted(str(v).strip().lower() for v in values if str(v).strip())
 
 
+def guarded(values: list[str]) -> tuple[str, list[str]]:
+    """The do-not-contact CSV text. A value a spreadsheet could run as a formula gets a ' in front (a mailbox or
+    domain never legitimately starts with one) and is reported."""
+    quoted = [v for v in values if v.startswith(FORMULA)]
+    return "email_or_domain\n" + "".join(f"{'\'' + v if v in quoted else v}\n" for v in values), quoted
+
+
 def folder_for(given: str | None) -> Path:
     """The export folder: the workspace's exports/, or one the owner names. Never inside a Git working tree."""
     path = Path(given).expanduser() if given else store.workspace_dir() / "exports"
@@ -264,7 +278,8 @@ def bind(con, inputs: dict) -> tuple[dict, list[dict], list[dict], dict]:
                          "not yet approved for Hunter's own sender." + (f" Left out:{why}" if why else ""))
     bound = {"plan_id": v["plan"], "version": v["version"], "event": v["event"], "layout": layout,
              "folder": str(folder), "include": include,
-             "leads": [{k: lead[k] for k in ("prospect", "email", "arm", "items", "fingerprints")} for lead in leads]}
+             "leads": [{**{k: lead[k] for k in ("prospect", "email", "arm", "items", "fingerprints")}, "who": _who(lead)}
+                       for lead in leads]}
     return json.loads(json.dumps(bound)), leads, left, v
 
 
@@ -301,7 +316,7 @@ def _describe(con, target_id, inputs):
 
 def _apply(con, target_id, inputs, actor):
     return {"export": {"plan": inputs["plan_id"], "version": inputs["version"], "layout": inputs["layout"],
-                       "leads": len(inputs["leads"])}}
+                       "leads": len(inputs["leads"])}, "bound": inputs}
 
 
 async def write(con, inputs: dict, preview_id: str) -> dict:
@@ -316,41 +331,61 @@ async def write(con, inputs: dict, preview_id: str) -> dict:
         day = today()
         names = file_names(Path(bound["folder"]), layout, v["plan"], day)
         texts = {"csv": table(layout, v, leads), "sequence": sequence_text(layout, v, leads, day),
-                 "do_not_contact": "email_or_domain\n" + "".join(f"{x}\n" for x in do_not_contact(con))}
+                 "do_not_contact": (guard := guarded(do_not_contact(con)))[0]}
         for key, path in names.items():
             with path.open("x", encoding="utf-8", newline="") as handle:  # "x": never over a file that appeared meanwhile
                 written.append(path)
                 handle.write(texts[key])
+        # the stop is recorded before the drafts are cancelled, so a cancel that succeeds can never lose it
+        log(con, "campaign_exported", "chat", plan=v["plan"], version=v["version"], layout=layout,
+            files=[str(p) for p in names.values()], preview_id=preview_id,
+            leads=[{"email": lead["email"], "arm": lead["arm"]} for lead in leads])
+        con.commit()
         st = await sb.state()
         if not await sb.cancel_drafts(st, [i for lead in leads for i in lead["items"]], f"exported to {TOOL[layout]}"):
             raise ValueError("A draft was approved, edited or cancelled while the files were written.")
     except Exception as error:
+        problems = []
         for path in written:
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as gone:
+                problems.append(f"{path}: {gone}")
+        con.rollback()
+        # the log is append-only: this event voids the export logged above, so its addresses stop nothing
         log(con, "campaign_export_failed", "hunter", plan=inputs["plan_id"], version=inputs["version"], layout=layout,
-            preview_id=preview_id, error=f"{type(error).__name__}: {error}")
+            preview_id=preview_id, error=f"{type(error).__name__}: {error}", not_removed=problems)
         con.commit()
         return {"written": False, "error": str(error),
-                "next": "Nothing was exported, and the drafts are as they were. Preview the export again."}
-    log(con, "campaign_exported", "chat", plan=v["plan"], version=v["version"], layout=layout,
-        files=[str(p) for p in names.values()], preview_id=preview_id,
-        leads=[{"email": lead["email"], "arm": lead["arm"]} for lead in leads])
-    con.commit()
+                "next": "Nothing was exported, and the drafts are as they were. Preview the export again."
+                        + (f" These files could not be removed; delete them yourself: {'; '.join(problems)}." if problems else "")}
     tool = TOOL[layout]
     return {"written": True, "files": {k: str(p) for k, p in names.items()}, "leads": len(leads),
             "drafts_cancelled": sum(len(lead["items"]) for lead in leads),
+            "do_not_contact_quoted": guard[1],
             "next": (f"Upload {names['csv'].name} in {tool} as a new lead list, set up the three steps from "
                      f"{names['sequence'].name}, and load {names['do_not_contact'].name} into its blocklist. When "
                      f"replies come in, export the campaign from {tool} and import it here with hunter_import, so the "
                      "results count for this plan.")}
 
 
+def _preview_id(con, bound: dict) -> str:
+    """The preview whose inputs these are: the oldest one that ran and has not been written or failed yet. Never the
+    latest action, which another process may have run meanwhile."""
+    used = {json.loads(r["payload"]).get("preview_id") for r in con.execute(
+        "SELECT payload FROM event WHERE type IN ('campaign_exported', 'campaign_export_failed')")}
+    for r in con.execute("SELECT payload FROM event WHERE type='action' AND json_extract(payload, '$.action')="
+                         "'export_campaign' AND json_extract(payload, '$.error') IS NULL ORDER BY id"):
+        ran = json.loads(r["payload"])
+        if ran["inputs"] == bound and ran["preview_id"] not in used:
+            return ran["preview_id"]
+    raise ValueError("No run of this export is waiting to be written. Preview it again.")
+
+
 async def after_run(con, done: dict) -> dict:
-    """After the owner's yes: the run itself, with the inputs and preview id the action event recorded."""
-    row = con.execute("SELECT payload FROM event WHERE type='action' AND json_extract(payload, '$.action')="
-                      "'export_campaign' AND json_extract(payload, '$.error') IS NULL ORDER BY id DESC LIMIT 1").fetchone()
-    ran = json.loads(row["payload"])
-    return await write(con, ran["inputs"], ran["preview_id"])
+    """After the owner's yes: write what that run bound, found by its inputs and never as the latest."""
+    bound = done["bound"]
+    return await write(con, bound, _preview_id(con, bound))
 
 
 ACTIONS = {"export_campaign": (_describe, _apply)}
