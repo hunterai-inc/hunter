@@ -81,6 +81,8 @@ def test_a_requested_recheck_or_a_new_check_set_makes_a_company_wait(con, lead, 
 def test_nothing_goes_while_the_demo_is_loaded(con, checked):
     checked(YES)
     ingest.put_source(con, "sample", "deal", "x", {})
+    assert checks.gate(con, "c1")[0] != "hold" or checks.gate(con, "c1")[1] != "Hunter is showing sample data"
+    ingest.mark_demo(con)  # the demo is marked by its loader, not by a record under the source name sample (audit I7)
     assert checks.gate(con, "c1") == ("hold", "Hunter is showing sample data")
 
 

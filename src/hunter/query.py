@@ -60,9 +60,10 @@ def status(con) -> dict:
         "possible_duplicate_accounts": [payload for kind, payload in events if kind == "possible_duplicate"],
         "rows_skipped_on_import": sum(skipped.values()),
     }
+    demo = ingest.is_demo(con)  # marked by the demo's loader, never by a source name
     return {
         "workspace": str(store.workspace_dir()),
-        "demo": any(s["source"] == "sample" for s in sources),
+        "demo": demo,
         "objects": objects,
         "deals": outcomes,
         "facts": {r["status"]: r["n"] for r in con.execute("SELECT status, COUNT(*) n FROM fact GROUP BY status")},
@@ -71,7 +72,7 @@ def status(con) -> dict:
         "slack_channels": [c["name"] for c in approved["channels"]] if approved else None,
         "sources": sources,
         "gaps": gaps,
-        "next": _next(objects, gaps, any(s["source"] == "sample" for s in sources)),
+        "next": _next(objects, gaps, demo),
     }
 
 

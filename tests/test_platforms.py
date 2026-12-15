@@ -607,7 +607,7 @@ def test_kind_outbound_needs_one_csv_file(con):
 def test_the_demo_refuses_every_import_of_another_tool_s_results(con):
     from hunter import ingest
 
-    ingest.import_rows(con, "account", [{"_id": "s1", "name": "Sample Co"}], "sample")
+    ingest.mark_demo(con)  # the demo is marked by its loader, not by a source named sample (audit I7)
     with pytest.raises(ValueError, match="The demo is on"):
         ingest.import_path(con, FIXTURES / "instantly.csv")
 

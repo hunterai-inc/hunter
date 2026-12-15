@@ -305,9 +305,29 @@ def resolve_product(con, name: str | None, src_id: int) -> int | None:
     return find_product(con, name) or upsert_object(con, "product", slug(name), name, {}, src_id)
 
 
+DEMO_KEY = "demo"  # a setting only sample.load writes: no import can set it, and hunter_sql cannot read settings
+
+
+def mark_demo(con) -> None:
+    """Mark this workspace as the invented company's. Only the demo's loader calls this."""
+    con.execute("INSERT OR REPLACE INTO setting(key, value) VALUES (?, '1')", (DEMO_KEY,))
+
+
+def is_demo(con) -> bool:
+    """Whether this workspace holds the invented company.
+
+    Marked by a setting, never by a source name, so records an owner imports under the name sample do not lock
+    the workspace. A demo loaded before the setting existed is known by its conversations under source sample,
+    which only the demo's loader stores: no import takes conversations under a name it is given.
+    """
+    if con.execute("SELECT 1 FROM setting WHERE key=?", (DEMO_KEY,)).fetchone():
+        return True
+    return bool(con.execute("SELECT 1 FROM source_record WHERE source='sample' AND kind='interaction' LIMIT 1").fetchone())
+
+
 def refuse_in_demo(con) -> None:
     """Real data must not mix with the invented company."""
-    if con.execute("SELECT 1 FROM source_record WHERE source='sample' LIMIT 1").fetchone():
+    if is_demo(con):
         raise ValueError(DEMO_ON)
 
 
@@ -1644,12 +1664,32 @@ NO_TRANSCRIPTS = ("Hunter does not take conversations or transcripts as records.
                   "as .md or .txt files into one folder, then import that folder with hunter_import.")
 
 
+# Source names Hunter itself uses: the demo, Sellbird's sync, Slack threads and inbound leads. A connector's records
+# under one of them would be read as that source's (a deal from "sellbird" as Hunter's own outreach).
+RESERVED_SOURCES = {"sample", "sellbird", "slack", "inbound"}
+SOURCE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")  # no colon: a record's key is source:id
+
+
+def check_source(source: str) -> str:
+    """A connector's source name, or ValueError: a plain name such as hubspot, and not one Hunter uses itself."""
+    name = str(source or "").strip()
+    if not SOURCE_NAME.match(name):
+        raise ValueError("source must be a plain name such as hubspot: letters, digits, spaces, dots, - or _, "
+                         "at most 64 characters, starting with a letter or digit.")
+    if name.lower() in RESERVED_SOURCES:
+        raise ValueError(f"The source name {name} is one Hunter uses itself. Name the connector the records came "
+                         "from, such as hubspot or salesforce.")
+    return name
+
+
 def import_records(con, kind: str, records: list[dict], source: str = "agent") -> dict:
     """Import records an agent pulled from a connector. Field names are mapped as a CSV's columns are."""
     if kind in ("conversation", "transcript", "interaction", "call", "email"):
         raise ValueError(NO_TRANSCRIPTS)
     if kind not in RECORD_KINDS:
         raise ValueError(f"kind must be one of: {', '.join(RECORD_KINDS)}.")
+    if kind != "slack_message":  # Slack messages are always kept under slack, whatever source says
+        source = check_source(source)
     if len(records) > MAX_RECORDS:
         raise ValueError(f"Send at most {MAX_RECORDS} records per call, and the rest in further calls.")
     refuse_in_demo(con)

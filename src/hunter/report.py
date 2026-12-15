@@ -47,7 +47,7 @@ def build(con) -> dict:
     closed_dates = sorted(d["close_date"] for d in analyze.deals(con) if d["outcome"] != "open" and d["close_date"])
     return {
         "generated": store.now(),
-        "synthetic": any(s["source"] == "sample" for s in status["sources"]),
+        "synthetic": status["demo"],
         "status": status,
         "analysis": analyze.patterns(con),
         "facts": analyze.fact_tallies(con),

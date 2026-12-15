@@ -388,7 +388,7 @@ def _short(reason: str) -> str:
 
 
 def showing_sample(con) -> bool:
-    return bool(con.execute("SELECT 1 FROM source_record WHERE source='sample' LIMIT 1").fetchone())
+    return ingest.is_demo(con)
 
 
 def gate(con, company_id: str) -> tuple[str, str]:
