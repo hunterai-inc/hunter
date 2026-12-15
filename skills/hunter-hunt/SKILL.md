@@ -111,6 +111,7 @@ suggestion keeps each company's last reading, so no email waits because of it.
 
 `need_results` in `hunter_leads` gives interested-reply rates by need tier, and for each signal
 seen against not seen, with the same labels and minimums. It counts emailed companies, not people:
-a company is yes when anyone there replied interested. Read out its `note`: tiers are today's,
+a company is yes as soon as anyone there replied interested, no only when everyone emailed there
+has a decided answer, and left out while anyone there is still open. Read out its `note`: tiers are today's,
 and a difference in replies is not a cause. It does not show whether ranking by need beats ranking
 by fit alone.

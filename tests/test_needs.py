@@ -3,7 +3,7 @@ import json
 import pytest
 from conftest import NEED_PAGE, NEED_QUOTES, NEED_URL, NEEDS, need
 
-from hunter import checks, facts, ingest, needs
+from hunter import checks, facts, ingest, needs, predict
 
 SLUGS = [s["slug"] for s in NEEDS]
 
@@ -300,8 +300,10 @@ def test_a_company_found_met_counts_on_the_seen_side_of_its_met_signal(con):
 def test_undecided_people_and_people_with_no_company_are_left_out(con):
     needs.save_set(con, NEEDS, "x", "test")
     con.commit()
+    decided = company(con, "c0", [("voicemail_language", "evidenced")])
+    emailed(con, decided, "p0", False)
     account = company(con, "c1", [("voicemail_language", "evidenced")])
-    emailed(con, account, "p1", False)
+    emailed(con, account, "p1", False)  # a no, but a colleague's answer is still open: c1 is not decided yet
     # a reply not sorted yet keeps p2's answer open
     event(con, "2026-01-04T10:00:00Z", "person_found", target=f"account:{account}", prospect="p2", sendable=True)
     event(con, "2026-01-05T10:00:00Z", "outreach_sent", target="outbox:p2-1", step=1, prospect="p2")
@@ -326,3 +328,22 @@ def test_a_few_companies_get_counts_but_no_rate(con):
     con.commit()
     some = next(t for t in needs.results(con)["by_tier"] if t["key"] == "some")
     assert some["this"] == {"decided": 2, "interested": 1, "rate": None} and some["label"] == "insufficient data"
+
+
+def unit(pid, account, outcome):
+    return predict.Unit(pid, f"prospect {pid}", "2026-01-05", "2026-01-19" if outcome is not None else None, outcome,
+                        account=account)
+
+
+def test_a_company_with_one_no_and_one_answer_still_open_is_not_decided():
+    assert needs.decided_companies([unit("a", 1, 0), unit("b", 1, None)]) == []
+
+
+def test_a_company_is_yes_as_soon_as_anyone_there_replied_interested():
+    assert needs.decided_companies([unit("a", 1, 0), unit("b", 1, 1)]) == [(1, True)]
+    assert needs.decided_companies([unit("a", 1, None), unit("b", 1, 1)]) == [(1, True)]  # even with one still open
+
+
+def test_a_company_is_no_only_when_everyone_emailed_there_is_decided_no():
+    assert needs.decided_companies([unit("a", 1, 0), unit("b", 1, 0), unit("c", 2, 0), unit("d", 2, None),
+                                    unit("e", None, 1)]) == [(1, False)]

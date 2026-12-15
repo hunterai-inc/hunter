@@ -100,13 +100,13 @@ Claude only as a reason for care.
 
 Once replies come in, `hunter_leads` shows interested-reply rates by tier, and for each signal
 where it was seen against where it was not. It counts companies, not people, because a tier
-belongs to a company and colleagues at one company are not separate tries. A company counts once
-at least one person emailed there has a decided answer: yes when anyone there replied and the reply
-was sorted interested; no otherwise. A person's answer is no when their reply is sorted not now or
-no, when they opt out, or 14 days after the last email with no answer. People whose answer is still
-open, or who are not linked to a company, are left out. Each comparison has the usual label
-(strong, preliminary, no clear difference or insufficient data), and a side under five companies
-gets no rate. Tiers are today's, not those at the time of sending. A difference in reply rates is
+belongs to a company and colleagues at one company are not separate tries. A company is yes as soon
+as anyone emailed there replied and the reply was sorted interested. It is no only when everyone
+emailed there has a decided answer and none is yes; while anyone there is still open, the company
+is left out. A person's answer is no when their reply is sorted not now or no, when they opt out, or
+14 days after the last email with no answer. People who are not linked to a company are left out.
+Each comparison has the usual label (strong, preliminary, no clear difference or insufficient
+data), and a side under five companies gets no rate. Tiers are today's, not those at the time of sending. A difference in reply rates is
 not a cause.
 
 ## What it does not do yet

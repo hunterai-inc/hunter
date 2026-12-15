@@ -33,11 +33,12 @@ OFF_SITE = "page not on this company's own site"
 REJECTED = "its quote was rejected"
 ALLOWED = {"any": TIERS, "some": ("strong", "some"), "strong": ("strong",)}
 NOT_YET = "not checked against these signals yet"
-RESULTS_NOTE = ("Each company emailed from Hunter counts once, when at least one person there has a decided answer: "
-                "yes when anyone there replied and the reply was sorted interested; no otherwise. A person's answer is "
-                "no when their reply is sorted not now or no, when they opt out, or 14 days after the last email with "
-                "no answer. People whose answer is still open, or who are not linked to a company, are left out. "
-                "Tiers are today's, not those at the time of sending. A difference in reply rates is not a cause.")
+RESULTS_NOTE = ("Each company emailed from Hunter counts once. It is yes as soon as anyone there replied and the "
+                "reply was sorted interested. It is no only when everyone emailed there has a decided answer and none "
+                "is yes; while anyone there is still open, the company is left out. A person's answer is no when "
+                "their reply is sorted not now or no, when they opt out, or 14 days after the last email with no "
+                "answer. People who are not linked to a company are left out. Tiers are today's, not those at the "
+                "time of sending. A difference in reply rates is not a cause.")
 
 
 def _text(signal: dict, key: str) -> str:
@@ -307,10 +308,11 @@ def _compare(key: str, title: str, first: tuple, second: tuple) -> dict:
 
 
 def decided_companies(units) -> list[tuple[int, bool]]:
-    """One outcome per company from people's decided answers (checks.by_company): yes when anyone there said yes,
-    decided once any of its people is. Undecided people and people with no company are left out."""
-    return checks.by_company((u.account, u.outcome == 1) for u in units
-                             if u.outcome is not None and u.account is not None)
+    """One outcome per company from its people's answers (checks.by_company): yes as soon as anyone there replied
+    interested; no only when everyone emailed there is decided and none said yes. A company with an answer still
+    open and no yes is not decided yet and is left out, as are people with no company."""
+    return checks.by_company((u.account, None if u.outcome is None else u.outcome == 1) for u in units
+                             if u.account is not None)
 
 
 def results(con) -> dict:

@@ -18,7 +18,8 @@ still change behaviour.
   `hunter_lead` shows each signal's quote and page, or the pages read. An optional `min_tier`
   (`some` or `strong`) holds email below it, with the reason. Drafts may quote the evidence and
   never mention a sign not seen. `hunter_leads` gives interested-reply rates by tier and by signal,
-  counted per emailed company, not per person. A quote you confirmed stands over a later reading
+  counted per emailed company, not per person: a company is yes as soon as anyone there replied
+  interested, and no only once everyone emailed there has a decided answer. A quote you confirmed stands over a later reading
   that misses it. No tool was added. See [Need ranking](docs/need-ranking.md).
 
 ### Changed

@@ -492,7 +492,8 @@ DROP_AFTER = 40
 
 
 def _emailed(con) -> list[tuple[int, bool]]:
-    """(account id, replied) for every person Sellbird emailed, from the synced deals."""
+    """(account id, replied) for every person Sellbird emailed, from the synced deals. Each carries yes or no as of
+    the last sync, so none is open here and a company is no when nobody emailed there replied."""
     out = []
     rows = con.execute(
         "SELECT l.to_id account, o.props FROM object o JOIN link l ON l.from_id=o.id AND l.type='deal_account'"
@@ -506,12 +507,20 @@ def _emailed(con) -> list[tuple[int, bool]]:
 
 
 def by_company(pairs) -> list[tuple[int, bool]]:
-    """One outcome per company from (account id, yes) pairs: yes when anyone there said yes. A tier or an answer
+    """One outcome per company from (account id, answer) pairs, where an answer is yes, no, or None while still open.
+    A company is yes as soon as anyone there said yes, and no only when everyone there has answered and none said
+    yes. A company with an answer still open and no yes is not decided yet, and is left out. A tier or an answer
     belongs to a company, so colleagues at one company are not separate tries and count once."""
-    out: dict[int, bool] = {}
-    for account, yes in pairs:
-        out[account] = out.get(account, False) or bool(yes)
-    return sorted(out.items())
+    yes: set[int] = set()
+    still_open: set[int] = set()
+    seen: set[int] = set()
+    for account, answer in pairs:
+        seen.add(account)
+        if answer is None:
+            still_open.add(account)
+        elif answer:
+            yes.add(account)
+    return sorted((a, a in yes) for a in seen if a in yes or a not in still_open)
 
 
 def _emailed_companies(con) -> list[tuple[int, bool]]:
