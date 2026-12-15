@@ -86,3 +86,14 @@ async def test_an_opt_out_is_not_counted_as_a_reply(con):
     assert (measured["contacted"], measured["replied"], measured["opted_out"], measured["interested"]) == (1, 0, 1, 0)
     assert (trial["replied"], trial["opted_out"], trial["interested"]) == (0, 1, 0)
     assert trial["reply_rate"] is None and trial["opt_out_rate"] is None  # one person: no rate
+
+
+async def test_an_opt_out_sorted_interested_is_not_counted_as_interested(con):
+    from conftest import first_sent, reply_event
+
+    await first_sent(con, "arm-x", "p1", "2026-11-02T15:00:00")
+    reply_event(con, "p1", kind="outreach_opt_out")
+    reply_event(con, "p1", sort="interested")
+    measured, trial = report.measures(con), report.trial(con)
+    assert (measured["opted_out"], measured["interested"]) == (1, 0)
+    assert (trial["opted_out"], trial["interested"]) == (1, 0)

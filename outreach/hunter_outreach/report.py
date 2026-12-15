@@ -107,9 +107,11 @@ def _by(groups: dict[str, list[bool]]) -> list[dict]:
 
 
 def _outcomes(con) -> tuple[set[str], set[str], set[str]]:
-    """(replied, opted out, interested) people. A reply that was an opt-out is not counted as a reply."""
+    """(replied, opted out, interested) people. A person who opted out is counted as neither replied nor interested,
+    as in plan.counts."""
     opted = _people(con, "outreach_opt_out")
-    return _people(con, "outreach_reply") - opted, opted, _people(con, "reply_sorted", sort="interested")
+    return (_people(con, "outreach_reply") - opted, opted,
+            _people(con, "reply_sorted", sort="interested") - opted)
 
 
 def measures(con) -> dict:
