@@ -20,7 +20,17 @@ MAX_DAILY = 50
 RAMP_START = 5   # first emails on the ramp's first day
 RAMP_STEP = 2    # more each day after, up to the daily limit
 DEFAULTS = {"signature": "", "daily_limit": 20, "hours_start": "09:00", "hours_end": "17:00",
-            "opt_out_line": sb.DEFAULT_OPT_OUT_LINE, "do_not_contact": []}
+            "opt_out_line": sb.DEFAULT_OPT_OUT_LINE, "do_not_contact": [], "smtp_check": True}
+SMTP_ON = ("When Hunter grades a person's address at a company with its own small mail server, it asks that server, "
+           "from this computer's internet address, whether the address exists (an SMTP check). Many networks block it; "
+           "where it works, the company's mail server sees your address. Save smtp_check false to grade from addresses "
+           "the company publishes and paid checks only.")
+SMTP_OFF = "Hunter never asks a company's mail server whether an address exists (smtp_check is off)."
+
+
+def smtp_check(s: dict | None) -> bool:
+    """Whether finding a person may ask the company's own mail server about an address. On until the owner turns it off."""
+    return bool((s or {}).get("smtp_check", True))
 
 
 def current(con) -> dict | None:
@@ -96,11 +106,13 @@ def validate(con, inputs: dict) -> dict:
     if not compliance.opt_out_line:
         raise ValueError("Every email needs an opt-out line.")
     do_not_contact, _ = do_not_contact_change(con, inputs, postal, compliance.opt_out_line)
+    if not isinstance(got.get("smtp_check", True), bool):
+        raise ValueError("smtp_check is true or false: whether Hunter may ask a company's mail server about an address.")
     return {
         "sender_name": name, "address": address, "postal_address": postal, "signature": str(got["signature"]).strip(),
         "daily_limit": limit, "hours_start": start, "hours_end": end, "timezone": zone,
         "opt_out_line": compliance.opt_out_line, "do_not_contact": do_not_contact,
-        "ramp_start": _ramp_start(con, got.get("ramp_start")),
+        "ramp_start": _ramp_start(con, got.get("ramp_start")), "smtp_check": got.get("smtp_check", True),
     }
 
 
@@ -121,7 +133,7 @@ def _describe(con, target_id, inputs):
         f"each day, between {s['hours_start']} and {s['hours_end']} on weekdays in each recipient's time zone. "
         f"Every email ends with {s['postal_address']} and the line \"{s['opt_out_line']}\". "
         f"{gone}Never emailed: {len(s['do_not_contact'])} addresses or domains on your do-not-contact list. "
-        "Nothing is sent."
+        f"{SMTP_ON if s['smtp_check'] else SMTP_OFF} Nothing is sent."
     )
 
 

@@ -37,6 +37,9 @@ still change behaviour.
   one line, cut at 60 characters, and the preview carries a `data_note`; results that carry page,
   reply, import or Wikidata text carry the same note; Wikidata labels and descriptions are capped.
   `outreach_run` is annotated as destructive and the read-only tools as read-only.
+- The SMTP check that grading runs against a small company's own mail server, from the owner's
+  internet address, is disclosed in the settings preview and the docs, and the owner can turn it
+  off with `smtp_check` false. The docs now list every network destination outreach reaches.
 
 ### Added
 

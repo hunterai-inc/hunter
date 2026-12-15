@@ -99,6 +99,16 @@ Hunter is unsure. See [Outreach](outreach.md#the-six-send-checks).
 - **Email-checking providers**, only if you saved their keys. Each person found can use one paid
   check, and Claude asks you first.
 - **Gmail.** To send the emails you approved, and to read replies on threads it started.
+- **A company's own mail server, from your internet address.** When Hunter grades a person's
+  address at a company with its own small mail server, it asks that server over SMTP on port 25
+  whether the address exists, and tries a made-up address to spot one that accepts everything.
+  Nothing is sent, but the company's mail server sees your computer's internet address. It is on
+  until you save the outreach settings with `smtp_check` false, and the settings preview says
+  which. See [Outreach](outreach.md#find-the-person).
+- **DNS and a few public services, through Sellbird's code.** DNS lookups for mail records and
+  DNS blocklists, rdap.org for your sending domain's age, and OpenStreetMap's Nominatim and
+  Overpass for an OpenStreetMap search. These requests carry Sellbird's user agent where they
+  send one, never your name or address.
 
 **What it stores:**
 

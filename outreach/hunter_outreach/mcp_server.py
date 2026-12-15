@@ -143,7 +143,8 @@ async def outreach_status() -> dict:
 async def outreach_preview(action: str, inputs: dict | None = None) -> dict:
     """Say what an outreach action will do and return its preview_id. Actions: save_outreach_settings (inputs:
     sender_name, address, postal_address, signature, daily_limit, hours_start, hours_end, timezone, opt_out_line,
-    do_not_contact (added to the saved list), remove_from_do_not_contact (entries to take off), ramp_start), save_target (industries, cities, company_size, titles, offer), find_companies
+    do_not_contact (added to the saved list), remove_from_do_not_contact (entries to take off), ramp_start,
+    smtp_check: false stops grading from asking a company's own mail server about an address), save_target (industries, cities, company_size, titles, offer), find_companies
     (provider, count, max_spend; with a plan: segment, count, max_spend), approve_emails (item_ids; empty for every
     draft waiting; include: addresses the owner named to approve although they replied in another tool's results),
     resume_outreach, start_sender, save_plan (segments, check_set, offer, angles, arms, batch_size,
@@ -239,7 +240,8 @@ async def outreach_next_company() -> dict:
 async def outreach_find_person(account_id: int) -> dict:
     """For a company that fits: find the person to email on its site and grade the address. Only an address graded
     deliverable, or one the company publishes, can be emailed. If the owner saved email-checking keys (Hunter, Reoon
-    or ZeroBounce), each call can use one lookup on those paid services."""
+    or ZeroBounce), each call can use one lookup on those paid services. Unless the owner saved smtp_check false, it
+    can also ask a small company's own mail server, from the owner's internet address, whether the address exists."""
     with closing(store.connect()) as con:
         return await people.find_person(con, account_id)
 

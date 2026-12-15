@@ -419,7 +419,7 @@ Returns what the action will do and a `preview_id`. Show the sentence, and for `
 
 | Action | Inputs |
 |---|---|
-| `save_outreach_settings` | `sender_name`, `address`, `postal_address`, `signature`, `daily_limit`, `hours_start`, `hours_end`, `timezone`, `opt_out_line`, `do_not_contact` (added to the saved list, never replacing it), `remove_from_do_not_contact` (entries to take off, each named in the preview), `ramp_start` |
+| `save_outreach_settings` | `sender_name`, `address`, `postal_address`, `signature`, `daily_limit`, `hours_start`, `hours_end`, `timezone`, `opt_out_line`, `do_not_contact` (added to the saved list, never replacing it), `remove_from_do_not_contact` (entries to take off, each named in the preview), `ramp_start`, `smtp_check` (true or false: whether grading may ask a company's own mail server, from your internet address, if an address exists; on until saved false) |
 | `save_target` (refused while a plan is approved) | `industries`, `cities`, `company_size`, `titles`, `offer` |
 | `save_plan` | `segments`, `check_set`, `offer`, `angles`, `arms`, `batch_size`, `spend_cap`, `new_plan` (true to start a new plan). Every pain and proof quotes its source word for word. A version may change the segments or the angles, not both. |
 | `retire_plan` | none. Outreach goes back to one target. |

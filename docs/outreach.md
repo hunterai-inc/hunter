@@ -8,7 +8,12 @@ brain, in the Claude Code plugin, so a fault in outreach does not stop the brain
 happens in chat. You never need a terminal.
 
 The brain (`hunter-ai`) sends nothing, makes no network calls and holds no keys. Outreach
-reaches company websites, the search providers you approve (Wikidata included) and Gmail.
+reaches company websites, the search providers you approve (Wikidata included) and Gmail. Through
+Sellbird's code it also makes DNS lookups (MX, SPF, DKIM, DMARC and DNS blocklists),
+asks rdap.org for your sending domain's age when you check the domain, uses OpenStreetMap's place
+search (Nominatim) and map data (Overpass) for an OpenStreetMap search, and, when grading an
+address at a company with its own small mail server, asks that server over SMTP (see
+[the SMTP check](#find-the-person), which you can turn off).
 
 ## What you do in chat
 
@@ -74,6 +79,16 @@ addresses, on every redirect too. It connects to the address it checked.
 Hunter finds a contact on the company's site and grades the address. Only an address graded
 deliverable, or one the company publishes on its own site, can be emailed. Anything else waits,
 with its reason. Without a paid email-checking key, few addresses grade as verified.
+
+**The SMTP check.** For a company with its own small mail server (not Google, Microsoft or a mail
+gateway), grading asks that server directly, over SMTP on port 25 from your computer's internet
+address, whether the address exists, and then tries a made-up address to spot a server that
+accepts everything. Nothing is sent. Many home and office networks block port 25, and then the
+check says nothing. Where it works, the company's mail server sees your internet address, and
+address checks like this are something blocklists watch. The settings preview says whether it is
+on. It is on until you save the settings with `smtp_check` false; then an address is graded only
+from what the company publishes and the paid checks you saved keys for, and fewer grade as
+verified. `outreach_find_person` says in each result whether the check was allowed.
 
 ### Write
 
