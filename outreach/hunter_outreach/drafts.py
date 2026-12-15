@@ -33,6 +33,9 @@ RULES = (
 PLAN_RULE = ("Under a plan, step 1's angle is the arm's angle name, exactly, and the emails cite the arm's pain or proof "
              "as a source: {kind: buyer, fact_id, quote} for a fact, or {kind: owner_page or owner_description, "
              "source_id, quote} for the owner's own words.")
+NEED_RULE = ("Need evidence is quoted from this company's own site: cite it as a site source if you use it. Never "
+             "mention a sign that was not seen, never say the company needs or will buy anything, and take a need "
+             "caution as a reason for care, not a pitch.")
 
 
 def _won_facts(con, limit: int | None = None, fact_id: int | None = None) -> list[dict]:
@@ -128,6 +131,14 @@ def context(con, account_id: int, *, now: datetime | None = None) -> dict:
     }
     if arm:
         out.update(arm=_arm_out(arm), offer=plan.current(con)["offer"], rules=(*RULES, PLAN_RULE))
+    # only what was seen, with its quote: a sign not seen never reaches the drafter
+    seen = [n for n in detail["needs"] if n["state"] in ("evidenced", "met")]
+    out["need_evidence"] = [{"signal": n["question"], "quote": n["quote"], "url": n["url"]}
+                            for n in seen if n["state"] == "evidenced"]
+    out["need_caution"] = [{"signal": n["question"], "quote": n["quote"], "url": n["url"]}
+                           for n in seen if n["state"] == "met"]
+    if detail["needs"]:
+        out["rules"] = (*out["rules"], NEED_RULE)
     return out
 
 
