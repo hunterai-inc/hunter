@@ -168,6 +168,8 @@ def run(con, preview_id: str, actor: str) -> dict:
     if datetime.now(timezone.utc) - made > timedelta(minutes=PREVIEW_MINUTES):
         raise ValueError("That preview has expired. Preview the action again.")
     describe, apply = ACTIONS[payload["action"]]
+    if payload["action"] == "set_slack_channels" and describe(con, 0, payload["inputs"])[1] != payload["sentence"]:
+        raise ValueError("The Slack channel list or its approvals changed since this preview. Preview it again.")
     record = {"action": payload["action"], "target": payload["target"], "inputs": payload["inputs"], "preview_id": preview_id}
     claimed = con.execute(
         "UPDATE proposal SET status='used', decided_at=?, decided_by=? WHERE id=? AND status='pending'",
@@ -185,6 +187,8 @@ def run(con, preview_id: str, actor: str) -> dict:
         log(con, "action", actor, **record, error=str(error))
         con.commit()
         raise
+    if "approved" in result:
+        record["inputs"] = result["approved"]  # the checked list, not what was typed
     log(con, "action", actor, **record, result=result)
     con.commit()
     return {"done": payload["action"], "target": payload["target"], **result}

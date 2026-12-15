@@ -734,6 +734,8 @@ def clean_slack_channels(con, inputs: dict) -> dict:
                 raise ValueError(f"'{item['since']}' is not a date. Write it as 2026-01-01.")
         out.append(entry)
     team = sorted({d for d in (norm_domain(x) for x in inputs.get("team_domains") or []) if d})
+    if not team:
+        raise ValueError(NEED_TEAM)
     return {"channels": out, "team_domains": team}
 
 
@@ -790,7 +792,22 @@ MAX_THREAD_MESSAGES = 300
 MAX_THREAD_CHARS = 30_000
 SLACK_TS = re.compile(r"^\d{9,11}(\.\d+)?$")
 PERSON = re.compile(r"^person (\d+)$")
-SLACK_FIELDS = ("channel", "channel_id", "ts", "thread_ts", "text", "author_email", "channel_type")
+SLACK_FIELDS = ("channel", "channel_id", "ts", "thread_ts", "text", "author_email", "channel_type", "is_im", "is_mpim", "is_private")
+NEED_TEAM = "Tell me your company's email domains first, so your own team is never counted as a buyer."
+LINE_BREAKS = re.compile(r"\r\n|[\r\n\v\f\x85\u2028\u2029]")
+
+
+def _truthy(value) -> bool:
+    return str(value or "").strip().lower() in ("true", "1", "yes")
+
+
+def is_direct(channel_id: str, channel: str, channel_type: str = "", is_im=None, is_mpim=None) -> bool:
+    """Whether a message or channel is a direct message or a group direct message, by any of the ways Slack marks one.
+
+    A G id alone is not enough: old private channels have them. A G id with an mpim flag or an mpdm- name is.
+    """
+    return (channel_type.strip().lower() in ("im", "mpim") or _truthy(is_im) or _truthy(is_mpim)
+            or channel_id.startswith("D") or channel.startswith("mpdm-"))
 
 
 def slack_day(ts: str) -> str:
@@ -803,7 +820,7 @@ def slack_counts() -> dict:
             "buyer_messages": 0, "skipped_no_ts": 0, "skipped_other": 0, "before_since": 0, "refused_channel": {}}
 
 
-def _speaker(con, email: str | None, team: set[str], numbers: dict, key: str, offset: int) -> tuple[str, str]:
+def _speaker(con, email: str | None, team: set[str], numbers: dict, key: str) -> tuple[str, str]:
     """(label, side) for one author, decided from the email address, which is then forgotten.
 
     A contact Hunter holds is named with their account's domain; someone at a known account's domain is
@@ -822,20 +839,28 @@ def _speaker(con, email: str | None, team: set[str], numbers: dict, key: str, of
             return (f"{contact['name']}, {where}" if named else f"someone at {where}"), "buyer"
         if norm_domain(domain) and find_alias(con, "account", f"d:{norm_domain(domain)}"):
             return f"someone at {domain}", "buyer"
-    number = numbers.setdefault(key, offset + len(numbers) + 1)
+    hashed = hashlib.sha256(key.encode()).hexdigest()[:12]  # the author is remembered only as this hash, per thread
+    if hashed not in numbers:
+        numbers[hashed] = max(numbers.values(), default=0) + 1
+    number = numbers[hashed]
     return f"person {number}", "unknown"
+
+
+def _thread_text(messages: list[dict]) -> str:
+    """One line per message. A message's own line breaks are indented, so no line inside it can look like a speaker's."""
+    return "\n".join(f"[{m['speaker']}] {LINE_BREAKS.sub(chr(10) + '    ', m['text'])}" for m in messages)
 
 
 def _put_thread(con, channel: dict, team: set[str], thread_id: str, batch: list[dict]) -> dict:
     """Merge a batch of messages into one stored thread: by ts, a newer text replaces an older one (an edit)."""
     row = con.execute("SELECT payload FROM source_record WHERE source='slack' AND kind='slack_thread' AND source_id=?",
                       (thread_id,)).fetchone()
+    before = json.loads(row["payload"]) if row else {}
     incoming = {m["ts"]: m for m in sorted(batch, key=lambda m: float(m["ts"]))}
-    kept = {m["ts"]: m for m in (json.loads(row["payload"])["messages"] if row else []) if m["ts"] not in incoming}
-    offset = max((int(PERSON.match(m["speaker"]).group(1)) for m in kept.values() if PERSON.match(m["speaker"])), default=0)
-    numbers: dict = {}
+    kept = {m["ts"]: m for m in before.get("messages", []) if m["ts"] not in incoming}
+    numbers: dict = dict(before.get("speakers") or {})
     for ts, m in incoming.items():
-        speaker, side = _speaker(con, m.get("author_email"), team, numbers, m.get("author_key") or f"ts:{ts}", offset)
+        speaker, side = _speaker(con, m.get("author_email"), team, numbers, m.get("author_key") or f"ts:{ts}")
         kept[ts] = {"ts": ts, "speaker": speaker, "side": side, "text": m["text"]}
     messages, total, cut = [], 0, False
     for ts in sorted(kept, key=float):
@@ -847,9 +872,9 @@ def _put_thread(con, channel: dict, team: set[str], thread_id: str, batch: list[
         messages.append({**kept[ts], "text": text})
         total += len(text)
     date = slack_day(messages[0]["ts"])
-    payload = {"channel": channel["name"], "channel_id": thread_id.split("/")[0], "messages": messages}
+    payload = {"channel": channel["name"], "channel_id": thread_id.split("/")[0], "messages": messages, "speakers": numbers}
     props = {"date": date, "channel": channel["name"], "cut_at": len(messages) if cut else None}
-    text = "\n".join(f"[{m['speaker']}] {m['text']}" for m in messages)
+    text = _thread_text(messages)
     interaction, src_id, changed = put_interaction(con, "slack_thread", "slack", thread_id, f"#{channel['name']}, {date}",
                                                    text, payload, props)
     return {"interaction": interaction, "src_id": src_id, "changed": changed, "cut": cut, "messages": messages}
@@ -909,6 +934,25 @@ def _link_thread(con, channel: dict, team: set[str], thread: dict, batch: list[d
     return "linked"
 
 
+def _take_parent_from_day(con, channel: dict, team: set[str], thread_id: str) -> None:
+    """A thread's parent message must not also sit in that channel's day record for its date."""
+    channel_id, _, ts = thread_id.partition("/")
+    if ts.startswith("day/"):
+        return
+    day_id = f"{channel_id}/day/{slack_day(ts)}"
+    row = con.execute("SELECT payload FROM source_record WHERE source='slack' AND kind='slack_thread' AND source_id=?", (day_id,)).fetchone()
+    if not row:
+        return
+    payload = json.loads(row["payload"])
+    left = [m for m in payload["messages"] if m["ts"] != ts]
+    if len(left) == len(payload["messages"]):
+        return
+    payload["messages"] = left
+    date = slack_day(left[0]["ts"]) if left else slack_day(ts)
+    put_interaction(con, "slack_thread", "slack", day_id, f"#{channel['name']}, {date}", _thread_text(left), payload,
+                    {"date": date, "channel": channel["name"], "cut_at": None})
+
+
 def store_slack(con, approved: dict, messages: list[dict], counts: dict) -> None:
     """Group checked messages into threads (a thread with its replies; else one channel's day) and store them."""
     channels = {c["name"]: c for c in approved["channels"]}
@@ -919,11 +963,15 @@ def store_slack(con, approved: dict, messages: list[dict], counts: dict) -> None
             counts["before_since"] += 1
             continue
         thread = m.get("thread_ts") if SLACK_TS.match(m.get("thread_ts") or "") else None
+        if not thread and con.execute("SELECT 1 FROM source_record WHERE source='slack' AND kind='slack_thread' AND source_id=?",
+                                      (f"{m['channel_id']}/{m['ts']}",)).fetchone():
+            thread = m["ts"]  # the parent of a thread already stored: it belongs there, not in the day's record
         threads.setdefault(f"{m['channel_id']}/{thread}" if thread else f"{m['channel_id']}/day/{slack_day(m['ts'])}", []).append(m)
     team = set(approved["team_domains"])
     for thread_id, batch in threads.items():
         channel = channels[batch[0]["channel"]]
         stored = _put_thread(con, channel, team, thread_id, batch)
+        _take_parent_from_day(con, channel, team, thread_id)
         counts[_link_thread(con, channel, team, stored, batch)] += 1
         counts["messages"] += len(batch)
         counts["threads"] += 1
@@ -946,12 +994,14 @@ def import_slack_records(con, records: list[dict]) -> dict:
     approved = approved_slack(con)
     if not approved or not approved["channels"]:
         raise ValueError(NAME_CHANNELS_FIRST)
+    if not approved["team_domains"]:
+        raise ValueError(NEED_TEAM)
     names = {c["name"] for c in approved["channels"]}
     counts, messages = slack_counts(), []
     for record in records:
         r = {k: str(record[k]).strip() for k in SLACK_FIELDS if record.get(k) not in (None, "")}
         channel = r.get("channel", "").lstrip("#")
-        direct = r.get("channel_type") in ("im", "mpim") or r.get("channel_id", "").startswith("D") or channel.startswith("mpdm-")
+        direct = is_direct(r.get("channel_id", ""), channel, r.get("channel_type", ""), r.get("is_im"), r.get("is_mpim"))
         if direct or channel not in names:
             where = "direct messages" if direct else channel or "no channel"
             counts["refused_channel"][where] = counts["refused_channel"].get(where, 0) + 1
@@ -1098,13 +1148,18 @@ def import_slack_export(con, path: str | Path) -> dict:
     approved = approved_slack(con)
     if not approved or not approved["channels"]:
         raise ValueError(NAME_CHANNELS_FIRST)
+    if not approved["team_domains"]:
+        raise ValueError(NEED_TEAM)
     counts = {**slack_counts(), "channels": 0, "channels_not_named": 0, "direct_message_folders_skipped": 0,
               "channels_not_found": [], "not_imported": []}
     messages = []
     with SlackExport(Path(path)) as export:
-        known = {str(c["name"]): str(c["id"]) for c in _export_list(export, "channels.json", True) + _export_list(export, "groups.json")
-                 if c.get("name") and c.get("id")}
+        listed = _export_list(export, "channels.json", True) + _export_list(export, "groups.json")
+        known = {str(c["name"]): str(c["id"]) for c in listed if c.get("name") and c.get("id")}
         never = {str(d.get("id")) for d in _export_list(export, "dms.json")}
+        for c in listed:  # a group direct message listed among the channels, by a flag or an mpdm- name
+            if is_direct(str(c.get("id") or ""), str(c.get("name") or ""), "", c.get("is_im"), c.get("is_mpim")):
+                never |= {str(c.get("id")), str(c.get("name"))}
         never |= {str(m.get(k)) for m in _export_list(export, "mpims.json") for k in ("id", "name")}
         emails = {str(u["id"]): str((u.get("profile") or {}).get("email") or "") for u in _export_list(export, "users.json") if u.get("id")}
         counts["channels_not_named"] = len(set(known) - {c["name"] for c in approved["channels"]})
