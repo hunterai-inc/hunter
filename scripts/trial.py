@@ -24,7 +24,7 @@ from hunter import checks, facts, query, store
 
 REPO = Path(__file__).resolve().parents[1]
 FIELDS = ["account_id", "company", "website", "hunter_verdict", "reasons", "quotes", "pages", "owner_agrees", "owner_reason"]
-# Copies of connector/hunter_sellbird/tick.py's strings (a test in connector/tests keeps them equal).
+# Reasons Hunter's checking has recorded. NO_TEXT is hunter_outreach/fit.py's (a test in outreach/tests keeps them equal); TOO_LONG came from the retired connector and still appears in older records.
 NO_TEXT = "There was no readable text on the website"
 TOO_LONG = "Hunter could not finish checking this company in time"
 CANNOT_READ = "couldn't read the website"

@@ -159,19 +159,19 @@ class _Reader:
 
 
 async def read_site(domain: str, client: httpx.AsyncClient, sleep=asyncio.sleep) -> list[dict]:
-    """Up to six pages of one site as [{url, text}]. Raises Unreadable when not even the home page can be read."""
+    """Up to six pages of one site as [{url, text, html}]. Raises Unreadable when not even the home page can be read."""
     reader = _Reader(domain, client, sleep)
     try:
         final, html = await reader.page(f"https://{domain}/")
     except _Skip as skip:
         raise Unreadable(skip.why) from None
-    found = [{"url": final, "text": text_of(html)}]
+    found = [{"url": final, "text": text_of(html), "html": html}]
     for url in likely_links(html, final, reader.domain):
         try:
             page_url, page_html = await reader.page(url)
         except (_Skip, Unreadable):  # one page we may not or cannot read does not spoil the rest
             continue
-        found.append({"url": page_url, "text": text_of(page_html)})
+        found.append({"url": page_url, "text": text_of(page_html), "html": page_html})
     if sum(len(p["text"]) for p in found) < MIN_TEXT:
         raise Unreadable("it shows almost no text without JavaScript")
     return found

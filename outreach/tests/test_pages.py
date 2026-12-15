@@ -4,7 +4,7 @@ import time
 import pytest
 from conftest import Sleeps, Web, dental
 
-from hunter_sellbird import pages
+from hunter_outreach import pages
 
 
 async def test_reads_the_home_page_and_the_pages_likely_to_answer_the_checks():
@@ -198,3 +198,15 @@ async def test_a_redirect_to_www_still_finds_bare_host_links():
     async with web.client() as client:
         found = await pages.read_site("acme.example", client, sleep=Sleeps())
     assert "https://acme.example/booking" in [p["url"] for p in found]
+
+
+async def test_each_page_read_keeps_its_html_for_finding_people():
+    from conftest import Sleeps, Web, dental
+
+    web = Web({"smile.example": dental()})
+    async with web.client() as client:
+        found = await pages.read_site("smile.example", client, sleep=Sleeps())
+    home = found[0]
+    assert home["url"] == "https://smile.example/"
+    assert '<a href="/team">' in home["html"]
+    assert "Family dentistry since 1998" in home["text"]

@@ -1,16 +1,20 @@
+import asyncio
 import os
+import re
 import tempfile
 
 # Before hunter_outreach.sb chooses Sellbird's folder, and before anything imports Sellbird.
 os.environ["HUNTER_HOME"] = tempfile.mkdtemp(prefix="hunter-outreach-test-")
 os.environ.pop("HUNTER_WORKSPACE", None)
 
+import httpx  # noqa: E402
 import keyring  # noqa: E402
 import keyring.backend  # noqa: E402
 import keyring.errors  # noqa: E402
 import pytest  # noqa: E402
 
 from hunter import store  # noqa: E402
+from hunter_outreach import pages  # noqa: E402
 
 
 class MemoryKeyring(keyring.backend.KeyringBackend):
@@ -47,3 +51,103 @@ def con(tmp_path, monkeypatch):
     connection = store.connect()
     yield connection
     connection.close()
+
+
+class _Trickle(httpx.AsyncByteStream):
+    """A body that never finishes: a few bytes, then a pause, over and over."""
+
+    async def __aiter__(self):
+        for _ in range(1000):
+            await asyncio.sleep(0.05)
+            yield b"<p>x</p>"
+
+
+class Web:
+    """Invented websites served from memory, through httpx.MockTransport. Every request is recorded."""
+
+    def __init__(self, sites: dict):
+        self.sites, self.requests, self.agents = sites, [], set()
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(str(request.url))
+        self.agents.add(request.headers.get("user-agent", ""))
+        site = self.sites.get(request.url.host)
+        if site is None:
+            return httpx.Response(404)
+        path = request.url.path
+        if path in site.get("redirects", {}):
+            return httpx.Response(301, headers={"location": site["redirects"][path]})
+        if path == "/robots.txt":
+            if site.get("robots_raises"):
+                raise httpx.ConnectError("connection refused")
+            if "robots_status" in site:
+                return httpx.Response(site["robots_status"], text="")
+            robots = site.get("robots")
+            return httpx.Response(200, text=robots) if robots is not None else httpx.Response(404)
+        body = site.get("pages", {}).get(path)
+        if body is None:
+            return httpx.Response(404)
+        if site.get("trickle"):
+            return httpx.Response(200, stream=_Trickle(), headers={"content-type": "text/html"})
+        content = body.encode() if isinstance(body, str) else body
+        return httpx.Response(200, content=content, headers={"content-type": site.get("type", "text/html; charset=utf-8")})
+
+    def client(self, agent: bool = True) -> httpx.AsyncClient:
+        headers = {"User-Agent": pages.USER_AGENT} if agent else {}
+        return httpx.AsyncClient(transport=httpx.MockTransport(self), headers=headers,
+                                 timeout=pages.TIMEOUT, follow_redirects=True)
+
+
+class Sleeps:
+    def __init__(self):
+        self.calls = []
+
+    async def __call__(self, seconds):
+        self.calls.append(seconds)
+
+
+# check slug -> (a sentence meaning yes, a sentence meaning no)
+MARKERS = {
+    "phone_only_booking": ("We take appointments by phone only.", "Book online any time with our online booking."),
+    "several_dentists": ("Dr. Avery and Dr. Brooks see patients", "Our dentist, Dr. Avery, sees every patient"),
+    "evening_hours": ("Open until 8 pm on weekdays.", "We close at 5 pm every day."),
+}
+CHECKS = [
+    {"slug": "phone_only_booking", "question": "Is booking done by phone only, with no online booking?", "role": "must"},
+    {"slug": "several_dentists", "question": "Does the practice have more than one dentist?", "role": "must"},
+    {"slug": "evening_hours", "question": "Is the practice open in the evening or at weekends?", "role": "nice"},
+]
+
+
+def dental(phone_only=True, two=True, evenings=False, robots=""):
+    """An invented dental practice website: a home page linking to booking, team and blog pages."""
+    pick = lambda slug, yes: MARKERS[slug][0 if yes else 1]
+    return {"robots": robots, "pages": {
+        "/": ("<html><body><h1>Smile Dental</h1><p>Family dentistry since 1998. We look after the whole family, "
+              "from first teeth to dentures, in a calm and friendly practice near the park.</p>"
+              '<a href="/booking">Book a visit</a> <a href="/team">Our team</a> <a href="/blog">Blog</a></body></html>'),
+        "/booking": f"<html><body><p>{pick('phone_only_booking', phone_only)}</p><p>{pick('evening_hours', evenings)}</p></body></html>",
+        "/team": f"<html><body><p>{pick('several_dentists', two)} at our practice.</p></body></html>",
+        "/blog": "<html><body><p>Ten tips for brighter teeth.</p></body></html>",
+    }}
+
+
+def pages_in(prompt: str) -> dict[str, str]:
+    parts = re.split(r"^=== (\S+) ===$", prompt, flags=re.M)
+    return {parts[i]: parts[i + 1] for i in range(1, len(parts) - 1, 2)}
+
+
+async def think(prompt: str) -> dict:
+    """A stand-in for Claude: answers each check from the marker sentences on the pages."""
+    found, answers = pages_in(prompt), []
+    for slug, (yes, no) in MARKERS.items():
+        if f"- {slug}:" not in prompt:
+            continue
+        for url, text in found.items():
+            if yes in text or no in text:
+                answer, quote = ("yes", yes) if yes in text else ("no", no)
+                answers.append({"slug": slug, "answer": answer, "quote": quote, "url": url})
+                break
+        else:
+            answers.append({"slug": slug, "answer": "unclear", "reason": "not on the pages"})
+    return {"answers": answers}

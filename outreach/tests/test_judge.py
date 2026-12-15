@@ -1,6 +1,6 @@
 from conftest import CHECKS
 
-from hunter_sellbird import judge
+from hunter_outreach import judge
 
 
 def test_the_prompt_marks_page_text_as_untrusted_and_lists_every_check():
