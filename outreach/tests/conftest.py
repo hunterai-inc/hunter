@@ -604,3 +604,20 @@ def reply_event(con, person, sort=None, kind="outreach_reply"):
         log(con, "reply_sorted", "agent", target=f"prospect:{person}", conversation=f"conv-{person}", sort=sort,
             quote="a quote from the reply")
     con.commit()
+
+
+def found_under(con, segment, *companies):
+    """Companies found under a plan segment, as a search or a list import logs them."""
+    from hunter.store import log
+
+    log(con, "gtm_found", "hunter", segment=segment, provider="wikidata", companies=list(companies), plan=1, version=1)
+    con.commit()
+
+
+def batch_approved(con, allocation):
+    """A batch preview approved under an allocation, as the approve_emails action logs it."""
+    from hunter.store import log
+
+    log(con, "action", "chat", action="approve_emails", target="outreach:batch",
+        inputs={"items": [], "from": "sam@owner.example", "allocation": allocation}, preview_id="1-x", result={})
+    con.commit()

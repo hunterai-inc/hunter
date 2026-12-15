@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 import secrets
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -388,6 +389,129 @@ def counts(con, version: dict, now: datetime | None = None) -> dict[str, dict]:
         c["failures"] = c["counted"] - c["interested"]
         c["alpha"], c["beta"] = 1 + c["interested"], 1 + c["failures"]
     return out
+
+
+def allocations(con, version: dict) -> list[dict]:
+    """Every allocation logged for this plan version, oldest first."""
+    return [json.loads(r["payload"]) for r in con.execute(
+        "SELECT payload FROM event WHERE type='gtm_allocation' AND json_extract(payload, '$.plan')=? AND "
+        "json_extract(payload, '$.version')=? ORDER BY id", (version["plan"], version["version"]))]
+
+
+def _closed(con) -> set[str]:
+    """Allocations a batch preview was approved under."""
+    return {r[0] for r in con.execute(
+        "SELECT json_extract(payload, '$.inputs.allocation') FROM event WHERE type='action' AND "
+        "json_extract(payload, '$.action')='approve_emails' AND json_extract(payload, '$.error') IS NULL") if r[0]}
+
+
+def open_allocation(con, *, now: datetime | None = None, create: bool = True) -> dict | None:
+    """The split for the batch being built: the open allocation, or a new one. None when no plan is approved.
+
+    An allocation opens at the first batch step after the last approved batch and is reused until a
+    batch preview under it is approved. A new plan version voids it. Refused, with the reason, when the
+    fit checks changed, every arm is paused, or the counting fails: a batch never opens without a split.
+    """
+    v = current(con)
+    if not v:
+        return None
+    active = checks.active_set(con)
+    if not active or active["id"] != v["check_set"]:
+        raise ValueError("The fit checks changed after the plan was approved. Preview a plan version naming the "
+                         "new check set before the next batch.")
+    logged = allocations(con, v)
+    if logged and logged[-1]["allocation"] not in _closed(con):
+        return logged[-1]
+    if not create:
+        return None
+    live_arms = live(con, v)
+    if not live_arms:
+        raise ValueError("Every arm of the plan is paused, so no batch can open. outreach_plan shows which rules "
+                         "fired; preview a version with a new segment or angle, or retire_plan.")
+    try:
+        got = counts(con, v, now)
+        arms_in = [(a["id"], got[a["id"]]["alpha"], got[a["id"]]["beta"]) for a in live_arms]
+        seed = int(v["seed"]) + len(logged)
+        split = allocate.allocate(arms_in, seed, v["batch_size"], v["floor"])
+    except Exception as error:  # no split, no batch
+        raise ValueError(f"Hunter could not count the arms ({type(error).__name__}: {error}), so no batch opens.") from error
+    number = len(logged) + 1
+    payload = {"allocation": f"{v['plan']}.{v['version']}.{number}", "plan": v["plan"], "version": v["version"],
+               "number": number, "seed": seed, "batch_size": v["batch_size"], "floor": v["floor"],
+               "arms": [{"arm": arm, "alpha": alpha, "beta": beta} for arm, alpha, beta in arms_in], **split}
+    log(con, "gtm_allocation", "hunter", **payload)
+    con.commit()
+    return payload
+
+
+def _sellbird_ids(con, account_id: int) -> set[str]:
+    return {r[0][len("id:sellbird:"):] for r in con.execute(
+        "SELECT alias FROM alias WHERE object_id=? AND type='account' AND alias LIKE 'id:sellbird:%'", (account_id,))}
+
+
+def segment_of(con, account_id: int) -> str | None:
+    """The segment the company was last found under (gtm_found), or None."""
+    mine = _sellbird_ids(con, account_id)
+    for row in con.execute("SELECT payload FROM event WHERE type='gtm_found' ORDER BY id DESC"):
+        payload = json.loads(row["payload"])
+        if mine & set(payload.get("companies") or []):
+            return payload["segment"]
+    return None
+
+
+def assignments(con) -> dict[int, dict]:
+    """Account id -> its latest gtm_assigned payload."""
+    out = {}
+    for row in con.execute("SELECT payload FROM event WHERE type='gtm_assigned' ORDER BY id"):
+        payload = json.loads(row["payload"])
+        out[payload["account"]] = payload
+    return out
+
+
+def _arm_view(v: dict, arm: dict, allocation: str) -> dict:
+    segments, angles = names(v)
+    return {"arm": arm["id"], "plan_version": f"{v['plan']}.{v['version']}", "allocation": allocation,
+            "segment": segments[arm["segment"]], "angle": angles[arm["angle"]]}
+
+
+def assign(con, account_id: int, *, now: datetime | None = None) -> dict | None:
+    """The arm a company's emails go out on, chosen once and logged. None when no plan is approved.
+
+    Among the live arms of the company's segment, the one with the most slots left in the open
+    allocation; a tie is drawn from the allocation's seed and the company's id. With no slot left,
+    the company waits for the next batch.
+    """
+    v = current(con)
+    if not v:
+        return None
+    allocation = open_allocation(con, now=now)
+    live_arms = {a["id"]: a for a in live(con, v)}
+    mine = assignments(con).get(account_id)
+    if mine and mine["arm"] in live_arms:
+        return _arm_view(v, live_arms[mine["arm"]], mine["allocation"])
+    name = con.execute("SELECT name FROM object WHERE id=?", (account_id,)).fetchone()
+    name = name["name"] if name else f"Company {account_id}"
+    segment = segment_of(con, account_id)
+    if segment not in {s["id"] for s in v["segments"]}:
+        raise ValueError(f"{name} was found before this plan, or under a segment it no longer has, so it has no arm. "
+                         "Bring it in again as a list under a current segment (outreach_import_list with segment).")
+    candidates = [a for a in live_arms.values() if a["segment"] == segment]
+    if not candidates:
+        raise ValueError(f"{name}'s segment has no live arm, so it waits.")
+    used = defaultdict(int)
+    for row in con.execute("SELECT json_extract(payload, '$.arm') FROM event WHERE type='gtm_assigned' AND "
+                           "json_extract(payload, '$.allocation')=?", (allocation["allocation"],)):
+        used[row[0]] += 1
+    left = {a["id"]: allocation["slots"].get(a["id"], 0) - used[a["id"]] for a in candidates}
+    most = max(left.values())
+    if most <= 0:
+        raise ValueError(f"{name} waits for the next batch: every arm of its segment has used its slots in this one.")
+    tied = sorted(arm for arm, n in left.items() if n == most)
+    chosen = tied[0] if len(tied) == 1 else random.Random(f"{allocation['seed']}:{account_id}").choice(tied)
+    log(con, "gtm_assigned", "hunter", target=f"account:{account_id}", account=account_id, arm=chosen,
+        allocation=allocation["allocation"], plan=v["plan"], version=v["version"])
+    con.commit()
+    return _arm_view(v, live_arms[chosen], allocation["allocation"])
 
 
 def _kept_counts(con, version: dict, parent: dict | None) -> dict[str, dict]:
