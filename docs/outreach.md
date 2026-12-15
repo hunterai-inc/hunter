@@ -157,8 +157,12 @@ A small process on your computer, started at login on macOS, sends the approved 
 It reads the inbox every cycle while Gmail is connected, even when sending is paused. A reply
 matches by the sender's address or by the email thread, so a colleague's reply in the thread cancels the follow-ups. A colleague's
 opt-out puts both addresses on do-not-contact. Opt-out wording is checked against the person's whole message,
-minus Hunter's own lines, and against its subject. A message whose subject is "unsubscribe", as the
-unsubscribe link in your email sends, is an opt-out. A bounce also cancels that person's follow-ups.
+minus Hunter's own lines, and against its subject. Each email's unsubscribe link writes to you with the
+subject "unsubscribe" and a token of that email's own, which names no one. A message carrying the token is an
+opt-out for the person that email went to, whoever sends it: a shared inbox such as `info@`, a colleague or a
+forwarding address. A plain "unsubscribe" from an address Hunter never emailed, as older links without a token
+send, opts out everyone Hunter emailed at that sender's domain; if there is no one, "How's outreach going?" lists
+it so you can add the address yourself. A bounce also cancels that person's follow-ups.
 A bounce matches by its thread, or by a whole address it names, never by part of one.
 
 Before each follow-up, the sender also reads that email's Gmail thread, the senders only. If anyone

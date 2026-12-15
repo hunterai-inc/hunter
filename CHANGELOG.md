@@ -19,6 +19,10 @@ still change behaviour.
 - One matcher decides "stopped" for check 2, both previews, the export and the imported-stops pass.
   Hunter's own opt-outs and bounces, a person who replied, and the owner's do-not-contact list are
   matched in canonical form, as imported stops already were.
+- The unsubscribe link carries a per-email opaque token, and an unsubscribe is matched by it, so
+  one sent from a shared inbox, a colleague or a forwarding address still stops that person's
+  follow-ups. A plain "unsubscribe" from an unknown address opts out Hunter's people at its
+  domain, and one that matches no one is listed in `outreach_status`.
 
 ### Added
 

@@ -24,7 +24,8 @@ async def test_a_due_approved_email_is_sent_exactly_as_approved_with_a_way_to_op
     assert out["sent"] == 1 and statuses() == {1: "sent", 2: "approved", 3: "approved"}
     approved = sb.rows("SELECT body FROM outbox WHERE id=?", (ids[0],))[0]["body"]
     assert gmail.sent[0]["body"] == approved and gmail.sent[0]["to"] == "ana@lakeview.example"
-    assert ("List-Unsubscribe", "<mailto:sam@owner.example?subject=unsubscribe>") in gmail.sent[0]["headers"]
+    token = sender.unsubscribe_token(con, ids[0])
+    assert ("List-Unsubscribe", f"<mailto:sam@owner.example?subject=unsubscribe%20{token}>") in gmail.sent[0]["headers"]
     assert sb.rows("SELECT status FROM prospects")[0]["status"] == "contacted"
     assert events(con, "outreach_sent") == 1 and gmail.confirmed == 1
 
@@ -590,3 +591,75 @@ async def test_an_imported_reply_the_owner_named_in_include_does_not_stop_the_ap
     gmail = StandInGmail()
     out = await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
     assert out["sent"] == 1 and gmail.sent[0]["to"] == "ana@lakeview.example"
+
+
+# --- the unsubscribe link carries a per-email token, matched whoever sends it (audit I1) ----------------
+
+
+def _link(gmail, n=0) -> str:
+    return dict(gmail.sent[n]["headers"])["List-Unsubscribe"]
+
+
+def _subject_of(link: str) -> str:
+    from urllib.parse import unquote
+
+    return unquote(link.split("subject=", 1)[1].rstrip(">"))
+
+
+async def test_each_email_s_unsubscribe_link_carries_its_own_opaque_token(con):
+    await sendable(con)
+    await second_sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    links = [_link(gmail, 0), _link(gmail, 1)]
+    assert all(link.startswith("<mailto:sam@owner.example?subject=unsubscribe%20") for link in links)
+    assert links[0] != links[1]
+    assert "ana" not in links[0] and "lakeview" not in links[0]  # opaque: it names no one
+
+
+@pytest.mark.parametrize("clicker", ["info@lakeview.example", "front.desk@forwarded.example"])
+async def test_an_unsubscribe_from_the_link_sent_from_another_address_still_stops_the_follow_ups(con, clicker):
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    gmail.inbox = [inbound(clicker, "", subject=_subject_of(_link(gmail)), provider_id="u1")]
+    out = await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    assert out["inbox"]["opt_outs"] == 1
+    st = await sb.state()
+    assert await st.is_suppressed("ana@lakeview.example") == "opted_out"
+    assert statuses() == {1: "sent", 2: "cancelled", 3: "cancelled"}
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(days=3), sleep=no_sleep)
+    assert len(gmail.sent) == 1
+
+
+async def test_an_unsubscribe_with_a_token_hunter_never_sent_stops_no_one(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    gmail.inbox = [inbound("someone@stranger.example", "", subject="unsubscribe 0123456789abcdef0123", provider_id="u2")]
+    out = await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    assert out["inbox"]["opt_outs"] == 0 and statuses()[2] == "approved"
+    assert events(con, "outreach_unsubscribe_unmatched") == 1
+
+
+async def test_a_plain_unsubscribe_from_a_colleague_at_the_same_domain_stops_hunter_s_people_there(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    gmail.inbox = [inbound("info@lakeview.example", "", subject="unsubscribe", provider_id="u3")]
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    st = await sb.state()
+    assert await st.is_suppressed("ana@lakeview.example") and await st.is_suppressed("info@lakeview.example")
+    assert statuses() == {1: "sent", 2: "cancelled", 3: "cancelled"}
+
+
+async def test_an_unmatched_unsubscribe_is_shown_in_the_status(con):
+    from hunter_outreach import report
+
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    gmail.inbox = [inbound("someone@stranger.example", "", subject="unsubscribe", provider_id="u4")]
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    shown = await report.status(con)
+    assert shown["unsubscribes_unmatched"] == [{"from": "someone@stranger.example", "subject": "unsubscribe"}]

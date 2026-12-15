@@ -10,6 +10,8 @@ over six days, sending pauses itself until the owner has looked.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import random
 import re
 from contextlib import closing
@@ -33,6 +35,19 @@ INBOX_GAP = timedelta(days=6)
 INBOX_GAP_REASON = ("Hunter could not read your inbox for over 6 days, so it may have missed replies. "
                     "Check your inbox, then resume.")
 ADDRESS = re.compile(r"[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+")
+UNSUBSCRIBE_TOKEN = re.compile(r"\bunsubscribe\s+([0-9a-f]{20})\b", re.I)
+UNSUBSCRIBE_KEY = "outreach_unsubscribe_key"   # a random secret in the workspace's database; it never leaves it
+
+
+def unsubscribe_token(con, item_id) -> str:
+    """An opaque token for one email's unsubscribe link: an HMAC of its outbox id under the workspace's secret. It
+    names no one, and only this workspace can tell which email it belongs to."""
+    key = store.secret(con, UNSUBSCRIBE_KEY)
+    return hmac.new(key.encode(), f"outbox:{item_id}".encode(), hashlib.sha256).hexdigest()[:20]
+
+
+def unsubscribe_header(con, s: dict, item_id) -> tuple[str, str]:
+    return ("List-Unsubscribe", f"<mailto:{s['address']}?subject=unsubscribe%20{unsubscribe_token(con, item_id)}>")
 
 
 def _utcnow() -> datetime:
@@ -167,6 +182,12 @@ async def read_inbox(con, st, gmail, s: dict, now: datetime | None = None) -> di
                 counts["bounces"] += 1
                 await st.mark_reply_processed(message.provider_id)
             continue
+        token = UNSUBSCRIBE_TOKEN.search(str(message.subject or ""))
+        if token:  # the unsubscribe link: matched by its token, whoever sends it (a shared inbox, a forward)
+            opted = await _unsubscribe_link(con, st, s, message, token.group(1).lower())
+            counts["opt_outs"] += opted
+            await st.mark_reply_processed(message.provider_id)
+            continue
         p = await st.get_prospect_by_email(message.from_email)
         sent = sb.rows(f"SELECT * FROM outbox WHERE prospect_id=? AND {HUNTER_ROWS} ORDER BY step", (p.id,)) if p else []
         if not sent:  # not from the person: perhaps a colleague answering in the thread Hunter started
@@ -174,6 +195,9 @@ async def read_inbox(con, st, gmail, s: dict, now: datetime | None = None) -> di
             p = await st.get_prospect(thread[0]["prospect_id"]) if thread else None
             sent = sb.rows(f"SELECT * FROM outbox WHERE prospect_id=? AND {HUNTER_ROWS} ORDER BY step", (p.id,)) if p else []
         if not sent:
+            if _plain_unsubscribe(message.subject):  # an older link, without a token, from another address
+                counts["opt_outs"] += await _unsubscribe_by_domain(con, st, s, message)
+                await st.mark_reply_processed(message.provider_id)
             continue  # not a thread Hunter started
         opted = await reply(con, st, p, sent, message, s)
         counts["replies"] += 1
@@ -182,6 +206,52 @@ async def read_inbox(con, st, gmail, s: dict, now: datetime | None = None) -> di
     gmail.confirm_read()
     await st.set_setting(INBOX_READ_AT, (now or _utcnow()).isoformat(timespec="seconds"))
     return counts
+
+
+def _plain_unsubscribe(subject) -> bool:
+    return " ".join(str(subject or "").split()).lower() == "unsubscribe"
+
+
+def _unmatched(con, message) -> None:
+    log(con, "outreach_unsubscribe_unmatched", "hunter", **{"from": (message.from_email or "").strip().lower(),
+                                                            "subject": " ".join(str(message.subject or "").split())[:200]})
+    con.commit()
+
+
+async def _opt_out_rows(con, st, s: dict, rows: list[dict], message, rule: str) -> int:
+    """Opt out each person these emails went to, by the address each link was for. The number of people."""
+    people = 0
+    for pid in dict.fromkeys(r["prospect_id"] for r in rows):
+        p = await st.get_prospect(pid)
+        if not p:
+            continue
+        sent = sb.rows(f"SELECT * FROM outbox WHERE prospect_id=? AND {HUNTER_ROWS} ORDER BY step", (pid,))
+        if sent:
+            people += int(await reply(con, st, p, sent, message, s, unsubscribe=rule))
+    return people
+
+
+async def _unsubscribe_link(con, st, s: dict, message, token: str) -> int:
+    """The unsubscribe link's message: the email whose token it carries, found by its token, not its sender."""
+    for row in sb.rows(f"SELECT * FROM outbox WHERE {HUNTER_ROWS}"):
+        if hmac.compare_digest(unsubscribe_token(con, row["id"]), token):
+            return await _opt_out_rows(con, st, s, [row], message, "unsubscribe_link")
+    _unmatched(con, message)
+    return 0
+
+
+async def _unsubscribe_by_domain(con, st, s: dict, message) -> int:
+    """A plain "unsubscribe" from an address Hunter never emailed, as an older link without a token sends. Not sure
+    whom it is for, so every person Hunter emailed at the sender's domain is opted out. None: it is shown in status."""
+    from . import sendcheck
+
+    domain = sendcheck.canonical(message.from_email).rpartition("@")[2]
+    rows = [r for r in sb.rows(f"SELECT * FROM outbox WHERE {HUNTER_ROWS}")
+            if domain and sendcheck.canonical(r["to_email"]).rpartition("@")[2] == domain]
+    if not rows:
+        _unmatched(con, message)
+        return 0
+    return await _opt_out_rows(con, st, s, rows, message, "unsubscribe_domain")
 
 
 async def _bounced_item(st, message) -> dict | None:
@@ -239,10 +309,11 @@ async def imported_stops(con, st) -> dict:
     return {"suppressed": added, "cancelled": cancelled}
 
 
-async def reply(con, st, p, sent: list[dict], message, s: dict) -> bool:
+async def reply(con, st, p, sent: list[dict], message, s: dict, unsubscribe: str = "") -> bool:
     """Cancel the person's follow-ups at once, record the reply, and keep an opt-out off for good. True for an opt-out.
 
     Their words are read as Sellbird's handler reads them: the whole message minus every line we sent them.
+    unsubscribe names the rule when the message is the unsubscribe link's, which is an opt-out whatever it says.
     """
     body = message.body or ""
     ours = sb.OurText([*[i["body"] or "" for i in sb.rows("SELECT body FROM outbox WHERE prospect_id=?", (p.id,))],
@@ -251,7 +322,8 @@ async def reply(con, st, p, sent: list[dict], message, s: dict) -> bool:
     their_text = ours.remove(body)
     stripped = sb.strip_quoted_reply(body) or body
     text = ours.remove(stripped).strip() or stripped.strip()
-    opted = sb.opt_out_reason(their_text, text) or _subject_opt_out(message.subject, sent)
+    opted = ({"rule": unsubscribe, "matched": "unsubscribe"} if unsubscribe else
+             sb.opt_out_reason(their_text, text) or _subject_opt_out(message.subject, sent))
     sender_address = (message.from_email or "").strip().lower()
     other = bool(sender_address) and sender_address != (p.email or "").lower()
     cancelled = await st.cancel_pending_outbox_for_prospect(p.id, reason="opted_out" if opted else "replied")
@@ -370,7 +442,7 @@ async def send_due(con, st, gmail, s: dict, now: datetime, sleep, rng, clock=Non
             result = await gmail.send_email(item["to_email"], item["subject"], item["body"],
                                             thread_ref=thread.get("thread_ref") or "",
                                             in_reply_to=thread.get("message_id") or "",
-                                            headers=[("List-Unsubscribe", f"<mailto:{s['address']}?subject=unsubscribe>")])
+                                            headers=[unsubscribe_header(con, s, item["id"])])
         except Exception as error:  # it may have gone out: never sent again
             await st.update_outbox_item(item["id"], status="failed", error=f"may have gone out: {type(error).__name__}")
             log(con, "outreach_send_unknown", "hunter", target=target, error=f"{type(error).__name__}: {error}")
