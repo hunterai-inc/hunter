@@ -2,6 +2,7 @@ import asyncio
 import os
 import re
 import tempfile
+from datetime import datetime
 
 # Before hunter_outreach.sb chooses Sellbird's folder, and before anything imports Sellbird.
 os.environ["HUNTER_HOME"] = tempfile.mkdtemp(prefix="hunter-outreach-test-")
@@ -251,3 +252,55 @@ async def add_person(con, company, account, email="ana@lakeview.example", status
     con.commit()
     find.sync(con)
     return pid
+
+
+DRAFTED_AT = datetime(2026, 12, 1, 15, 0)  # a Tuesday, in the past, so Sellbird's claim of a due email works
+
+
+def emails(url="https://lakeview.example/booking", buyer=None):
+    site = {"kind": "site", "url": url, "quote": BOOKING}
+    second = [site] + ([{"kind": "buyer", "fact_id": buyer, "quote": "The phones never stop ringing at lunch."}]
+                       if buyer else [])
+    return [
+        {"step": 1, "subject": "Phone bookings at Lakeview", "angle": "Phone only booking misses evening callers",
+         "body": "Hi Ana,\n\nYour booking page says appointments are by phone only. Busy front desks often miss "
+                 "evening calls. Would a short call next week be useful?", "sources": [site]},
+        {"step": 2, "subject": "Lunchtime calls at Lakeview",
+         "body": "Hi Ana,\n\nOne more thought on phone bookings. Owners we work with told us the phones never stop "
+                 "at lunch. Is that true at Lakeview too?", "sources": second},
+        {"step": 3, "subject": "Last note on bookings",
+         "body": "Hi Ana,\n\nThis is my last note. Reply any time if phone bookings become a priority.",
+         "sources": []},
+    ]
+
+
+def buyer_fact(con, tmp_path):
+    """A won deal whose buyer said something, as the brain holds it after an import and a read."""
+    from hunter import facts, ingest
+
+    deals = tmp_path / "deals.csv"
+    deals.write_text("Record ID,Deal Name,Deal Stage,Associated Company,Company Domain\n"
+                     "1,Harbor expansion,Closed Won,Harbor Dental,harbor.example\n")
+    ingest.import_csv(con, deals)
+    calls = tmp_path / "calls"
+    calls.mkdir()
+    (calls / "a.md").write_text("deal: Harbor expansion\ndate: 2026-10-01\ntype: call\n\n"
+                                "Buyer: The phones never stop ringing at lunch.\n")
+    ingest.import_conversations(con, calls)
+    interaction = con.execute("SELECT from_id FROM link WHERE type='interaction_deal'").fetchone()[0]
+    facts.record(con, interaction, [{"type": "pain", "value": "busy phones", "quote": "The phones never stop ringing at lunch."}])
+    return con.execute("SELECT id FROM fact WHERE predicate='pain'").fetchone()[0]
+
+
+async def drafted(con, **settings_changes):
+    """Lakeview Dental, fitting, with Ana's verified address and a saved three-email draft."""
+    from hunter_outreach import drafts, settings
+
+    if not settings.current(con):
+        save_settings(con, **settings_changes)
+    company, account = await add_company(con)
+    url = fit_company(con, account)
+    await add_person(con, company, account)
+    out = await drafts.save(con, account, emails(url), now=DRAFTED_AT)
+    assert out["saved"], out
+    return account, [item["id"] for item in out["items"]]

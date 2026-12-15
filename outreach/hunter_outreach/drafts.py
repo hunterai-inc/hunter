@@ -1,0 +1,168 @@
+"""Drafting in chat: what Claude writes one company's three emails from, and what a draft must pass to be saved.
+
+Hunter saves a draft only when every quote it cites is where it says, Sellbird's style rules
+pass, and Sellbird's pre-send check passes on the exact text that will be sent, footer included.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+
+from hunter import analyze, checks, facts, ingest
+from hunter.store import log
+
+from . import sb, settings
+
+STEPS = (1, 2, 3)
+DAYS_AFTER_FIRST = {1: 0, 2: 3, 3: 7}
+BUYER_TYPES = ("buying_reason", "pain", "decision_criterion")
+MAX_BUYER_QUOTES = 15
+MAX_ANGLE = 120
+RULES = (
+    "Write three emails: step 1, then follow-ups 2 and 3. Step 1 has at most 60 words, step 2 at most 50, step 3 at most 30.",
+    "A subject has at most 6 words. Do not open with I or We. At most one question mark. No dashes between words, "
+    "no exclamation marks, no lists.",
+    "Hunter adds the sign-off, the postal address and the opt-out line. Do not write them.",
+    "Each email lists its sources: {kind: site, url, quote} copied word for word from a page above, or "
+    "{kind: buyer, fact_id, quote} copied from a buyer quote above.",
+    "The three emails together cite at least one site quote, and at least one buyer quote when there are any. "
+    "Step 1 gives the angle, why this company, in up to 120 characters.",
+)
+
+
+def buyer_quotes(con) -> list[dict]:
+    """What buyers of won deals said, word for word, for the draft to build on."""
+    marks = ",".join("?" * len(BUYER_TYPES))
+    rows = con.execute(
+        "SELECT f.id, f.predicate, f.value, f.quote FROM fact f JOIN object o ON o.id=f.object_id"
+        " WHERE o.type='deal' AND json_extract(o.props, '$.outcome')='won'"
+        f" AND f.status IN ('extracted', 'confirmed', 'observed') AND f.predicate IN ({marks})"
+        " ORDER BY f.status='confirmed' DESC, f.id DESC LIMIT ?", (*BUYER_TYPES, MAX_BUYER_QUOTES))
+    return [{"fact_id": r["id"], "type": r["predicate"], "value": r["value"], "quote": r["quote"]} for r in rows]
+
+
+def _person(con, account_id: int) -> dict | None:
+    row = con.execute("SELECT payload FROM event WHERE type='person_found' AND json_extract(payload, '$.target')=?"
+                      " ORDER BY id DESC LIMIT 1", (f"account:{account_id}",)).fetchone()
+    found = json.loads(row["payload"]) if row else None
+    if not found or not found["sendable"] or not found["prospect"]:
+        return None
+    people = sb.rows("SELECT id, first_name, last_name, email, title FROM prospects WHERE id=?", (found["prospect"],))
+    return people[0] if people else None
+
+
+def footer(s: dict) -> str:
+    sign = s["sender_name"] + (f"\n{s['signature']}" if s["signature"] else "")
+    return f"{sign}\n\n{s['postal_address']}\n{s['opt_out_line']}"
+
+
+def compose(body: str, s: dict) -> str:
+    return f"{body.rstrip()}\n\n{footer(s)}"
+
+
+def _ready(con, account_id: int) -> tuple[dict, dict, dict]:
+    s = settings.current(con)
+    if not s:
+        raise ValueError("Save the outreach settings first.")
+    detail = checks.lead_detail(con, account_id)
+    person = _person(con, account_id)
+    if not person:
+        raise ValueError(f"{detail['name']} has no person with an address that can be emailed. "
+                         "Use outreach_find_person first.")
+    return s, detail, person
+
+
+def context(con, account_id: int) -> dict:
+    s, detail, person = _ready(con, account_id)
+    angles = [{k: p[k] for k in ("dimension", "value", "won", "n", "label")}
+              for p in analyze.patterns(con, goal="won")["patterns"] if p["direction"] == "wins more"][:5]
+    return {
+        "account_id": account_id, "company": detail["name"], "person": person,
+        "fit": [{k: c.get(k) for k in ("question", "answer", "quote")} for c in detail["checks"]],
+        "pages": detail["pages"], "note": detail["note"], "buyer_quotes": buyer_quotes(con), "won_patterns": angles,
+        "offer": (checks.active_set(con) or {}).get("offer", ""), "rules": RULES, "footer_added": footer(s),
+    }
+
+
+def _source_problem(con, account_id: int, domain: str, source: dict) -> str | None:
+    kind, quote = source.get("kind"), str(source.get("quote", ""))
+    if kind == "site":
+        want = checks._url_key(str(source.get("url", "")))
+        page = next((p for p in checks.pages(con, account_id)
+                     if checks._url_key(p["url"]) == want and checks.on_site(p["url"], domain)), None)
+        if not page:
+            return f"No saved page of this company's own site has the url {source.get('url')}"
+        return facts.quote_problem(quote, page["text"], "page")
+    if kind == "buyer":
+        row = con.execute("SELECT quote, status FROM fact WHERE id=?", (source.get("fact_id"),)).fetchone()
+        if not row or row["status"] == "rejected":
+            return f"No buyer quote has id {source.get('fact_id')}"
+        return facts.quote_problem(quote, row["quote"], "buyer quote")
+    return "Each source is kind site (url, quote) or kind buyer (fact_id, quote)"
+
+
+def _problems(con, account_id: int, s: dict, detail: dict, person: dict, by_step: dict) -> list[str]:
+    lead = next(l for l in checks.leads(con) if l["account_id"] == account_id)
+    domain = ingest.norm_domain(lead["domain"])
+    names = tuple(n for n in (detail["name"], person["first_name"], person["last_name"]) if n)
+    problems, kinds = [], set()
+    angle = " ".join(str(by_step[1].get("angle", "")).split())
+    if not 1 <= len(angle) <= MAX_ANGLE:
+        problems.append(f"Step 1 needs an angle of 1 to {MAX_ANGLE} characters.")
+    for step in STEPS:
+        e = by_step[step]
+        subject, body = " ".join(str(e.get("subject", "")).split()), str(e.get("body", "")).strip()
+        problems += [f"Step {step}: {p}" for p in
+                     sb.style_problems(subject, body, kind="cold", step=step, names=names, last=step == STEPS[-1])]
+        verdict = sb.pre_send_check(person["email"], subject, compose(body, s), prospect=None, kind="sequence",
+                                    postal_address=s["postal_address"], do_not_contact=s["do_not_contact"])
+        problems += [f"Step {step}: {r}" for r in verdict.reasons]
+        for source in e.get("sources") or []:
+            problem = _source_problem(con, account_id, domain, source if isinstance(source, dict) else {})
+            if problem:
+                problems.append(f"Step {step}: {problem}")
+            else:
+                kinds.add(source["kind"])
+    if "site" not in kinds:
+        problems.append("Cite at least one quote from this company's own site.")
+    if buyer_quotes(con) and "buyer" not in kinds:
+        problems.append("Cite at least one buyer quote from the brain.")
+    return problems
+
+
+async def save(con, account_id: int, emails: list[dict], *, now: datetime | None = None) -> dict:
+    s, detail, person = _ready(con, account_id)
+    by_step = {int(e.get("step") or 0): e for e in (emails or []) if isinstance(e, dict)}
+    if len(emails or []) != len(STEPS) or sorted(by_step) != list(STEPS):
+        raise ValueError("Give exactly three emails, with steps 1, 2 and 3.")
+    problems = _problems(con, account_id, s, detail, person, by_step)
+    if problems:
+        return {"saved": False, "problems": problems}
+    existing = sb.rows("SELECT id, status FROM outbox WHERE prospect_id=? AND campaign_id LIKE 'hunter:%'",
+                       (person["id"],))
+    if any(r["status"] not in ("pending_review", "cancelled") for r in existing):
+        raise ValueError(f"{person['email']} already has approved or sent emails. A new draft cannot replace them.")
+    st = await sb.state()
+    for r in existing:
+        if r["status"] == "pending_review":
+            await st.update_outbox_item(r["id"], status="cancelled", error="replaced by a newer draft")
+    start = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    campaign = f"hunter:{account_id}:{len(existing) // len(STEPS) + 1}"
+    angle = " ".join(str(by_step[1]["angle"]).split())
+    items = []
+    for step in STEPS:
+        e = by_step[step]
+        send_at = (start + timedelta(days=DAYS_AFTER_FIRST[step])).isoformat(timespec="seconds")
+        item = await st.add_outbox_item(
+            prospect_id=person["id"], to_email=person["email"], subject=" ".join(str(e["subject"]).split()),
+            body=compose(str(e["body"]).strip(), s), send_at=send_at, status="pending_review",
+            campaign_id=campaign, step=step, kind="sequence")
+        if not item:
+            raise ValueError("This draft was already saved. Show the batch with outreach_preview approve_emails.")
+        log(con, "outreach_draft", "agent", target=f"outbox:{item}", account=account_id, prospect=person["id"],
+            step=step, angle=angle, sources=e.get("sources") or [])
+        items.append({"id": item, "step": step, "send_from": send_at})
+    con.commit()
+    return {"saved": True, "items": items,
+            "next": "Draft the next company, or show the batch with outreach_preview approve_emails."}
