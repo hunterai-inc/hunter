@@ -423,7 +423,10 @@ def gate(con, company_id: str) -> tuple[str, str]:
     got = answers(con, account, current)
     verdict = fit(current, got)
     if verdict == "fits":
-        return "send", ""
+        from . import needs  # here, not at the top: needs builds on this module
+
+        held = needs.hold_reason(con, account)
+        return ("hold", _short(held)) if held else ("send", "")
     if verdict == "not checked":
         return "hold", "Waiting to be checked"
     musts = [c for c in current["checks"] if c["role"] == "must"]
@@ -449,10 +452,15 @@ def matched_patterns(props: dict, wins: list[dict]) -> list[str]:
 
 
 def rank(con, fit_filter: str = "", limit: int = 50, offset: int = 0) -> dict:
-    """Every lead with its fit, ordered: fits first, then by nice-to-haves met, then by winning patterns matched."""
+    """Every lead with its fit and need evidence, ordered: fits first; within each fit, by need tier (strong,
+    some, none, not checked enough, may already be met), then by signs seen and their points, then by
+    nice-to-haves met, then by winning patterns matched."""
+    from . import needs  # here, not at the top: needs builds on this module
+
     if fit_filter and fit_filter not in FITS:
         raise ValueError(f"'{fit_filter}' is not a fit. Use one of: {', '.join(FITS)}.")
     current = active_set(con)
+    need_set = needs.active_set(con)
     wins = [p for p in analyze.patterns(con, goal="won")["patterns"] if p["direction"] == "wins more"]
     musts = [c for c in (current or {}).get("checks", []) if c["role"] == "must"]
     nices = [c for c in (current or {}).get("checks", []) if c["role"] == "nice"]
@@ -463,16 +471,19 @@ def rank(con, fit_filter: str = "", limit: int = 50, offset: int = 0) -> dict:
         rows.append({
             "account_id": lead["account_id"], "name": lead["name"], "domain": lead["domain"],
             "sellbird_companies": lead["companies"], "fit": fit(current, got), "must_met": f"{met(musts)} of {len(musts)}", "nice_met": f"{met(nices)} of {len(nices)}",
+            "need": needs.for_account(con, lead["account_id"], need_set),
             "patterns": matched_patterns(lead["props"], wins), "state": lead_state(con, lead["account_id"]) or None,
             "_nice": met(nices),
         })
-    rows.sort(key=lambda r: (FITS.index(r["fit"]), -r["_nice"], -len(r["patterns"]), r["name"] or ""))
+    rows.sort(key=lambda r: (FITS.index(r["fit"]), needs.TIERS.index(r["need"]["tier"]), -r["need"]["evidenced_count"],
+                             -r["need"]["need_points"], -r["_nice"], -len(r["patterns"]), r["name"] or ""))
     counts = {f: sum(r["fit"] == f for r in rows) for f in FITS}
     if fit_filter:
         rows = [r for r in rows if r["fit"] == fit_filter]
     for row in rows:
         row.pop("_nice")
-    return {"check_set": current, "counts": counts, "total": len(rows), "leads": rows[offset:offset + limit]}
+    return {"check_set": current, "need_set": need_set, "counts": counts, "total": len(rows),
+            "leads": rows[offset:offset + limit]}
 
 
 # --- how the checks did --------------------------------------------------------------
@@ -617,12 +628,17 @@ PAGE_NOTE = (
 
 
 def lead_detail(con, account_id: int) -> dict:
-    """One lead: each check with its answer and quote, the saved pages, the emails, and its history."""
+    """One lead: each check with its answer and quote, each need signal with its finding, the saved pages, the
+    emails, and its history."""
+    from . import needs  # here, not at the top: needs builds on this module
+
     lead = next((l for l in leads(con) if l["account_id"] == account_id), None)
     if not lead:
         raise ValueError(f"No company from Sellbird has id {account_id}.")
     current = active_set(con)
     got = answers(con, account_id, current) if current else None
+    need_set = needs.active_set(con)
+    found = needs.findings(con, account_id, need_set)
     domain = ingest.norm_domain(lead["domain"])
     people = [replied for account, replied in _emailed(con) if account == account_id]
     history = [
@@ -636,6 +652,8 @@ def lead_detail(con, account_id: int) -> dict:
         "account_id": account_id, "name": lead["name"], "domain": lead["domain"], "fit": fit(current, got),
         "state": lead_state(con, account_id) or None,
         "checks": [{**c, **((got or {}).get(c["slug"]) or {"answer": "not checked"})} for c in (current or {}).get("checks", [])],
+        "need": needs.score(need_set, found),
+        "needs": needs.detail(need_set, found),
         "pages": [{"url": p["url"], "fetched_at": p["fetched_at"], "text": p["text"][:PAGE_TEXT_SHOWN],
                    "text_cut_at": PAGE_TEXT_SHOWN if len(p["text"]) > PAGE_TEXT_SHOWN else None}
                   for p in pages(con, account_id) if on_site(p["url"], domain)],

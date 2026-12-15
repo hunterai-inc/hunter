@@ -31,6 +31,8 @@ MET_FOR_NEED = "this signal is a sign of need: answer evidenced or not_found, no
 NO_PAGES = "no page of this company's own site is saved"
 OFF_SITE = "page not on this company's own site"
 REJECTED = "its quote was rejected"
+ALLOWED = {"any": TIERS, "some": ("strong", "some"), "strong": ("strong",)}
+NOT_YET = "not checked against these signals yet"
 
 
 def _text(signal: dict, key: str) -> str:
@@ -242,3 +244,19 @@ def score(current: dict | None, got: dict | None) -> dict:
 
 def for_account(con, account_id: int, current: dict | None) -> dict:
     return score(current, findings(con, account_id, current))
+
+
+def detail(current: dict | None, got: dict | None) -> list[dict]:
+    """Each signal of the active set with its finding, for one company's page."""
+    return [{**s, **((got or {}).get(s["slug"]) or {"state": "not_checked", "reason": NOT_YET})}
+            for s in (current or {}).get("signals", [])]
+
+
+def hold_reason(con, account_id: int) -> str:
+    """Why a company that fits waits for need evidence, or '' when the owner's level lets its email go."""
+    current = active_set(con)
+    level = (current or {}).get("min_tier", "any")
+    if level == "any":
+        return ""
+    got = for_account(con, account_id, current)
+    return "" if got["tier"] in ALLOWED[level] else f"Need evidence below the level you chose ({got['label']})"

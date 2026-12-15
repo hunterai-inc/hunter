@@ -1,9 +1,9 @@
 import json
 
 import pytest
-from conftest import BOOKING, CHECKS, TEAM
+from conftest import BOOKING, CHECKS, NEED_PAGE, NEED_URL, NEEDS, TEAM, need
 
-from hunter import actions, checks, facts, ingest, store
+from hunter import actions, checks, facts, ingest, needs, store
 
 BOOKING_URL, TEAM_URL = "https://lakeview.example/booking", "https://lakeview.example/team"
 YES = [
@@ -230,3 +230,89 @@ def test_a_cancelled_lead_is_cancelled_even_without_a_website_of_its_own(con):
     act(con, "cancel_lead", account)
     assert checks.gate(con, "c2") == ("cancel", "Cancelled in Hunter")
     assert checks.gate(con, "c1") == ("cancel", "Cancelled in Hunter")
+
+
+def test_a_need_level_of_some_holds_a_fitted_company_below_it_with_the_reason(con, lead, checked):
+    checked(YES)
+    needs.save_set(con, NEEDS, "x", "test", min_tier="some")
+    checks.save_page(con, lead, NEED_URL, NEED_PAGE)
+    con.commit()
+    assert checks.gate(con, "c1") == ("hold", "Need evidence below the level you chose (Not checked enough)")
+    needs.record(con, lead, [need(s["slug"], "not_found") for s in NEEDS], "test")
+    assert checks.gate(con, "c1") == ("hold", "Need evidence below the level you chose (No need evidence found)")
+    needs.record(con, lead, [need("call_to_book")], "test")
+    assert checks.gate(con, "c1") == ("send", "")
+    needs.record(con, lead, [need("call_to_book"), need("answering_service", "met")], "test")
+    assert checks.gate(con, "c1") == ("hold", "Need evidence below the level you chose (Need may already be met)")
+
+
+def test_a_need_level_of_any_never_holds_email_and_a_new_set_does_not_pause_it(con, lead, checked):
+    checked(YES)
+    needs.save_set(con, NEEDS, "x", "test")
+    checks.save_page(con, lead, NEED_URL, NEED_PAGE)
+    con.commit()
+    assert checks.gate(con, "c1") == ("send", "")
+    needs.record(con, lead, [need("answering_service", "met")], "test")
+    assert checks.gate(con, "c1") == ("send", "")  # may already be met ranks last, and is not held
+
+
+def test_a_strong_level_applies_to_a_new_set_at_once_but_a_released_lead_still_goes(con, lead, checked):
+    checked(YES)
+    checks.save_page(con, lead, NEED_URL, NEED_PAGE)
+    needs.save_set(con, NEEDS, "x", "test", min_tier="some")
+    con.commit()
+    needs.record(con, lead, [need("voicemail_language")], "test")
+    assert checks.gate(con, "c1") == ("send", "")
+    needs.save_set(con, NEEDS, "x", "test", min_tier="strong")
+    con.commit()
+    assert checks.gate(con, "c1") == ("hold", "Need evidence below the level you chose (Not checked enough)")
+    act(con, "release_lead", lead)
+    assert checks.gate(con, "c1") == ("send", "")
+    act(con, "cancel_lead", lead)
+    assert checks.gate(con, "c1") == ("cancel", "Cancelled in Hunter")
+
+
+def ranked_company(con, cid, name, given, fits=True):
+    """A company that passes (or fails) the checks, read against the need signals as given (None: not read)."""
+    ingest.import_rows(con, "account", [{"_id": cid, "name": name, "domain": f"{cid}.example"}], "sellbird")
+    account = ingest.find_alias(con, "account", f"id:sellbird:{cid}")
+    url = f"https://{cid}.example/"
+    checks.save_page(con, account, url, f"{BOOKING} {TEAM} {NEED_PAGE}")
+    con.commit()
+    checks.record_answers(con, account, [{**YES[0], "url": url},
+                                         {**YES[1], "url": url, "answer": "yes" if fits else "no"}], "test")
+    if given is not None:
+        needs.record(con, account, [need(slug, state, url) for slug, state in given], "test")
+    return account
+
+
+def test_leads_that_fit_are_ordered_by_need_tier_then_count_then_points(con):
+    checks.save_set(con, CHECKS, "x", "test")
+    needs.save_set(con, NEEDS, "x", "test")
+    con.commit()
+    strong = [("voicemail_language", "evidenced"), ("call_to_book", "evidenced")]
+    ranked_company(con, "r1", "Aster Dental", [*strong, ("answering_service", "met")])
+    ranked_company(con, "r2", "Birch Dental", strong, fits=False)
+    ranked_company(con, "r3", "Violet Dental", None)
+    ranked_company(con, "r4", "Willow Dental", [(s["slug"], "not_found") for s in NEEDS])
+    ranked_company(con, "r5", "Yarrow Dental", [("call_to_book", "evidenced")])
+    ranked_company(con, "r6", "Xenia Dental", [("short_hours", "evidenced")])
+    ranked_company(con, "r7", "Upton Dental", [("call_to_book", "evidenced"), ("short_hours", "evidenced")])
+    ranked_company(con, "r8", "Zephyr Dental", strong)
+    out = checks.rank(con)
+    assert [r["name"] for r in out["leads"]] == [
+        "Zephyr Dental", "Upton Dental", "Yarrow Dental", "Xenia Dental", "Willow Dental", "Violet Dental",
+        "Aster Dental", "Birch Dental"]
+    assert [r["need"]["tier"] for r in out["leads"]] == [
+        "strong", "some", "some", "some", "none", "unchecked", "met", "strong"]
+    assert out["leads"][0]["need"] == {"tier": "strong", "label": "Strong need evidence", "evidenced_count": 2,
+                                       "need_points": 5, "coverage": 0.5, "met": False}
+    assert out["need_set"]["id"] == needs.active_set(con)["id"]
+
+
+def test_without_need_signals_every_lead_is_not_checked_enough(con, lead, checked):
+    checked(YES)
+    ranked = checks.rank(con)
+    assert ranked["need_set"] is None
+    assert ranked["leads"][0]["need"] == {"tier": "unchecked", "label": "Not checked enough", "evidenced_count": 0,
+                                          "need_points": 0, "coverage": 0.0, "met": False}

@@ -178,3 +178,20 @@ def test_tiers_follow_the_rules_in_order(states, tier):
 def test_with_no_need_set_every_company_is_not_checked_enough():
     assert needs.score(None, None) == {"tier": "unchecked", "label": "Not checked enough", "evidenced_count": 0,
                                        "need_points": 0, "coverage": 0.0, "met": False}
+
+
+def test_one_lead_shows_each_signal_with_its_quote_or_the_pages_read(con, ready):
+    needs.record(con, ready, [need("voicemail_language"), need("short_hours", "not_found")], "test")
+    detail = checks.lead_detail(con, ready)
+    shown = {n["slug"]: n for n in detail["needs"]}
+    assert shown["voicemail_language"] | {"fact_id": None} == {
+        **needs.active_set(con)["signals"][0], "state": "evidenced", "quote": NEED_QUOTES["voicemail_language"],
+        "url": NEED_URL, "fact_id": None}
+    assert shown["short_hours"]["shown"] == "not seen on 1 page" and shown["short_hours"]["pages_read"] == [NEED_URL]
+    assert shown["call_to_book"]["state"] == "not_checked" and shown["call_to_book"]["reason"] == needs.NOT_ANSWERED
+    assert detail["need"]["tier"] == "some" and detail["need"]["label"] == "Some need evidence"
+
+
+def test_one_lead_not_yet_read_against_the_signals_says_so(con, ready):
+    shown = checks.lead_detail(con, ready)["needs"]
+    assert {n["state"] for n in shown} == {"not_checked"} and {n["reason"] for n in shown} == {needs.NOT_YET}
