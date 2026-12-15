@@ -1,0 +1,69 @@
+import asyncio
+import json
+import os
+import sys
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+TOOLS = {
+    "outreach_status", "outreach_preview", "outreach_run", "outreach_connect_gmail", "outreach_check_domain",
+    "outreach_save_key", "outreach_find_options", "outreach_import_list", "outreach_next_company",
+    "outreach_find_person", "outreach_draft_context", "outreach_save_drafts", "outreach_replies",
+    "outreach_sort_reply", "outreach_pause", "outreach_mark_fit", "outreach_report",
+}
+SETTINGS = {"sender_name": "Sam Rivera", "address": "sam@owner.example",
+            "postal_address": "12 Harbor Road, Springfield, IL 62701", "timezone": "America/Chicago"}
+
+
+def test_the_outreach_server_speaks_mcp_over_stdio(tmp_path):
+    env = {k: v for k, v in os.environ.items() if k != "HUNTER_WORKSPACE"}
+
+    async def scenario():
+        params = StdioServerParameters(command=sys.executable, args=["-m", "hunter_outreach", "mcp"],
+                                       env={**env, "HUNTER_HOME": str(tmp_path / "home"),
+                                                  "SELLBIRD_HOME": str(tmp_path / "sellbird")})
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                call = session.call_tool
+                out = {"names": {tool.name for tool in (await session.list_tools()).tools}}
+                out["status"] = await call("outreach_status", {})
+                out["unknown"] = await call("outreach_preview", {"action": "send_everything"})
+                out["preview"] = await call("outreach_preview", {"action": "save_outreach_settings", "inputs": SETTINGS})
+                out["run"] = await call("outreach_run", {"preview_id": json.loads(out["preview"].content[0].text)["preview_id"]})
+                out["after"] = await call("outreach_status", {})
+                out["paused"] = await call("outreach_pause", {})
+                return out
+
+    out = asyncio.run(scenario())
+    body = lambda result: json.loads(result.content[0].text)
+    assert out["names"] == TOOLS
+    assert "save_outreach_settings" in body(out["status"])["next"]
+    assert out["unknown"].is_error and "not an outreach action" in out["unknown"].content[0].text
+    assert body(out["run"])["done"] == "save_outreach_settings"
+    assert body(out["after"])["setup"]["settings"] and "Connect Gmail" in body(out["after"])["next"]
+    assert body(out["paused"])["paused"]
+
+
+async def test_find_companies_previews_through_the_target_stamp(con):
+    from conftest import save_target, save_settings
+    from hunter_outreach import mcp_server
+
+    save_settings(con)
+    save_target(con)
+    shown = await mcp_server.outreach_preview("find_companies", {"provider": "osm", "count": 5, "max_spend": 0})
+    row = con.execute("SELECT payload FROM proposal WHERE kind='action_preview' ORDER BY id DESC LIMIT 1").fetchone()
+    assert "target_event" in row["payload"], row["payload"]
+    assert shown["action"] == "find_companies"
+
+
+async def test_running_an_approve_emails_preview_approves_the_drafts_in_sellbird(con):
+    from conftest import drafted
+    from hunter_outreach import mcp_server, sb
+
+    _, ids = await drafted(con)
+    shown = await mcp_server.outreach_preview("approve_emails", {})
+    done = await mcp_server.outreach_run(shown["preview_id"])
+    assert done["done"] == "approve_emails" and done["then"]["approved"] == len(ids)
+    assert {r["status"] for r in sb.rows("SELECT status FROM outbox")} == {"approved"}
