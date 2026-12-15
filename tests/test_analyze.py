@@ -179,3 +179,34 @@ def test_a_lifecycle_stage_column_is_named_as_skipped(con):
     skipped = {s["dimension"] for s in analyze.patterns(con)["skipped"]}
     assert "lifecycle_stage" in skipped and "industry" not in skipped
     assert analyze.OUTCOME_LIKE.search("lifecyclestage") and not analyze.OUTCOME_LIKE.search("industry")
+
+
+def test_seller_text_never_changes_patterns_win_loss_or_tallies(con, tmp_path):
+    import json
+    from pathlib import Path
+
+    from hunter import query, sample
+
+    sample.generate(tmp_path / "s", deals=120, accounts=30)
+    sample.load(con, tmp_path / "s")
+
+    def snapshot():
+        dims = analyze.win_loss(con)["dimensions"]
+        out = {"patterns": analyze.patterns(con), "tallies": analyze.fact_tallies(con),
+               "win_loss": {d: analyze.win_loss(con, d or None) for d in ["", *dims]}}
+        return json.dumps(out, sort_keys=True, default=sorted)
+
+    before, unread_before = snapshot(), query.status(con)["gaps"]["conversations_not_read"]
+    ingest.import_product_docs(con, Path(__file__).parent / "fixtures" / "product_docs", "Route Planner")
+    doc = con.execute("SELECT id, prop_source FROM object WHERE key LIKE 'product_doc:%' ORDER BY id").fetchone()
+    with pytest.raises(ValueError, match="your own text"):
+        facts.record(con, doc["id"], [{"type": "objection", "value": "complexity", "quote": COMPLEX}])
+    won = con.execute("SELECT id FROM object WHERE type='deal' AND json_extract(props, '$.outcome')='won'").fetchone()["id"]
+    src = json.loads(doc["prop_source"])["file"]
+    for target in (won, doc["id"]):  # facts that reached a product doc by a path that skips facts.record
+        con.execute("INSERT INTO fact(object_id, predicate, value, status, source_record_id, quote, created_at, created_by)"
+                    " VALUES (?, 'objection', 'complexity', 'extracted', ?, 'Honestly, the implementation looks complex', '', 'sql')",
+                    (target, src))
+    assert snapshot() == before
+    assert query.status(con)["gaps"]["conversations_not_read"] == unread_before
+    assert not any(r["key"].startswith("product_doc:") for r in facts.unread(con))

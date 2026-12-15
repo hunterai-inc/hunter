@@ -12,7 +12,7 @@ import json
 import re
 from math import exp, lgamma
 
-from .facts import read_ids
+from .facts import kind_of, read_ids
 from .store import ontology
 
 MIN_N = 5
@@ -27,6 +27,9 @@ GOALS = {
     "replied": {"field": "replied", "yes": "yes", "no": "no", "positive": "replied", "negative": "did not reply"},
 }
 DECIDED = ("won", "lost")
+# The interaction kinds whose facts count as buyer evidence. Fixed here, not read from ontology.toml,
+# so a user's own ontology file cannot move product docs across.
+BUYER_EVIDENCE = frozenset({"conversation", "slack_thread", "feedback"})
 
 
 def _goal(goal: str) -> dict:
@@ -61,20 +64,38 @@ def amount_band(amount: float) -> str:
     return _band(amount, (10_000, 50_000, 100_000), ("under 10k", "10k-50k", "50k-100k", "100k+"))
 
 
+def evidence(con) -> tuple[set[int], set[int]]:
+    """(interactions that are buyer evidence, source records that are not).
+
+    A fact whose source record is seller text is never counted, however it got there.
+    """
+    buyer, seller = set(), {r["id"] for r in con.execute("SELECT id FROM source_record WHERE kind='product_doc'")}
+    for r in con.execute("SELECT * FROM object WHERE type='interaction'"):
+        if kind_of(r) in BUYER_EVIDENCE:
+            buyer.add(r["id"])
+        else:
+            seller.add(json.loads(r["prop_source"]).get("file"))
+    return buyer, seller
+
+
 def deals(con, goal: str = "won") -> list[dict]:
     """Every deal with its result for the goal and the dimensions it can be grouped by."""
     _goal(goal)
     read = read_ids(con)
+    buyer, seller = evidence(con)
     account_of = {r["from_id"]: r["to_id"] for r in con.execute("SELECT from_id, to_id FROM link WHERE type='deal_account'")}
     accounts = {r["id"]: json.loads(r["props"]) for r in con.execute("SELECT id, props FROM object WHERE type='account'")}
     products: dict[int, set] = {}
     for r in con.execute("SELECT l.from_id, o.name FROM link l JOIN object o ON o.id=l.to_id WHERE l.type='deal_product'"):
         products.setdefault(r["from_id"], set()).add(r["name"])
     calls_read = {
-        r["to_id"] for r in con.execute("SELECT from_id, to_id FROM link WHERE type='interaction_deal'") if r["from_id"] in read
+        r["to_id"] for r in con.execute("SELECT from_id, to_id FROM link WHERE type='interaction_deal'")
+        if r["from_id"] in read and r["from_id"] in buyer
     }
     fact_dims: dict[int, dict[str, set]] = {}
-    for r in con.execute("SELECT object_id, predicate, value FROM fact WHERE status != 'rejected'"):
+    for r in con.execute("SELECT object_id, predicate, value, source_record_id FROM fact WHERE status != 'rejected'"):
+        if r["source_record_id"] in seller:
+            continue
         fact_dims.setdefault(r["object_id"], {}).setdefault(r["predicate"], set()).add(r["value"])
     out = []
     for r in con.execute("SELECT id, name, props FROM object WHERE type='deal' ORDER BY id"):
@@ -244,13 +265,16 @@ def patterns(con, min_n: int = MIN_N, goal: str = "won") -> dict:
 def fact_tallies(con) -> dict[str, list[dict]]:
     """For each fact type: how many won, lost and open deals each value appears in, with the quotes."""
     by_id = {d["id"]: d for d in deals(con)}
+    seller = evidence(con)[1]
     out: dict[str, dict[str, dict]] = {}
     seen = set()
     rows = con.execute(
-        "SELECT f.predicate, f.value, f.quote, f.object_id, s.source_id FROM fact f"
+        "SELECT f.predicate, f.value, f.quote, f.object_id, f.source_record_id, s.source_id FROM fact f"
         " JOIN source_record s ON s.id = f.source_record_id WHERE f.status != 'rejected' ORDER BY f.id"
     )
     for r in rows:
+        if r["source_record_id"] in seller:
+            continue
         deal = by_id.get(r["object_id"])
         outcome = (deal["outcome"] or "open") if deal else "not a deal"
         tally = out.setdefault(r["predicate"], {}).setdefault(

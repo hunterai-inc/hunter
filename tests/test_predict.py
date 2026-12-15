@@ -952,3 +952,29 @@ def test_a_model_dropped_to_the_base_rate_gives_the_drop_as_its_reason():
     target = unit(99, None, industry="a")
     one = predict._one(fitted, target, predict.predict_unit(fitted, target, AT), tier, label, "deal", notes)
     assert tier == "T0" and one["why_this_tier"] == "T0: " + notes[0] and "did worse" in notes[0]
+
+
+def test_a_product_doc_never_reaches_units_or_the_fit(con, tmp_path):
+    from pathlib import Path
+
+    from hunter import sample
+
+    sample.generate(tmp_path / "s", deals=120, accounts=30)
+    sample.load(con, tmp_path / "s")
+
+    def shape():
+        found, info = predict.units(con, "deal", "2099-01-01")
+        fitted = predict.fit_tiers(predict.trainable(found, "2099-01-01"), "2099-01-01")
+        return json.dumps({"units": [(u.id, u.outcome, [(f.name, f.value, f.known_at) for f in u.features]) for u in found],
+                           "info": info, "fitted": repr(fitted)}, sort_keys=True, default=repr)
+
+    before = shape()
+    ingest.import_product_docs(con, Path(__file__).parent / "fixtures" / "product_docs", "Route Planner")
+    doc = con.execute("SELECT id, prop_source FROM object WHERE key LIKE 'product_doc:%' ORDER BY id").fetchone()
+    src = json.loads(doc["prop_source"])["file"]
+    deal = con.execute("SELECT id FROM object WHERE type='deal'").fetchone()["id"]
+    con.execute("INSERT INTO fact(object_id, predicate, value, status, source_record_id, quote, created_at, created_by)"
+                " VALUES (?, 'objection', 'complexity', 'extracted', ?, 'x', '', 'sql')", (deal, src))
+    con.execute("INSERT INTO link(type, from_id, to_id) VALUES ('interaction_deal', ?, ?)", (doc["id"], deal))
+    con.execute("UPDATE object SET props=json_set(props, '$.date', '2020-01-01') WHERE id=?", (doc["id"],))
+    assert shape() == before

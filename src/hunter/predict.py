@@ -433,6 +433,7 @@ def deal_units(con, as_of: str) -> tuple[list[Unit], dict]:
     account_of = {r["from_id"]: r["to_id"] for r in con.execute("SELECT from_id, to_id FROM link WHERE type='deal_account'")}
     accounts = {r["id"]: json.loads(r["props"]) for r in con.execute("SELECT id, props FROM object WHERE type='account'")}
     read = read_ids(con)
+    buyer, seller = analyze.evidence(con)  # seller text (product docs) is never a conversation or a fact here
     conversations: dict[int, list[tuple[int, str]]] = {}  # deal -> (source record, date) of each dated conversation
     read_records: set[int] = set()
     for r in con.execute(
@@ -440,13 +441,13 @@ def deal_units(con, as_of: str) -> tuple[list[Unit], dict]:
         " l.type='interaction_deal' WHERE o.type='interaction'"
     ):
         day, record = json.loads(r["props"]).get("date"), json.loads(r["prop_source"]).get("file")
-        if day and record:
+        if day and record and r["id"] in buyer:
             conversations.setdefault(r["deal"], []).append((record, day))
             if r["id"] in read:
                 read_records.add(record)
     said: dict[tuple[int, int], set[str]] = {}  # (deal, source record) -> fact types found there
     for r in con.execute("SELECT object_id, predicate, source_record_id FROM fact WHERE status != 'rejected'"):
-        if r["predicate"] in fact_types:
+        if r["predicate"] in fact_types and r["source_record_id"] not in seller:
             said.setdefault((r["object_id"], r["source_record_id"]), set()).add(r["predicate"])
     deals = [dict(r) for r in con.execute("SELECT id, key, name, props FROM object WHERE type='deal' ORDER BY id")]
     for d in deals:
