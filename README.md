@@ -52,6 +52,7 @@ Execution acts on it.
 | Intelligence | **Write the report** | One HTML page and a text file with the same numbers, saved on your computer. | [The report](docs/how-it-works.md#the-report) |
 | Execution | **Find and email new customers** | Hunter finds companies from a free map search, Wikidata, a paid provider you approve, or your own list. It checks each one's fit from its own website, drafts the emails with you, and sends only what you approved, from your own Gmail. | [Outreach](docs/outreach.md) |
 | Execution | **A GTM plan that adapts to your results** | Hunter keeps a written plan: who to look for, what to say, and how to split each batch between two or three ways of doing it. Once each person's reply window closes, the next split tilts towards what gets interested replies; every arm keeps at least 20% of a batch, and an arm with too many opt-outs or bounces pauses itself. You approve every change to the plan. At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm. | [Outreach](docs/outreach.md#the-gtm-plan) |
+| Execution | **Work beside the outbound tool you already use** | Hunter imports the results you export from Instantly, Smartlead, lemlist, Apollo or HubSpot sequences, and your inbound leads, and learns from them. It can export an approved plan's leads and emails as a file for Instantly, Smartlead or lemlist; you upload it. Hunter sends nothing through those tools and never emails anyone it exported. | [Outreach](docs/outreach.md#using-another-tool-to-send) |
 | Execution | **Steer an existing Sellbird** | With a Sellbird you already run: Hunter drafts a short brief from the strong patterns. If you approve the exact text, it goes into the knowledge file Sellbird's agents read. | [Outreach](docs/outreach.md#connecting-an-existing-sellbird) |
 
 ```text
@@ -357,7 +358,8 @@ invented. Full output: [bench/predict/RESULTS.md](bench/predict/RESULTS.md).
 - Writing anything back to a CRM.
 - Drafted answers to replies, booking meetings, and mailboxes other than Gmail. See
   [Roadmap](docs/roadmap.md).
-- Working with outbound tools other than Sellbird.
+- Reading other outbound tools' results through their APIs, or sending through those tools.
+  Their CSV exports are imported, and approved plans exported as files, today.
 - Shared team workspaces.
 - Matching one deal across two sources. A deal that is in both your CRM and Sellbird is
   counted twice, so load one or the other for the same deals.
