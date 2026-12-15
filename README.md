@@ -10,12 +10,13 @@
 <p align="center">
 Hunter turns the business data you already have into a Revenue Ontology.
 It learns why you win, then finds and follows up with the companies most like your wins.
-It runs inside Claude, on your computer: your company's revenue second brain.
+It runs as tools inside Claude, and keeps your data on your computer.
+It is your company's revenue second brain.
 </p>
 
 <p align="center">
   <a href="https://github.com/hunterai-inc/hunter/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/hunterai-inc/hunter/actions/workflows/tests.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-333333"></a>
+  <a href="#licenses"><img alt="License: Apache-2.0 and AGPL-3.0" src="https://img.shields.io/badge/license-Apache--2.0%20and%20AGPL--3.0-333333"></a>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-333333?logo=python&logoColor=white">
   <a href="docs/tools.md"><img alt="MCP server" src="https://img.shields.io/badge/MCP-server-333333"></a>
   <a href="#quick-start"><img alt="Claude plugin" src="https://img.shields.io/badge/Claude-plugin-333333"></a>
@@ -49,7 +50,7 @@ Execution acts on it.
 | Intelligence | **Count what separates won from lost** | Hunter compares closed deals with Fisher's exact test, corrects for the number of comparisons it made, and labels each pattern strong, preliminary, no clear difference or insufficient data. | [Patterns and statistics](docs/patterns-and-statistics.md) |
 | Intelligence | **Answer in chat** | "Why are we losing deals?" gets counts with their denominators and the quotes behind them. Three goals: who buys, who books a meeting, who replies. | [Tools](docs/tools.md) |
 | Intelligence | **Write the report** | One HTML page and a text file with the same numbers, saved on your computer. | [The report](docs/how-it-works.md#the-report) |
-| Execution | **Find and email new customers** | Hunter finds companies like the ones you won, checks each one's fit from its own website, drafts the emails with you, and sends only what you approved, from your own Gmail. | [Outreach](docs/outreach.md) |
+| Execution | **Find and email new customers** | Hunter finds companies from a free map search, a paid provider you approve, or your own list. It checks each one's fit from its own website, drafts the emails with you, and sends only what you approved, from your own Gmail. | [Outreach](docs/outreach.md) |
 | Execution | **Steer an existing Sellbird** | With a Sellbird you already run: Hunter drafts a short brief from the strong patterns. If you approve the exact text, it goes into the knowledge file Sellbird's agents read. | [Outreach](docs/outreach.md#connecting-an-existing-sellbird) |
 
 ```text

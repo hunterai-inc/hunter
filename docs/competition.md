@@ -14,7 +14,7 @@ modelling, from one plugin, on your machine.
 | Competitor | What it is | Price seen | What Hunter does differently |
 |---|---|---|---|
 | **Palantir** (Foundry, AIP) | An ontology of any business, built by forward-deployed engineers | Enterprise contracts | One domain, revenue, with the ontology ready-made. Installed, not deployed. |
-| **Rox** | A hosted revenue agent on the customer's data warehouse, for the Global 2000 | From $100/month; key features enterprise-only | Local and open source. No model of its own. It finds companies like your wins and sends only the email you approved, from your own Gmail. |
+| **Rox** | A hosted revenue agent on the customer's data warehouse, for the Global 2000 | From $100/month; key features enterprise-only | Local and open source. Hunter has no model of its own. It finds companies like your wins and sends only the email you approved, from your own Gmail. |
 | **Octave** | A hosted GTM ontology that learns from calls and deals | Annual platform fee plus credits, by demo; "we build your instance" | Self-serve. The same idea as open files you own, with a quote behind every claim. |
 | **Attio** | An AI CRM | $0 to $1,000/month; SQL over MCP on the top plan | Not a CRM. Sits on top of whichever one you have. Read-only SQL is free. |
 | **Day AI**, **Lightfield**, **Clarify** | CRMs that build a "company brain" from email and meetings | Day AI $0 to $800/month; Lightfield $999 to $2,999/month | You do not move your CRM. Your data is stored on your machine. |
