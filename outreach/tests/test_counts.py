@@ -86,3 +86,29 @@ async def test_a_kept_arm_s_counts_are_recorded_in_the_new_version_s_basis(con):
     await first_sent(con, a, "p1", "2020-01-06T15:00:00")
     second = run_plan(con, plan_inputs(sources, v["check_set"], batch_size=30))
     assert second["basis"]["arms"][a]["sent"] == 1 and second["basis"]["arms"][a]["counted"] == 1
+
+
+async def test_a_timezone_offset_is_converted_to_utc_before_the_window_is_measured(con):
+    from hunter_outreach import sb
+
+    v, a, _ = await arms_of(con)
+    await first_sent(con, a, "p1", SENT)
+    st = await sb.state()
+    item = sb.rows("SELECT id FROM outbox")[0]["id"]
+    await st.update_outbox_item(item, sent_at="2026-11-02T17:00:00+02:00")  # 15:00 UTC
+    assert plan.counts(con, v, now=CLOSED)[a]["counted"] == 1
+    await st.update_outbox_item(item, sent_at="2026-11-02T10:00:00-05:00")  # 15:00 UTC, not 10:00
+    assert plan.counts(con, v, now=CLOSED - timedelta(seconds=1))[a]["counted"] == 0
+    assert plan.counts(con, v, now=CLOSED)[a]["counted"] == 1
+    assert plan._when("2026-01-10T12:00:00+02:00") == datetime(2026, 1, 10, 10, 0)
+    assert plan._when("2026-01-10T12:00:00Z") == datetime(2026, 1, 10, 12, 0)
+
+
+async def test_a_sent_first_email_with_no_outbox_row_is_sent_but_never_counted(con):
+    v, a, _ = await arms_of(con)
+    log(con, "outreach_draft", "agent", target="outbox:999", account=0, prospect="p9", step=1, arm=a,
+        plan_version="1.1", angle="", sources=[])
+    log(con, "outreach_sent", "hunter", target="outbox:999", step=1, prospect="p9")
+    con.commit()
+    got = plan.counts(con, v, now=CLOSED + timedelta(days=365))[a]
+    assert (got["sent"], got["counted"]) == (1, 0)

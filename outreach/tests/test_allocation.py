@@ -108,3 +108,52 @@ async def test_a_company_found_before_the_plan_gets_no_arm(con):
 async def test_without_a_plan_nothing_is_allocated_or_assigned(con):
     _, account = await add_company(con)
     assert plan.open_allocation(con) is None and plan.assign(con, account) is None
+
+
+async def test_an_assigned_company_returns_without_opening_an_allocation(con):
+    _, v = await approved_plan(con)
+    company, account = await add_company(con)
+    found_under(con, v["segments"][0]["id"], company)
+    first = plan.assign(con, account)
+    batch_approved(con, first["allocation"])  # nothing open now
+    again = plan.assign(con, account)
+    assert again["arm"] == first["arm"] and len(logged(con, "gtm_allocation")) == 1
+
+
+async def test_a_company_with_no_arm_is_told_so_even_when_every_arm_is_paused(con):
+    _, v = await approved_plan(con)
+    for arm in v["arms"]:
+        log(con, "gtm_arm_paused", "hunter", plan=1, version=1, arm=arm["id"], rule="bounces", sent=10, opted_out=0,
+            bounced=1, cancelled=0)
+    con.commit()
+    _, account = await add_company(con)
+    with pytest.raises(ValueError, match="found before this plan"):
+        plan.assign(con, account)
+    assert logged(con, "gtm_allocation") == []
+
+
+async def test_a_company_keeps_a_live_arm_and_moves_only_when_its_arm_is_no_longer_live(con):
+    _, v = await approved_plan(con)
+    company, account = await add_company(con)
+    found_under(con, v["segments"][0]["id"], company)
+    first = plan.assign(con, account)
+    assert "replaces" not in logged(con, "gtm_assigned")[0]
+    other = next(a["id"] for a in v["arms"] if a["id"] != first["arm"])
+    log(con, "gtm_arm_paused", "hunter", plan=1, version=1, arm=other, rule="bounces", sent=10, opted_out=0,
+        bounced=1, cancelled=0)
+    con.commit()
+    assert plan.assign(con, account)["arm"] == first["arm"] and len(logged(con, "gtm_assigned")) == 1
+
+
+async def test_a_company_whose_arm_was_paused_gets_a_live_arm_and_the_old_one_is_recorded(con):
+    _, v = await approved_plan(con)
+    company, account = await add_company(con)
+    found_under(con, v["segments"][0]["id"], company)
+    first = plan.assign(con, account)
+    other = next(a["id"] for a in v["arms"] if a["id"] != first["arm"])
+    log(con, "gtm_arm_paused", "hunter", plan=1, version=1, arm=first["arm"], rule="bounces", sent=10, opted_out=0,
+        bounced=1, cancelled=0)
+    con.commit()
+    moved = plan.assign(con, account)
+    assert moved["arm"] == other
+    assert logged(con, "gtm_assigned")[-1]["replaces"] == first["arm"]

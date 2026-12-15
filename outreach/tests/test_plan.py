@@ -178,3 +178,24 @@ async def test_a_paused_arm_set_live_again_says_the_rule_fired(con):
     shown = plan.preview(con, plan_inputs(sources, first["check_set"], batch_size=25))
     assert "The guardrail paused" in shown["will_happen"] and "bounces: 1 of 10" in shown["will_happen"]
     assert "sets it live again" in shown["will_happen"]
+
+
+async def test_a_preview_made_with_no_plan_goes_stale_once_a_plan_is_approved_and_retired(con):
+    sources = await owner_material(con)
+    stale = plan.preview(con, plan_inputs(sources, plan_checks(con)))
+    run_plan(con, plan_inputs(sources, plan_checks(con), batch_size=30))
+    actions.run(con, plan.retire_preview(con)["preview_id"], "test")
+    assert plan.current(con) is None
+    with pytest.raises(ValueError, match="The plan changed after this was shown"):
+        actions.run(con, stale["preview_id"], "test")
+    assert plan.current(con) is None
+
+
+async def test_a_boolean_is_not_a_spend_cap_or_a_fact_id(con):
+    sources = await owner_material(con)
+    with pytest.raises(ValueError, match="spend_cap is an amount"):
+        plan.preview(con, plan_inputs(sources, plan_checks(con), spend_cap=True))
+    inputs = plan_inputs(sources, plan_checks(con))
+    inputs["angles"][0]["pain"]["evidence"] = {"kind": "fact", "fact_id": True, "quote": "a quote of some length"}
+    with pytest.raises(ValueError, match="fact True is not a buyer quote"):
+        plan.preview(con, inputs)

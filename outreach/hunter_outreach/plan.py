@@ -166,6 +166,8 @@ def _part(con, where: str, part, problems: list) -> dict | None:
     kind, quote = evidence["kind"], " ".join(str(evidence.get("quote", "")).split())
     if kind == "fact":
         try:
+            if isinstance(evidence.get("fact_id"), bool):
+                raise ValueError("a boolean is not a fact id")
             ref = int(evidence.get("fact_id"))
             found = drafts._won_facts(con, fact_id=ref)
         except (TypeError, ValueError):
@@ -204,11 +206,13 @@ def _angle(con, a, n: int, problems: list) -> dict | None:
 
 
 def _number(value, low, high, whole: bool):
+    if isinstance(value, bool):
+        return None
     try:
         number = int(value) if whole else float(value)
     except (TypeError, ValueError):
         return None
-    if whole and (isinstance(value, bool) or float(value) != number):
+    if whole and float(value) != number:
         return None
     return number if low <= number <= high else None
 
@@ -320,7 +324,9 @@ def _utcnow() -> datetime:
 
 
 def _when(text: str) -> datetime:
-    return datetime.fromisoformat(str(text).replace("Z", "")).replace(tzinfo=None)
+    """A stored time as naive UTC. An offset is converted, not dropped; a bare time is taken as UTC."""
+    parsed = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    return parsed.astimezone(timezone.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
 
 
 def _who(con, type_: str) -> dict[str, list[dict]]:
@@ -484,7 +490,6 @@ def assign(con, account_id: int, *, now: datetime | None = None) -> dict | None:
     v = current(con)
     if not v:
         return None
-    allocation = open_allocation(con, now=now)
     live_arms = {a["id"]: a for a in live(con, v)}
     mine = assignments(con).get(account_id)
     if mine and mine["arm"] in live_arms:
@@ -498,6 +503,7 @@ def assign(con, account_id: int, *, now: datetime | None = None) -> dict | None:
     candidates = [a for a in live_arms.values() if a["segment"] == segment]
     if not candidates:
         raise ValueError(f"{name}'s segment has no live arm, so it waits.")
+    allocation = open_allocation(con, now=now)
     used = defaultdict(int)
     for row in con.execute("SELECT json_extract(payload, '$.arm') FROM event WHERE type='gtm_assigned' AND "
                            "json_extract(payload, '$.allocation')=?", (allocation["allocation"],)):
@@ -509,7 +515,8 @@ def assign(con, account_id: int, *, now: datetime | None = None) -> dict | None:
     tied = sorted(arm for arm, n in left.items() if n == most)
     chosen = tied[0] if len(tied) == 1 else random.Random(f"{allocation['seed']}:{account_id}").choice(tied)
     log(con, "gtm_assigned", "hunter", target=f"account:{account_id}", account=account_id, arm=chosen,
-        allocation=allocation["allocation"], plan=v["plan"], version=v["version"])
+        allocation=allocation["allocation"], plan=v["plan"], version=v["version"],
+        **({"replaces": mine["arm"]} if mine else {}))  # a company moves only when its arm is no longer live
     con.commit()
     return _arm_view(v, live_arms[chosen], allocation["allocation"])
 
@@ -586,19 +593,22 @@ def _sentence(con, v: dict, parent: dict | None) -> str:
     return " ".join(parts)
 
 
+def _latest(con) -> int:
+    """The id of the newest gtm_plan event whatever its status, or 0 when there is none."""
+    return con.execute("SELECT COALESCE(MAX(id), 0) FROM event WHERE type='gtm_plan'").fetchone()[0]
+
+
 def _bound(con, inputs: dict) -> None:
     if "seed" not in inputs or "based_on" not in inputs:
         raise ValueError("Preview the plan with outreach_preview save_plan.")
-    now = current(con)
-    if inputs["based_on"] != (now["event"] if now else None):
+    if inputs["based_on"] != _latest(con):
         raise ValueError("The plan changed after this was shown. Preview it again.")
 
 
 def preview(con, inputs: dict) -> dict:
     """Preview a plan version, bound to the plan approved now. Code adds the seed; the preview shows the whole plan."""
     inputs = {**(inputs or {}), "seed": secrets.randbelow(2**31)}
-    now = current(con)
-    inputs["based_on"] = now["event"] if now else None
+    inputs["based_on"] = _latest(con)
     shown = actions.preview(con, "save_plan", 0, inputs)
     return {**shown, "plan": validate(con, inputs), "caveat": CAVEAT}
 
