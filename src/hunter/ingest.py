@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import hmac
 import json
 import re
 import sqlite3
@@ -18,7 +19,7 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-from .store import log, now
+from .store import log, now, secret
 
 # Column names seen in HubSpot, Salesforce and hand-made exports -> Hunter's property names.
 SYNONYMS = {
@@ -951,7 +952,20 @@ def slack_counts() -> dict:
             "buyer_messages": 0, "skipped_no_ts": 0, "skipped_other": 0, "before_since": 0, "refused_channel": {}}
 
 
-def _speaker(con, email: str | None, team: set[str], numbers: dict, key: str) -> tuple[str, str]:
+def _author_hash(con, thread_id: str, key: str) -> str:
+    """An author as this thread alone knows them: HMAC-SHA256 under the workspace's secret, with the thread id.
+
+    Not the same in two threads and not reversible by guessing an email address or a Slack user id.
+    """
+    return hmac.new(secret(con, "slack_speaker_secret").encode(), f"{thread_id}\x1f{key}".encode(), hashlib.sha256).hexdigest()[:24]
+
+
+def _next_person(numbers: dict, kept) -> int:
+    labelled = (int(PERSON.match(m["speaker"]).group(1)) for m in kept if PERSON.match(m["speaker"]))
+    return max([*numbers.values(), *labelled], default=0) + 1
+
+
+def _speaker(con, email: str | None, team: set[str], numbers: dict, key: str, thread_id: str = "", kept=()) -> tuple[str, str]:
     """(label, side) for one author, decided from the email address, which is then forgotten.
 
     A contact Hunter holds is named with their account's domain; someone at a known account's domain is
@@ -970,9 +984,12 @@ def _speaker(con, email: str | None, team: set[str], numbers: dict, key: str) ->
             return (f"{contact['name']}, {where}" if named else f"someone at {where}"), "buyer"
         if norm_domain(domain) and find_alias(con, "account", f"d:{norm_domain(domain)}"):
             return f"someone at {domain}", "buyer"
-    hashed = hashlib.sha256(key.encode()).hexdigest()[:12]  # the author is remembered only as this hash, per thread
+    hashed = _author_hash(con, thread_id, key)  # the author is remembered only as this hash, per thread
+    old = hashlib.sha256(key.encode()).hexdigest()[:12]  # before the keyed hash: moved to the new key
+    if old in numbers and hashed not in numbers:
+        numbers[hashed] = numbers.pop(old)
     if hashed not in numbers:
-        numbers[hashed] = max(numbers.values(), default=0) + 1
+        numbers[hashed] = _next_person(numbers, kept)
     number = numbers[hashed]
     return f"person {number}", "unknown"
 
@@ -982,7 +999,7 @@ def _thread_text(messages: list[dict]) -> str:
     return "\n".join(f"[{m['speaker']}] {LINE_BREAKS.sub(chr(10) + '    ', m['text'])}" for m in messages)
 
 
-def _put_thread(con, channel: dict, team: set[str], thread_id: str, batch: list[dict]) -> dict:
+def _put_thread(con, channel: dict, team: set[str], thread_id: str, batch: list[dict], moved: dict | None = None) -> dict:
     """Merge a batch of messages into one stored thread: by ts, a newer text replaces an older one (an edit)."""
     row = con.execute("SELECT payload FROM source_record WHERE source='slack' AND kind='slack_thread' AND source_id=?",
                       (thread_id,)).fetchone()
@@ -991,8 +1008,17 @@ def _put_thread(con, channel: dict, team: set[str], thread_id: str, batch: list[
     kept = {m["ts"]: m for m in before.get("messages", []) if m["ts"] not in incoming}
     numbers: dict = dict(before.get("speakers") or {})
     for ts, m in incoming.items():
-        speaker, side = _speaker(con, m.get("author_email"), team, numbers, m.get("author_key") or f"ts:{ts}")
+        speaker, side = _speaker(con, m.get("author_email"), team, numbers, m.get("author_key") or f"ts:{ts}",
+                                 thread_id, kept.values())
         kept[ts] = {"ts": ts, "speaker": speaker, "side": side, "text": m["text"]}
+    for ts in [k for k in numbers if len(k) == 12]:  # an old unkeyed hash no author in this batch matched
+        del numbers[ts]
+    if moved and moved["ts"] not in kept:  # a parent that was stored alone, now joining its thread
+        if PERSON.match(moved["speaker"]):
+            number = _next_person(numbers, kept.values())
+            numbers[_author_hash(con, thread_id, f"moved:{moved['ts']}")] = number
+            moved = {**moved, "speaker": f"person {number}"}
+        kept[moved["ts"]] = moved
     messages, total, cut = [], 0, False
     for ts in sorted(kept, key=float):
         text = kept[ts]["text"]
@@ -1063,7 +1089,9 @@ def _link_thread(con, channel: dict, team: set[str], thread: dict, batch: list[d
     if not (deal or account or ambiguous):
         text = "\n".join(m["text"] for m in messages).lower()
         account, ambiguous = _one({a for a, _, d in accounts if d and _whole_word(d, text, "a-z0-9.-")})
-    if not (deal or account):
+    if not (deal or account):  # nothing in the current config supports a link: drop what an earlier import made
+        con.execute("DELETE FROM link WHERE type IN ('interaction_deal', 'interaction_account') AND from_id=?", (interaction,))
+        con.execute("UPDATE OR IGNORE fact SET object_id=? WHERE source_record_id=?", (interaction, src_id))
         return "ambiguous" if ambiguous else "unlinked"
     con.execute("DELETE FROM link WHERE type IN ('interaction_deal', 'interaction_account') AND from_id=?", (interaction,))
     for link_type, target in (("interaction_deal", deal), ("interaction_account", account)):
@@ -1073,23 +1101,39 @@ def _link_thread(con, channel: dict, team: set[str], thread: dict, batch: list[d
     return "linked"
 
 
-def _take_parent_from_day(con, channel: dict, team: set[str], thread_id: str) -> None:
-    """A thread's parent message must not also sit in that channel's day record for its date."""
+def _take_parent_from_day(con, channel: dict, thread_id: str) -> dict | None:
+    """Take a thread's parent message out of that channel's day record for its date, and return it to join the thread.
+
+    A day record left with nothing in it is deleted, so it never sits in the reading queue.
+    """
     channel_id, _, ts = thread_id.partition("/")
     if ts.startswith("day/"):
-        return
+        return None
     day_id = f"{channel_id}/day/{slack_day(ts)}"
-    row = con.execute("SELECT payload FROM source_record WHERE source='slack' AND kind='slack_thread' AND source_id=?", (day_id,)).fetchone()
+    row = con.execute("SELECT id, payload FROM source_record WHERE source='slack' AND kind='slack_thread' AND source_id=?", (day_id,)).fetchone()
     if not row:
-        return
+        return None
     payload = json.loads(row["payload"])
+    taken = [m for m in payload["messages"] if m["ts"] == ts]
+    if not taken:
+        return None
     left = [m for m in payload["messages"] if m["ts"] != ts]
-    if len(left) == len(payload["messages"]):
-        return
+    if not left:
+        interaction = [r["id"] for r in con.execute("SELECT id FROM object WHERE type='interaction' AND json_extract(prop_source, '$.file')=?", (row["id"],))]
+        for i in interaction:
+            con.execute("DELETE FROM link WHERE from_id=? OR to_id=?", (i, i))
+            con.execute("DELETE FROM fact WHERE object_id=?", (i,))
+            con.execute("DELETE FROM object WHERE id=?", (i,))
+            log(con, "interaction_changed", "hunter", interaction_id=i)
+        con.execute("DELETE FROM fact WHERE source_record_id=?", (row["id"],))
+        con.execute("DELETE FROM link WHERE source_record_id=?", (row["id"],))
+        con.execute("DELETE FROM source_record WHERE id=?", (row["id"],))
+        return taken[0]
     payload["messages"] = left
-    date = slack_day(left[0]["ts"]) if left else slack_day(ts)
+    date = slack_day(left[0]["ts"])
     put_interaction(con, "slack_thread", "slack", day_id, f"#{channel['name']}, {date}", _thread_text(left), payload,
                     {"date": date, "channel": channel["name"], "cut_at": None})
+    return taken[0]
 
 
 def store_slack(con, approved: dict, messages: list[dict], counts: dict) -> None:
@@ -1109,8 +1153,8 @@ def store_slack(con, approved: dict, messages: list[dict], counts: dict) -> None
     team = set(approved["team_domains"])
     for thread_id, batch in threads.items():
         channel = channels[batch[0]["channel"]]
-        stored = _put_thread(con, channel, team, thread_id, batch)
-        _take_parent_from_day(con, channel, team, thread_id)
+        parent = _take_parent_from_day(con, channel, thread_id)
+        stored = _put_thread(con, channel, team, thread_id, batch, parent)
         counts[_link_thread(con, channel, team, stored, batch)] += 1
         counts["messages"] += len(batch)
         counts["threads"] += 1

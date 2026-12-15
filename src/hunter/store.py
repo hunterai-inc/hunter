@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import sqlite3
 import tomllib
 from datetime import datetime, timezone
@@ -49,6 +50,7 @@ CREATE TRIGGER IF NOT EXISTS event_no_update BEFORE UPDATE ON event
   BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS event_no_delete BEFORE DELETE ON event
   BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;
+CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS link_from ON link(from_id);
 CREATE INDEX IF NOT EXISTS link_to ON link(to_id);
 CREATE INDEX IF NOT EXISTS fact_object ON fact(object_id);
@@ -101,6 +103,12 @@ def connect_readonly(workspace: str | None = None) -> sqlite3.Connection:
     con = sqlite3.connect(f"{db_path(workspace).resolve().as_uri()}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
     return con
+
+
+def secret(con: sqlite3.Connection, name: str) -> str:
+    """A random secret kept in this workspace's database, made on first use. It never leaves the file."""
+    con.execute("INSERT OR IGNORE INTO setting(key, value) VALUES (?, ?)", (name, secrets.token_hex(32)))
+    return con.execute("SELECT value FROM setting WHERE key=?", (name,)).fetchone()["value"]
 
 
 def log(con: sqlite3.Connection, type_: str, actor: str, **payload) -> None:

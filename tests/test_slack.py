@@ -544,7 +544,7 @@ def test_speaker_numbers_stay_the_same_after_a_partial_reimport(slack):
 
 
 def test_the_action_event_logs_the_checked_list_and_a_changed_drop_is_refused(crm):
-    shown = actions.preview(crm, "set_slack_channels", inputs={"channels": ["#ext-northwind"] and ["ext-northwind"], "team_domains": ["Lanternfly.example"]})
+    shown = actions.preview(crm, "set_slack_channels", inputs={"channels": ["ext-northwind"], "team_domains": ["Lanternfly.example"]})
     actions.run(crm, shown["preview_id"], "chat")
     event = json.loads(crm.execute("SELECT payload FROM event WHERE type='action' ORDER BY id DESC").fetchone()["payload"])
     assert event["inputs"] == {"channels": [{"name": "ext-northwind"}], "team_domains": ["lanternfly.example"]}
@@ -719,3 +719,77 @@ def test_relinking_drops_the_stale_deal_link(crm):
     approve(crm, [{"name": "ops-shared", "account": "Northwind"}])
     ingest.import_records(crm, "slack_message", [record], "slack")
     assert links(crm, ALONE) == [("interaction_account", "Northwind")]
+
+
+# --- fix round 2 ------------------------------------------------------------------------
+
+def test_a_lone_parent_moves_into_its_thread_when_only_a_reply_arrives(slack):
+    parent = msg("We need a pilot by March, honestly.", 0, "dana@northwind.example")
+    ingest.import_records(slack, "slack_message", [parent], "slack")
+    ingest.import_records(slack, "slack_message", [msg("Sure, I will send the plan.", 60, "sam@lanternfly.example", thread=0)], "slack")
+    rows = {r["source_id"]: r for r in thread_rows(slack)}
+    assert list(rows) == [f"C01/{DAY}.000100"]  # the emptied day record is gone, not left in the reading queue
+    assert [m["text"] for m in json.loads(rows[f"C01/{DAY}.000100"]["payload"])["messages"]] == [
+        "We need a pilot by March, honestly.", "Sure, I will send the plan."]
+    assert slack.execute("SELECT COUNT(*) FROM source_record WHERE source_id LIKE 'C01/day/%'").fetchone()[0] == 0
+    assert len(facts.unread(slack)) == 1
+
+
+def test_a_day_record_with_other_messages_keeps_them_when_the_parent_leaves(slack):
+    parent = msg("We need a pilot by March, honestly.", 0)
+    other = msg("Unrelated note from the same day.", 5000)
+    ingest.import_records(slack, "slack_message", [parent, other], "slack")
+    ingest.import_records(slack, "slack_message", [msg("A reply.", 60, thread=0)], "slack")
+    texts = {r["source_id"]: [m["text"] for m in json.loads(r["payload"])["messages"]] for r in thread_rows(slack)}
+    assert texts[f"C01/{DAY}.000100"] == ["We need a pilot by March, honestly.", "A reply."]
+    assert texts["C01/day/2026-01-05"] == ["Unrelated note from the same day."]
+
+
+def _speakers(con):
+    return {r["source_id"]: json.loads(r["payload"])["speakers"] for r in thread_rows(con)}
+
+
+def test_an_author_is_a_different_unguessable_hash_in_every_thread(slack):
+    import hashlib
+
+    ingest.import_records(slack, "slack_message", [msg("One.", 0, "a@x.example", thread=0), msg("Two.", 100, "a@x.example", thread=100)], "slack")
+    ingest.store_slack(slack, ingest.approved_slack(slack), [{**msg("Three.", 200, thread=200), "author_key": "U01"}], ingest.slack_counts())
+    seen = _speakers(slack)
+    keys = [k for s in seen.values() for k in s]
+    assert len(seen) == 3 and len(set(keys)) == 3
+    plain = set()
+    for who in ("a@x.example", "U01"):
+        digest = hashlib.sha256(who.encode()).hexdigest()
+        plain |= {digest, digest[:12], digest[:16], digest[:24]}
+    assert not plain & set(keys)
+    assert all(isinstance(r["value"], str) and len(r["value"]) == 64
+               for r in slack.execute("SELECT value FROM setting WHERE key='slack_speaker_secret'"))
+
+
+def test_numbering_is_stable_after_a_partial_reimport_and_an_old_key_is_rekeyed(slack):
+    import hashlib
+
+    first = [msg("One from a.", 0, "a@x.example", thread=0), msg("One from b.", 10, "b@x.example", thread=0)]
+    ingest.import_records(slack, "slack_message", first, "slack")
+    sid = f"C01/{DAY}.000100"
+    before = thread_rows(slack)[0]["text"]
+    # an old payload: the same numbers, keyed by an unsalted hash of the author
+    row = slack.execute("SELECT id, payload FROM source_record WHERE source_id=?", (sid,)).fetchone()
+    payload = json.loads(row["payload"])
+    payload["speakers"] = {hashlib.sha256(b"a@x.example").hexdigest()[:12]: 1, hashlib.sha256(b"b@x.example").hexdigest()[:12]: 2}
+    slack.execute("UPDATE source_record SET payload=? WHERE id=?", (json.dumps(payload), row["id"]))
+    ingest.import_records(slack, "slack_message", [first[1]], "slack")
+    after = json.loads(thread_rows(slack)[0]["payload"])["speakers"]
+    assert sorted(after.values()) == [1, 2] or sorted(after.values()) == [2]
+    assert not any(len(k) == 12 for k in after)
+    assert thread_rows(slack)[0]["text"] == before
+
+
+def test_links_a_thread_no_longer_has_grounds_for_are_dropped(slack):
+    approve(slack, [{"name": "deals", "deal": "Northwind rollout"}])
+    note = msg("Quick sync tomorrow.", 0, channel="deals", channel_id="C03", thread=0)
+    ingest.import_records(slack, "slack_message", [note], "slack")
+    assert ("interaction_deal", "Northwind rollout") in links(slack, f"C03/{DAY}.000100")
+    approve(slack, ["deals"])
+    assert ingest.import_records(slack, "slack_message", [note], "slack")["unlinked"] == 1
+    assert links(slack, f"C03/{DAY}.000100") == []
