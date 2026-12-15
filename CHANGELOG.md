@@ -54,6 +54,16 @@ still change behaviour.
 
 ### Fixed
 
+- Outreach reads each follow-up's Gmail thread before sending it, and holds the follow-up if
+  anyone but the owner wrote there, so a reply that was archived or is over a week old still
+  stops it. A thread that cannot be read holds the follow-up.
+- Outreach pauses sending when it could not read the inbox for over six days.
+- The sender reads the pause and the clock again before each send, so a pause stops the next email.
+- The sender keeps one Gmail connection across cycles, so most cycles read only new mail rather than a week of it.
+- A message with the subject "unsubscribe", as the unsubscribe link sends, is an opt-out.
+- Old page text is cleared every cycle, even while sending is paused.
+- A bounce matches by its thread or a whole address, never by part of a longer address.
+- The plugin's license reads "Apache-2.0 AND AGPL-3.0-only", because it runs the outreach package.
 - Reading a company's website stays on its own domain and its subdomains. A link or redirect to
   the parent of a subdomain company's domain is no longer followed.
 - A company still running at the end of a heartbeat is held as unclear only if it was the first

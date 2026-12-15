@@ -28,6 +28,7 @@ EXPECTED = {
     "GmailProvider.send_email": ["self", "to_email", "subject", "body", "thread_ref", "in_reply_to", "headers"],
     "GmailProvider.get_replies": ["self", "limit"],
     "GmailProvider.confirm_read": ["self"],
+    "GmailProvider._request": ["self", "method", "path", "sending", "not_found", "kwargs"],
     "run_auth_flow": ["client_id", "client_secret", "save", "expected_address"],
     "in_window": ["at", "zone", "window"],
     "zone_for": ["location", "country", "point"],
@@ -96,3 +97,30 @@ def test_a_read_of_records_that_do_not_exist_yet_is_empty_and_creates_nothing(co
 def test_importing_the_adapter_adds_no_logging_handler():
     code = "import logging; n = len(logging.root.handlers); import hunter_outreach.sb; assert len(logging.root.handlers) == n"
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+async def test_thread_senders_reads_each_from_address_through_the_provider_s_own_request():
+    from types import SimpleNamespace
+
+    import httpx
+
+    seen = []
+
+    def google(request):
+        seen.append(request)
+        if request.url.host == "oauth2.googleapis.com":
+            return httpx.Response(200, json={"access_token": "a1", "expires_in": 3600})
+        if request.url.path == "/gmail/v1/users/me/threads/t1":
+            return httpx.Response(200, json={"id": "t1", "messages": [
+                {"id": "g1", "payload": {"headers": [{"name": "From", "value": "Sam Rivera <Sam@Owner.example>"}]}},
+                {"id": "g2", "payload": {"headers": [{"name": "from", "value": "ana@lakeview.example"}]}}]})
+        return httpx.Response(404)
+
+    tokens = SimpleNamespace(load=lambda: {"refresh_token": "r1"}, save=lambda data: None)
+    gmail = sb.GmailProvider(SimpleNamespace(), SimpleNamespace(gmail_client_id="cid", gmail_client_secret="cs"),
+                             httpx.MockTransport(google), identity=sb.MailIdentity(address="sam@owner.example", display_name="Sam Rivera"),
+                             tokens=tokens)
+    assert await sb.thread_senders(gmail, "t1") == ["sam@owner.example", "ana@lakeview.example"]
+    assert seen[-1].url.params["format"] == "metadata" and seen[-1].url.params["metadataHeaders"] == "From"
+    with pytest.raises(RuntimeError):
+        await sb.thread_senders(gmail, "gone")

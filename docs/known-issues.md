@@ -2,7 +2,7 @@
 
 These are problems Hunter has and has not fixed. Each line says what you would see and
 whether it could make cold email go out when it should not. For almost every item here the
-answer is no. The two reply limits under Outreach say what they could do, and what to do about
+answer is no. The reply limits under Outreach say what they could do, and what to do about
 them. A problem that could do that without a way around it is fixed, not listed.
 
 Where an item says it is for the security review, that review has not been done yet.
@@ -37,10 +37,19 @@ Where an item says it is for the security review, that review has not been done 
   Hunter is unsure of waits.
 - **After an update, the macOS keychain may ask once to let the sender read the Gmail
   permission.** Allow it, or the sender cannot send. Cold email: no. A refusal holds every email.
-- **A reply from another address at the same company is seen only if it is in the same Gmail
-  thread.** A reply is matched by its sender's address or by its thread. A colleague who writes
-  to you in a new thread is not matched. Cold email: the person's follow-ups are not cancelled by
-  it, so one could still go out on schedule. If you see such a reply, ask Claude to pause outreach.
+- **A reply in a new Gmail thread can be missed.** Before every follow-up, Hunter reads the
+  thread it started and holds the follow-up if anyone but you wrote in it, even a reply you
+  archived or one over a week old. If the inbox goes unread for over six days, sending pauses
+  itself. A reply in a new thread is found only by the inbox read, by the person's address. So a
+  colleague who writes from another address in a new thread is not matched, and a reply in a new
+  thread that you archive before the sender's next read (about a minute) is not seen. Cold email:
+  the person's follow-ups are not cancelled by it, so one could still go out on schedule. If you
+  see such a reply, ask Claude to pause outreach.
+- **A reply found only by reading the thread is not read for its words.** Hunter reads only who
+  wrote in the thread. It cancels the follow-ups and counts the reply, but the reply is not shown
+  for sorting, and opt-out wording in it is not checked. Cold email: no more emails in that
+  sequence go to the person, but the address is not added to do-not-contact. Read the reply in
+  Gmail, and add the address to your do-not-contact list if they asked to stop.
 - **Some opt-out phrasings are not recognised.** Hunter uses Sellbird's opt-out wording rules
   as they are. A phrase such as "remove us from your list" is not read as an opt-out. Such a
   reply still cancels that person's follow-ups, but the address is not added to do-not-contact.

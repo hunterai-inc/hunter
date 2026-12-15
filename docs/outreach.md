@@ -94,7 +94,15 @@ A small process on your computer, started at login on macOS, sends the approved 
 It reads the inbox every cycle while Gmail is connected, even when sending is paused. A reply
 matches by the sender's address or by the email thread, so a colleague's reply in the thread cancels the follow-ups. A colleague's
 opt-out puts both addresses on do-not-contact. Opt-out wording is checked against the person's whole message,
-minus Hunter's own lines. A bounce also cancels that person's follow-ups.
+minus Hunter's own lines, and against its subject. A message whose subject is "unsubscribe", as the
+unsubscribe link in your email sends, is an opt-out. A bounce also cancels that person's follow-ups.
+A bounce matches by its thread, or by a whole address it names, never by part of one.
+
+Before each follow-up, the sender also reads that email's Gmail thread, the senders only. If anyone
+but you wrote in it, the follow-up does not go and the person's follow-ups are cancelled. This
+catches a reply that never came through the inbox read, such as one you archived at once or one
+over a week old. If the thread cannot be read, the follow-up waits. A reply found this way is not
+shown for sorting, because its text was not read.
 
 ### The six send checks
 
@@ -107,7 +115,8 @@ approved by you. Before every send, all six checks must hold:
 3. It is inside the recipient's working hours on a weekday, and under the day's limit and ramp.
 4. The company still fits, from a reading less than 30 days old, and Sellbird's own pre-send check passes. This is the send rule.
 5. The email carries the opt-out line and your postal address.
-6. Gmail is connected as the same address you approved, and the sending domain is ready.
+6. Gmail is connected as the same address you approved, and the sending domain is ready. It also holds
+   when the domain was last checked more than 30 days ago; check the domain again to send.
 
 Every check fails closed. An error, a missing value or a timeout holds the email; it never sends it. A hold leaves the email approved,
 to try again next cycle. A cancel stops it for good.
@@ -115,7 +124,9 @@ to try again next cycle. A cancel stops it for good.
 ### Pausing itself
 
 The sender pauses by itself when more than 5 percent of at least 10 sent emails have bounced, or when
-Gmail errors repeat three times. It says why the next time you ask. When the computer is
+Gmail errors repeat three times. It also pauses when it could not read your inbox for over six
+days, for example when the computer was off or the Gmail sign-in lapsed, because it may have missed
+replies. Check your inbox, then resume. It says why the next time you ask. When the computer is
 off, nothing is sent. An email whose time passed waits for the next sending window and is never
 sent outside working hours to catch up. Every send, hold and cancel is written to the brain's event log with its reason.
 

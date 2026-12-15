@@ -2,14 +2,18 @@
 
 A cycle reads the inbox first, so a reply, bounce or opt-out cancels follow-ups before any send,
 then sends the approved emails whose time has come, each only after its six send checks pass.
+A follow-up also waits until its Gmail thread is read and holds no message from anyone but the
+owner, so a reply that never came through the inbox still stops it. If the inbox went unread for
+over six days, sending pauses itself until the owner has looked.
 """
 
 from __future__ import annotations
 
 import asyncio
 import random
+import re
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from hunter import actions, checks, store
 from hunter.store import log
@@ -23,6 +27,11 @@ GAP_SECONDS = (4.0, 15.0)
 ERRORS_TO_PAUSE = 3
 BOUNCE_RATE = 0.05
 BOUNCES_AFTER = 10
+INBOX_READ_AT = "hunter_inbox_read_at"   # when the inbox was last read in full, naive UTC
+INBOX_GAP = timedelta(days=6)
+INBOX_GAP_REASON = ("Hunter could not read your inbox for over 6 days, so it may have missed replies. "
+                    "Check your inbox, then resume.")
+ADDRESS = re.compile(r"[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 def _utcnow() -> datetime:
@@ -49,13 +58,40 @@ async def _error(con, st, what: str) -> bool:
     return False
 
 
-async def cycle(*, gmail=None, now: datetime | None = None, sleep=asyncio.sleep, rng=None) -> dict:
-    now, rng = now or _utcnow(), rng or random.Random()
+async def _inbox_gap(con, st, now: datetime) -> None:
+    """Pause sending when the last full inbox read is over six days old: replies may have been missed."""
+    last = await st.get_setting(INBOX_READ_AT)
+    if not last:
+        return  # never read yet: nothing has been sent that a reply could answer
+    try:
+        gap = now - datetime.fromisoformat(str(last)).replace(tzinfo=None)
+    except ValueError:
+        gap = INBOX_GAP + timedelta(seconds=1)  # an unreadable time is treated as a gap
+    if gap <= INBOX_GAP:
+        return
+    paused = await st.get_setting(PAUSED)
+    if not paused:
+        await pause(con, st, INBOX_GAP_REASON)
+    elif INBOX_GAP_REASON not in paused:  # keep the owner's reason, and add the one that matters more now
+        await pause(con, st, f"{INBOX_GAP_REASON} It was already paused: {paused}")
+
+
+async def cycle(*, gmail=None, now: datetime | None = None, clock=None, sleep=asyncio.sleep, rng=None) -> dict:
+    """One cycle. `now` fixes the cycle's time; `clock` gives the time at each send (the real clock by default)."""
+    clock = clock or ((lambda: now) if now else _utcnow)
+    now, rng = now or clock(), rng or random.Random()
     with closing(store.connect()) as con:
+        try:  # old page text is cleared every cycle, set up or not, paused or not, and never stops one
+            checks.expire_pages(con)
+            con.commit()
+        except Exception as error:
+            log(con, "outreach_cycle_error", "hunter", error=f"expire_pages: {type(error).__name__}: {error}")
+            con.commit()
         s = settings.current(con)
         if not s:
             return {"skipped": "Outreach is not set up"}
         st = await sb.state()
+        await _inbox_gap(con, st, now)
         paused = await st.get_setting(PAUSED)
         gmail = gmail or setup.gmail(s)
         if gmail is None or not gmail.is_configured():
@@ -64,20 +100,14 @@ async def cycle(*, gmail=None, now: datetime | None = None, sleep=asyncio.sleep,
             return {"paused": paused or "Gmail is not connected"}
         try:
             # The inbox is read even while paused: an opt-out must not be missed, and Gmail only looks back 7 days.
-            inbox = await read_inbox(con, st, gmail, s)
+            inbox = await read_inbox(con, st, gmail, s, clock())
             paused = await st.get_setting(PAUSED)
             if paused:
                 return {"inbox": inbox, "paused": paused}
             if "error" in inbox:  # replies and opt-outs are unread: nothing is sent until they are
                 return {"inbox": inbox, "sent": 0}
-            sent = await send_due(con, st, gmail, s, now, sleep, rng)
+            sent = await send_due(con, st, gmail, s, now, sleep, rng, clock)
             find.sync(con)
-            try:  # clearing old page text must never stop a cycle that has already sent
-                checks.expire_pages(con)
-                con.commit()
-            except Exception as error:
-                log(con, "outreach_cycle_error", "hunter", error=f"expire_pages: {type(error).__name__}: {error}")
-                con.commit()
         except Exception as error:  # fail closed: whatever broke, nothing more is sent this cycle
             log(con, "outreach_cycle_error", "hunter", error=f"{type(error).__name__}: {error}")
             con.commit()
@@ -98,7 +128,7 @@ def _thread_rows(message) -> list[dict]:
     return found
 
 
-async def read_inbox(con, st, gmail, s: dict) -> dict:
+async def read_inbox(con, st, gmail, s: dict, now: datetime | None = None) -> dict:
     try:
         messages = await gmail.get_replies()
     except Exception as error:  # a failed read sends nothing new and is tried again next cycle
@@ -129,17 +159,24 @@ async def read_inbox(con, st, gmail, s: dict) -> dict:
         counts["opt_outs"] += int(opted)
         await st.mark_reply_processed(message.provider_id)
     gmail.confirm_read()
+    await st.set_setting(INBOX_READ_AT, (now or _utcnow()).isoformat(timespec="seconds"))
     return counts
 
 
 async def _bounced_item(st, message) -> dict | None:
+    """The email a bounce is about: by the message it answers, then its thread, then a whole address it names."""
     if message.in_reply_to:
         item = await st.find_outbox_by_message_id(message.in_reply_to)
         if _ours(item) and item["status"] in ("sent", "sending", "failed"):
             return item
-    text = (message.body or "").lower()
+    if message.thread_ref:
+        found = sb.rows(f"SELECT * FROM outbox WHERE {HUNTER_ROWS} AND thread_ref=? ORDER BY step DESC",
+                        (message.thread_ref,))
+        if found:
+            return found[0]
+    named = {a.lower() for a in ADDRESS.findall(message.body or "")}  # whole addresses only: never part of one
     for item in sb.rows(f"SELECT * FROM outbox WHERE {HUNTER_ROWS} ORDER BY created_at DESC LIMIT 500"):
-        if item["to_email"].lower() in text:
+        if item["to_email"].lower() in named:
             return item
     return None
 
@@ -170,7 +207,7 @@ async def reply(con, st, p, sent: list[dict], message, s: dict) -> bool:
     their_text = ours.remove(body)
     stripped = sb.strip_quoted_reply(body) or body
     text = ours.remove(stripped).strip() or stripped.strip()
-    opted = sb.opt_out_reason(their_text, text)
+    opted = sb.opt_out_reason(their_text, text) or _subject_opt_out(message.subject, sent)
     sender_address = (message.from_email or "").strip().lower()
     other = bool(sender_address) and sender_address != (p.email or "").lower()
     cancelled = await st.cancel_pending_outbox_for_prospect(p.id, reason="opted_out" if opted else "replied")
@@ -195,7 +232,49 @@ async def reply(con, st, p, sent: list[dict], message, s: dict) -> bool:
     return bool(opted)
 
 
-async def send_due(con, st, gmail, s: dict, now: datetime, sleep, rng) -> dict:
+def _subject_opt_out(subject: str | None, sent: list[dict]) -> dict | None:
+    """An opt-out in the subject alone, such as the List-Unsubscribe mailto's "unsubscribe". Our own subject is not read."""
+    words = " ".join(str(subject or "").split())
+    if words.lower() == "unsubscribe":
+        return {"rule": "subject", "matched": "unsubscribe"}
+    bare = re.sub(r"^((re|fwd?|aw|sv|antw)\s*:\s*)+", "", words, flags=re.I).strip().lower()
+    if not bare or bare in {" ".join(str(i["subject"] or "").split()).lower() for i in sent}:
+        return None
+    found = sb.opt_out_reason(words, words)
+    return {"rule": "subject", "matched": found["matched"]} if found else None
+
+
+async def _thread_hold(con, st, gmail, s: dict, item: dict, first: dict) -> str:
+    """Why a follow-up waits after reading its Gmail thread, or "" when only the owner has written in it.
+
+    Replies are found by reading the inbox, which misses one archived before a cycle read it, or one
+    over a week old. The thread holds it either way. A reply found here cancels the follow-ups.
+    """
+    ref = str(first.get("thread_ref") or "")
+    if not ref:
+        return "Hunter has no Gmail thread for the first email, so it cannot check for a reply"
+    try:
+        senders = await sb.thread_senders(gmail, ref)
+    except Exception as error:  # an unread thread may hold a reply: the follow-up waits
+        return f"Gmail's thread could not be read ({type(error).__name__}), so the follow-up waits"
+    owner = str(s["address"]).strip().lower()
+    others = sorted({a for a in senders if a != owner})
+    if not others:
+        return ""
+    pid = item["prospect_id"]
+    cancelled = await st.cancel_pending_outbox_for_prospect(pid, reason="replied")
+    p = await st.get_prospect(pid)
+    if p and p.status in sendcheck.SENDABLE_STATUSES:
+        await st.update_prospect_status(pid, "replied")
+    # Only the senders were read, not the text: there is no conversation to sort, and no opt-out is assumed.
+    log(con, "outreach_reply", "hunter", target=f"prospect:{pid}", conversation="", cancelled=cancelled,
+        found="thread", **{"from": ", ".join(others)})
+    con.commit()
+    return "Someone replied in the thread, so no follow-up goes"
+
+
+async def send_due(con, st, gmail, s: dict, now: datetime, sleep, rng, clock=None) -> dict:
+    clock = clock or (lambda: now)
     due = [i for i in await st.get_outbox(status="approved", due_before=now.isoformat(timespec="seconds"), limit=500)
            if _ours(i)]
     due.sort(key=lambda i: (i["send_at"], i["step"]))
@@ -203,6 +282,7 @@ async def send_due(con, st, gmail, s: dict, now: datetime, sleep, rng) -> dict:
     counts = {"sent": 0, "held": 0, "cancelled": 0}
     for item in due:
         target = f"outbox:{item['id']}"
+        ctx.now = clock()  # the time of this send, for its window and its follow-up gap, not the cycle's start
         verdict, reason = await sendcheck.check_all(ctx, item)
         if verdict == "cancel":
             await st.update_outbox_item(item["id"], status="cancelled", error=reason)
@@ -215,11 +295,20 @@ async def send_due(con, st, gmail, s: dict, now: datetime, sleep, rng) -> dict:
             continue
         if counts["sent"] >= MAX_PER_CYCLE:
             break
+        thread = {}
+        if item["step"] > 1:
+            first = sb.rows("SELECT message_id, thread_ref FROM outbox WHERE campaign_id=? AND prospect_id=? AND step=1",
+                            (item["campaign_id"], item["prospect_id"]))
+            thread = first[0] if first else {}
+            why = await _thread_hold(con, st, gmail, s, item, thread)
+            if why:
+                actions.record_decision(con, "hold_email", target, reason=why)
+                counts["held"] += 1
+                continue
+        if await st.get_setting(PAUSED):  # paused from chat, or by Gmail, since the cycle began
+            break
         if not await st.claim_outbox_item(item["id"]):
             continue
-        first = sb.rows("SELECT message_id, thread_ref FROM outbox WHERE campaign_id=? AND prospect_id=? AND step=1",
-                        (item["campaign_id"], item["prospect_id"])) if item["step"] > 1 else []
-        thread = first[0] if first else {}
         try:
             result = await gmail.send_email(item["to_email"], item["subject"], item["body"],
                                             thread_ref=thread.get("thread_ref") or "",
@@ -240,7 +329,7 @@ async def send_due(con, st, gmail, s: dict, now: datetime, sleep, rng) -> dict:
                 break
             continue
         await st.set_setting(ERRORS, "0")
-        await st.update_outbox_item(item["id"], status="sent", sent_at=now.isoformat(timespec="seconds"),
+        await st.update_outbox_item(item["id"], status="sent", sent_at=clock().isoformat(timespec="seconds"),
                                     message_id=result.message_id, thread_ref=result.thread_ref)
         p = await st.get_prospect(item["prospect_id"])
         if p and p.status in ("new", "queued"):

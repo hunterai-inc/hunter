@@ -335,10 +335,16 @@ def item(item_id):
 
 
 class StandInGmail:
-    """The same methods as Sellbird's GmailProvider, recording every send. No network."""
+    """The same methods as Sellbird's GmailProvider, recording every send. No network.
 
-    def __init__(self, inbox=(), fail=None):
+    `threads` maps a Gmail thread id to the From address of each message in it, in order. Every
+    send adds the owner's address to its thread; a test adds a reply that never reached the inbox.
+    `_request` answers Gmail's thread read from it, as Sellbird's provider does: None for an error.
+    """
+
+    def __init__(self, inbox=(), fail=None, address="sam@owner.example"):
         self.sent, self.inbox, self.fail, self.confirmed = [], list(inbox), fail, 0
+        self.address, self.threads, self.requests = address, {}, []
 
     def is_configured(self):
         return True
@@ -351,7 +357,22 @@ class StandInGmail:
         n = len(self.sent) + 1
         self.sent.append({"to": to_email, "subject": subject, "body": body, "thread_ref": thread_ref,
                           "in_reply_to": in_reply_to, "headers": list(headers)})
-        return SimpleNamespace(ok=True, message_id=f"<m{n}@mail.example>", thread_ref=thread_ref or f"t{n}", error="")
+        thread = thread_ref or f"t{n}"
+        self.threads.setdefault(thread, []).append(self.address)
+        return SimpleNamespace(ok=True, message_id=f"<m{n}@mail.example>", thread_ref=thread, error="")
+
+    async def _request(self, method, path, **kwargs):
+        self.requests.append((method, path, kwargs))
+        if self.fail == "thread_raise":
+            raise RuntimeError("Gmail thread read failed")
+        if self.fail == "thread" or not path.startswith("/threads/"):
+            return None
+        senders = self.threads.get(path.removeprefix("/threads/"))
+        if senders is None:
+            return None  # Gmail's 404, which Sellbird's request answers with None
+        return {"id": path.removeprefix("/threads/"), "messages": [
+            {"id": f"g{n}", "payload": {"headers": [{"name": "From", "value": f"Someone <{who}>"}]}}
+            for n, who in enumerate(senders)]}
 
     async def get_replies(self, limit=500):
         if self.fail == "read":
@@ -362,12 +383,27 @@ class StandInGmail:
         self.confirmed += 1
 
 
-def inbound(from_email, body, subject="Re: Phone bookings at Lakeview", provider_id="r1", in_reply_to="", bounce=False):
+def inbound(from_email, body, subject="Re: Phone bookings at Lakeview", provider_id="r1", in_reply_to="", bounce=False,
+            thread_ref=""):
     from hunter_outreach import sb
 
     return sb.InboundMessage(provider_id=provider_id, from_email=from_email, subject=subject, body=body,
-                             in_reply_to=in_reply_to, is_bounce=bounce)
+                             in_reply_to=in_reply_to, is_bounce=bounce, thread_ref=thread_ref)
 
 
 async def no_sleep(seconds):
     return None
+
+
+async def second_sendable(con, email="ben@harbor.example"):
+    """A second approved sequence, to Harbor Dental, beside the one sendable() made."""
+    from hunter_outreach import drafts
+
+    company, account = await add_company(con, name="Harbor Dental", domain="harbor.example")
+    url = fit_company(con, account, domain="harbor.example")
+    await add_person(con, company, account, email=email)
+    out = await drafts.save(con, account, emails(url), now=DRAFTED_AT)
+    assert out["saved"], out
+    ids = [i["id"] for i in out["items"]]
+    await approve(con, ids)
+    return account, ids

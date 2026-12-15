@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from email.utils import parseaddr
 from pathlib import Path
+from urllib.parse import quote
 
 from hunter import store
 
@@ -43,6 +45,28 @@ from sellbird.models.prospect import Prospect  # noqa: E402
 from sellbird.send_window import in_window, zone_for  # noqa: E402
 from sellbird.signals import seed_signal_catalog  # noqa: E402
 from sellbird.state import StateManager  # noqa: E402
+
+
+async def thread_senders(gmail, thread_ref: str) -> list[str]:
+    """The lower-cased From address of every message in one Gmail thread, or raise.
+
+    It asks for each message's From header only, through the provider's own request (gmail.py,
+    `_request`), which answers None for any error. A thread that cannot be read in full raises.
+    """
+    data = await gmail._request("GET", f"/threads/{quote(thread_ref, safe='')}",
+                                params={"format": "metadata", "metadataHeaders": "From"})
+    messages = data.get("messages") if isinstance(data, dict) else None
+    if not isinstance(messages, list) or not messages:
+        raise RuntimeError("Gmail did not return the thread")
+    senders = []
+    for message in messages:
+        headers = ((message.get("payload") if isinstance(message, dict) else None) or {}).get("headers") or []
+        found = [parseaddr(str(h.get("value") or ""))[1].strip().lower() for h in headers
+                 if isinstance(h, dict) and str(h.get("name") or "").lower() == "from"]
+        if not found or not found[0]:
+            raise RuntimeError("A message in the thread has no sender")
+        senders.append(found[0])
+    return senders
 
 
 def folder(workspace: str | None = None) -> Path:

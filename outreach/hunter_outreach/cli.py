@@ -33,6 +33,23 @@ def lock():
     return handle
 
 
+def _gmail(kept, address):
+    """The Gmail sender to reuse, built again only for a new sending address or when it lost its sign-in.
+
+    One sender kept across cycles keeps its access token and its place in the inbox, so a cycle
+    reads only what is new rather than a week of mail every minute.
+    """
+    from . import settings, setup
+
+    with closing(store.connect()) as con:
+        s = settings.current(con)
+    if not s:
+        return None, None
+    if kept is not None and address == s["address"] and kept.is_configured():
+        return kept, address
+    return setup.gmail(s), s["address"]
+
+
 def send(once: bool = False) -> int:
     from . import sender
 
@@ -40,10 +57,12 @@ def send(once: bool = False) -> int:
     if held is None:
         print("Another sender is already running.", file=sys.stderr)
         return 0
+    gmail, address = None, None
     with held:
         while True:
             try:
-                print(json.dumps(asyncio.run(sender.cycle())), flush=True)
+                gmail, address = _gmail(gmail, address)
+                print(json.dumps(asyncio.run(sender.cycle(gmail=gmail))), flush=True)
             except Exception as error:  # one failed cycle never stops the sender
                 print(f"cycle failed: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
             if once:
