@@ -211,9 +211,9 @@ def hunter_add_records(kind: str, records: list[dict], source: str) -> dict:
     kind is deal, account or contact; slack_message (channel, channel_id, ts, thread_ts, text, author_email,
     channel_type; approved channels only, never direct messages); product_doc (id, title, text, product, date);
     or feedback (each with its own id). Transcripts are not taken as records: import them as files. source names
-    where they came from, such as hubspot. Send at most 200 records per call, with the source's own field names
-    and each record's own id. The result gives the running total Hunter holds for that source: compare it with
-    the source's own count before going on.
+    where they came from, such as hubspot: a plain name, never sample, sellbird, slack or inbound. Send at most 200
+    records per call, with the source's own field names and each record's own id. The result gives the running
+    total Hunter holds for that source: compare it with the source's own count before going on.
     """
     with closing(store.connect()) as con:
         return ingest.import_records(con, kind, records, source)

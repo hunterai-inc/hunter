@@ -43,7 +43,7 @@ Returns:
 | Field | What it holds |
 |---|---|
 | `workspace` | The folder in use |
-| `demo` | `true` while the invented company is loaded |
+| `demo` | `true` while the invented company is loaded, marked by the demo itself, never by a source name |
 | `objects` | How many accounts, contacts, deals, products and interactions |
 | `deals` | Deals by outcome: `won`, `lost`, `open` |
 | `facts` | Facts by status |
@@ -119,7 +119,7 @@ Add records you pulled from a connector the person has plugged in, such as a CRM
 |---|---|---|
 | `kind` | required | `deal`, `account`, `contact`, `slack_message`, `product_doc` or `feedback` |
 | `records` | required | A list of at most 200 records, with the source's own field names and each record's own id |
-| `source` | required | Where they came from, such as `hubspot`. For `slack_message` it is always `slack` |
+| `source` | required | Where they came from, such as `hubspot`: a plain name of letters, digits, spaces, dots, `-` or `_`, at most 64 characters. `sample`, `sellbird`, `slack` and `inbound` are Hunter's own and refused. For `slack_message` it is always `slack` |
 
 `slack_message` records have `channel`, `channel_id`, `ts`, `thread_ts`, `text`, `author_email` and
 `channel_type`; only the channels you approved are taken, never a direct message, and any other field is
