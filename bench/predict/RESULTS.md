@@ -635,6 +635,7 @@ Date: 2026-12-15
 ```
 
 Numbers only: no row, name or value from any dataset. Part 1 is invented deals with known
-chances. Part 2 is UCI Bank Marketing (CC BY 4.0), real phone calls from 2008 to 2010, with
-`duration` dropped. Neither is a real B2B pipeline: the numbers show the method works on data
+chances. Part 2 is UCI Bank Marketing (CC BY 4.0), bank telemarketing calls from 2008 to 2010, with
+`duration` dropped. The bank file's success rate drifts over time, so part of T2's Brier skill
+(0.2623) may come from the overall rate being badly calibrated. Neither is a real B2B pipeline: the numbers show the method works on data
 shaped like Hunter's, not how well it does on a company's own deals.

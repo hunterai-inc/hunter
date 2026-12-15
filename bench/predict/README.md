@@ -36,7 +36,7 @@ stored result is reused.
 
 ## Part 2: UCI Bank Marketing
 
-Real outbound phone calls from May 2008 to November 2010 (`bank-full.csv`, 45,211 rows), each
+Bank telemarketing calls from May 2008 to November 2010, not B2B deals (`bank-full.csv`, 45,211 rows), each
 used as an outreach prospect and decided on the day of the call. `duration` is dropped: it is the
 length of the call, known only afterwards. The file has no year, so the year starts at 2008 and
 goes up by one each time the month goes backwards in row order. Categories: job, marital,
@@ -46,6 +46,10 @@ balance, campaign, pdays, previous.
 It reports, for 100, 200, 400 and 1,000 decided calls, 20 random subsets each kept in date order,
 the tier used and its Brier skill; then the whole file once, with each tier's Brier score, log
 loss and Brier skill with their intervals, and the calibration table.
+
+The success rate in this file drifts over time, so the overall rate of past calls is badly
+calibrated for later ones, and part of a tier's Brier skill against it may come from that. Read
+the whole file's skill next to the base-rate tier's calibration table in `RESULTS.md`.
 
 Neither part is a real B2B pipeline. Bank calls are not B2B email, and invented deals are
 invented. The numbers show the method works on data shaped like Hunter's. They do not show how

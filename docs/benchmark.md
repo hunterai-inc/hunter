@@ -107,7 +107,7 @@ failed, separately from unclear.
   data, the mean gap between Hunter's estimate and the true chance, and the Brier skill. In the
   world with no signal, a run labelled `backtested` is a false alarm. It also times 2,000 decided
   deals through `hunter_backtest`, and plants a leak to compare the guard on and off.
-- **Part 2, UCI Bank Marketing.** Real outbound phone calls from 2008 to 2010, used as people
+- **Part 2, UCI Bank Marketing.** Bank telemarketing calls from 2008 to 2010, not B2B deals, used as people
   emailed, with the call length dropped because it is known only afterwards.
 
 Neither is a real B2B pipeline. Bank calls are not B2B email, and invented deals are invented.
@@ -127,8 +127,8 @@ decided deals. In the world with a planted signal, at 600 decided deals, 20 of 2
 labelled `backtested`, and the mean gap between Hunter's estimate and the true chance was 0.0508.
 2,000 decided deals ran through `hunter_backtest` in 4.1 seconds. The planted leak was excluded
 by the guard; let through, it raised the model's Brier skill from 0.1545 to 0.9997. On the whole
-UCI Bank Marketing file (45,211 calls, of which the 24-month replay scored 17,495), the tier used
+UCI Bank Marketing file (45,211 bank telemarketing calls, of which the 24-month replay scored 17,495), the tier used
 was T2, the model, with a Brier skill of 0.2623 against the overall rate (90% interval 0.2514 to
-0.2733), verdict "better than your overall rate".
+0.2733). The success rate in that file drifts over time, so part of this skill may come from the overall rate being badly calibrated: the base-rate tier's deciles estimated 0.05 to 0.108 against observed rates from 0.0 to 0.537. Its verdict was "better than your overall rate".
 
 Full output: [bench/predict/RESULTS.md](../bench/predict/RESULTS.md).
