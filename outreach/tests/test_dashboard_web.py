@@ -77,3 +77,17 @@ async def test_the_shell_and_its_files_are_served_with_their_types(con, dash):
         r = await dash.get(path, headers={"Authorization": ""})
         assert r.status_code == 200 and r.headers["content-type"].startswith(kind), path
         assert "script-src 'self';" in r.headers["content-security-policy"]
+
+
+def test_each_page_is_registered_in_a_script_the_page_loads():
+    html = (WEB / "index.html").read_text()
+    loaded = {name for name in re.findall(r'src="/static/([^"]+\.js)"', html)}
+    registered = {}
+    for name in loaded:
+        for page in re.findall(r"^PAGES\.([a-z]+) = ", (WEB / name).read_text(), flags=re.M):
+            registered[page] = name
+    for page in EXPECTED_PAGES:
+        assert page in registered, f"no loaded script registers PAGES.{page}"
+
+
+EXPECTED_PAGES = ("home", "outbound", "sequences")
