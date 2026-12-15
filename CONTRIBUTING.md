@@ -21,6 +21,13 @@ uv run pytest -q
 The suite takes a few seconds and needs no network, no model and no keys. Tests use a
 temporary home folder, not `~/.hunter`.
 
+Outreach is a second project in the `outreach/` folder, with its own tests:
+
+```bash
+uv sync --project outreach
+uv run --project outreach pytest -q outreach/tests
+```
+
 Other commands you may need:
 
 ```bash
@@ -77,15 +84,17 @@ copy anything from it into the tree, and do not point `HUNTER_HOME` inside the c
 
 [AGENTS.md](AGENTS.md) has the full list. The ones a change most often runs into:
 
-- **No model, no network.** Nothing in `src/hunter` calls either.
+- **No model, no network in `src/hunter`.** Only `outreach/` reaches the network, and it sends
+  only what the owner approved, after the six send checks.
 - **Counting is code.** Every number shown to a person comes from `analyze` or `query`.
 - **No fact without a quote.** `facts.record` is the only way a fact is stored.
 - **Say what was measured.** No rate for a group under five closed deals, and no words such
   as "proven" or "drives" in output.
 - **No terminal for users.** Skills, tool results and the README's install steps never tell a
   person to run a command.
-- **Sellbird's code is never imported or copied.** Sellbird is AGPL-3.0 and Hunter is
-  Apache-2.0. Hunter reads Sellbird's files and nothing more.
+- **Sellbird's code is reached only through `outreach/hunter_outreach/sb.py`.** It is installed
+  at one pinned commit and never patched or copied. `src/hunter` never imports it. `hunter-ai`
+  is Apache-2.0 and `hunter-outreach` is AGPL-3.0-only.
 
 ## Tests
 
@@ -133,9 +142,9 @@ commit with; a GitHub noreply address is fine.
 
 ### Licence
 
-Hunter is licensed under the Apache License, Version 2.0. There is no contributor license
-agreement to sign. As section 5 of the licence says, a contribution you submit is under the
-same licence.
+The brain (`src/hunter`) is licensed under the Apache License, Version 2.0, and `outreach/` is
+licensed under AGPL-3.0-only. There is no contributor license agreement to sign. A
+contribution you submit is under the licence of the folder you change.
 
 ## Security problems
 

@@ -8,9 +8,11 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
 
 - `src/hunter/` is the engine. One module, one job: `store`, `ingest`, `facts`, `analyze`,
   `query`, `sample`, `report`, `sellbird`, `checks`, `actions`, `mcp_server`, `cli`.
-- `connector/` is the Sellbird extension (`hunter-sellbird`). Run its tests with
-  `uv run --project connector pytest -q connector/tests`.
-- `skills/` holds the five skills the plugin ships.
+- `outreach/` is `hunter-outreach` (AGPL-3.0-only): finding, fit checks in chat, drafts, approval
+  and the background sender, built on Sellbird's code at one pinned commit. Run its tests with
+  `uv run --project outreach pytest -q outreach/tests`.
+- `skills/` holds the six skills the plugin ships: onboard, read calls, analyze, Sellbird, the
+  hunt and outreach.
 - `manifest.json`, `server.py` and `scripts/build_bundle.py` make the Claude Desktop extension file.
 - `bench/run.py` measures the pattern finder against planted patterns.
 - `tests/` has one file per module. Run `uv run pytest -q`.
@@ -18,10 +20,10 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
 ## Rules that must hold
 
 1. **No model, no network in `src/hunter`.** The user's agent does the reading and reasoning.
-   Only `connector/` touches the network, and only to read prospects' public web pages
-   (robots.txt obeyed, one request a second per site, 10 second timeout, 2 MB a page, web
-   pages only, redirects only within the same site, a user agent naming the project). Only
-   `connector/` calls a model, and only through Sellbird's Claude Code runtime, with tools off.
+   Only `outreach/` touches the network: prospects' public web pages (robots.txt obeyed, one
+   request a second per site, 10 second timeout, 2 MB a page, web pages only, redirects only
+   within the same site, a user agent naming the project), the search providers the owner approved
+   a spend for, and Gmail. Nothing in this repository calls a model.
 2. **Counting is code.** Every number shown to a person comes from a query in `analyze` or
    `query`, never from model output.
 3. **No fact without a quote.** `facts.py` is the only module that stores facts, through
@@ -34,21 +36,21 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
 7. **Say what was measured.** A group under five closed deals gets no win rate. Labels are
    `strong`, `preliminary`, `no clear difference` and `insufficient data`. Do not add words
    such as "proven" or "drives" to output.
-8. **Hunter does not write to a CRM and never sends anything itself.** Email is sent by
-   Sellbird, under Sellbird's approval rules and Hunter's gate (`checks.gate`). Whenever Hunter
-   is not sure, cold email waits.
-9. **Sellbird is read-only to `src/hunter`.** `sellbird.py` opens Sellbird's database read-only
-   and never imports Sellbird's code. The only file written outside `HUNTER_HOME` is Sellbird's
-   `skills/product_knowledge.md`, between Hunter's markers, and only with the id of a previewed
-   text. The connector changes Sellbird only through its send rule (hold or cancel a cold
-   email). Hunter and the connector are Apache-2.0; Sellbird is AGPL-3.0, installed separately
-   and never patched.
+8. **Hunter writes nothing to a CRM, and sends only what the owner approved.** Every email is
+   approved in chat through a preview whose id covers its recipient, text and time
+   (`outreach/hunter_outreach/batch.py`), and is sent only after the six checks in `sendcheck.py`
+   pass. Every check fails closed: whenever Hunter is not sure, the email waits.
+9. **Sellbird's code is reached only through `outreach/hunter_outreach/sb.py`.** It is installed
+   at one pinned commit and never patched or copied into this repository. `src/hunter` never
+   imports it (`sellbird.py` reads a Sellbird database read-only). `hunter-ai` is Apache-2.0;
+   `hunter-outreach` is AGPL-3.0-only.
 10. **No terminal for users.** Skills, tool results and the README's install steps never
     tell a person to run a command. The `hunter` command is for developers.
 
 ## Before you finish a change
 
-Run `uv run pytest -q`. If you touched `analyze` or `sample`, also run
+Run `uv run pytest -q`, and `uv run --project outreach pytest -q outreach/tests` if you touched
+`outreach/`. If you touched `analyze` or `sample`, also run
 `uv run python bench/run.py --seeds 20` and report the numbers as printed.
 
 ## Working on this repository
@@ -61,8 +63,10 @@ apply. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and
 
 ```bash
 uv sync                                  # Python 3.11 or newer; one runtime dependency
+uv sync --project outreach               # the outreach project
 uv run pytest -q                         # the whole suite, a few seconds, no network
 uv run pytest -q tests/test_facts.py     # one module
+uv run --project outreach pytest -q outreach/tests   # the outreach suite
 uv run python bench/run.py --seeds 20    # only after touching analyze or sample
 uv run python scripts/build_bundle.py    # writes dist/hunter.mcpb
 claude plugin validate .                 # the plugin and marketplace manifests
@@ -82,7 +86,8 @@ Python 3.11 and 3.12. The suite has never been run on Windows.
 - **Versions move together.** `pyproject.toml`, `manifest.json` and
   `.claude-plugin/plugin.json` carry the same version. `scripts/build_bundle.py` stops if
   the first two differ.
-- **The tool list is a contract.** `tests/test_mcp.py` holds the twenty-one tool names. Adding,
+- **The tool list is a contract.** `tests/test_mcp.py` holds the twenty-one tool names, and
+  `outreach/tests/test_mcp.py` holds the seventeen outreach tool names, under the same rule. Adding,
   renaming or removing a tool means updating that test, [docs/tools.md](docs/tools.md), the
   README's tools tables and the skills that name the tool.
 - **Docs follow the code.** A behaviour change updates the matching guide in `docs/` and

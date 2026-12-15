@@ -25,8 +25,10 @@ check that the problem still happens there.
 ## Trust model
 
 Hunter is a local tool. It runs on your computer as your own user, started by Claude. It has
-no server of its own, no accounts and no network code. The model below says what Hunter may
-read and write, and what it must never do. A way to make Hunter break one of these is a
+no server of its own and no accounts. It has two packages. The brain, `hunter-ai`, has no
+network code and holds no keys. The outreach package, `hunter-outreach`, reaches company
+websites, the search providers the owner approves and Gmail, and sends email the owner approved.
+The model below says what Hunter may read and write, and what it must never do. A way to make Hunter break one of these is a
 vulnerability.
 
 ### What Hunter can read
@@ -40,21 +42,38 @@ vulnerability.
 
 ### What Hunter can write
 
-- Its own folder: the database, reports, backups, and the demo's invented files.
+- Its own folder: the database, reports, backups, the outreach records, and the demo's
+  invented files.
+- Email, from the owner's own Gmail, and only an email the owner approved. See below.
 - One marked section in Sellbird's `skills/product_knowledge.md`, and only when the call
   carries the id of a text that was previewed. That id is worked out from the text, so the
   text written is the text that was shown.
 
 ### What Hunter never does
 
-- Call a model, open a network connection, or hold a key or a token.
-- Send an email, a message or any usage data.
-- Write to a CRM, to the files it imports, or to Sellbird's database.
+- In the brain (`src/hunter`): call a model, open a network connection, or hold a key or a
+  token. Only `outreach/` does the last two.
+- Send any usage data, or any message other than an approved email.
+- Send an email that the owner did not approve, or whose text, recipient or time changed
+  after approval.
+- Write to a CRM, to the files it imports, or to an existing Sellbird's database.
 - Create Sellbird's knowledge file, or guess at a section whose markers are damaged.
 - Store a fact whose quote is not in the source text, word for word.
 - Update or delete a row of its event log.
 - Run SQL from an agent that is anything other than a single SELECT, on a read-only
   connection, stopped after five seconds and capped at 1,000 rows.
+
+### Sending, the keychain and the six checks
+
+- **Where the Gmail permission lives.** In this computer's keychain, under the service name
+  `hunter-outreach`, never in a file. Paid provider keys go in the same place.
+- **The guard on sending.** The background sender checks six things before every email: it matches
+  the approved preview by fingerprint; the person has not replied, bounced, opted out or been put on
+  do-not-contact; it is inside working hours and under the day's limit; the company still fits;
+  it carries the opt-out line and the postal address; and Gmail is connected as the approved
+  address. Every check fails closed: an error, a missing value or a timeout holds the email.
+  See [Outreach](docs/outreach.md#the-six-send-checks).
+- **Sellbird's code** is installed at one pinned commit and never patched.
 
 ### Untrusted input
 
@@ -70,13 +89,17 @@ reply, a CRM field, a transcript. Three places matter.
   which is why a person has to approve the exact text.
 - **The agent.** Claude reads conversation text in order to record facts. Text in a
   transcript that is addressed to the model is a prompt injection risk for the agent, not
-  for Hunter's code. Hunter limits what a misled agent can do through it: no tool sends
-  anything, no tool writes outside Hunter's folder except the brief, and the brief needs a
-  preview id. Hunter cannot stop an agent from misreporting a number in chat.
+  for Hunter's code. Hunter limits what a misled agent can do through it: no email goes
+  out unless the owner approved that exact text, recipient and time in a preview and the six
+  checks pass; no tool writes outside Hunter's folder except the brief and the approved emails;
+  and the brief needs a preview id. Hunter cannot stop an agent from misreporting a number in chat.
 
 ## What is in scope
 
 - Any way to make Hunter write outside its own folder, other than the approved section.
+- Any way to make an email go out that was not approved, or that changed after approval, or to
+  pass a send check it should fail.
+- Any way to read the Gmail permission or a paid key from anywhere but the keychain.
 - Any way to apply a brief whose text was not previewed, or to change the text between the
   preview and the write.
 - Any way to make the SQL tool write, or read a file other than the workspace database.
