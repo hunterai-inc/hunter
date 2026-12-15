@@ -81,7 +81,10 @@ async def test_the_loop_steers_the_split_pauses_an_arm_and_sends_nothing_on_paus
     second = await run_batch(con, gmail, 21, 20, NOW + timedelta(days=21))
     slots = {a["arm"]: a["slots"] for a in second["split"]}
     assert slots[reruns] > slots[audit] >= 4 and sum(slots.values()) == 20
+    early = plan.counts(con, v1, now=NOW + timedelta(days=1))
+    assert sum(c["counted"] for c in early.values()) == 0  # no window had closed yet
     counted = plan.counts(con, v1, now=NOW + timedelta(days=21))
+    assert sum(c["counted"] for c in early.values()) < sum(c["counted"] for c in counted.values())
     assert (counted[reruns]["counted"], counted[reruns]["interested"], counted[audit]["counted"]) == (10, 2, 10)
 
     # A bounce on audit: 1 of its first emails is over 5% of 10 or more, so the arm pauses itself.
@@ -94,6 +97,11 @@ async def test_the_loop_steers_the_split_pauses_an_arm_and_sends_nothing_on_paus
     follow_ups = Counter(r["status"] for r in people_on(con, audit, step=2))
     assert follow_ups == {"sent": 10, "cancelled": slots[audit]}  # batch 1's went; batch 2's never will
 
+    # Test setup: put one of the paused arm's cancelled follow-ups back to approved, so a later cycle has something
+    # to refuse. Sellbird's own outbox update, as the sender uses.
+    revived = next(r for r in people_on(con, audit, step=2) if r["status"] == "cancelled")
+    await (await sb.state()).update_outbox_item(revived["id"], status="approved", error="")
+
     # One change: a new angle replaces audit. The segment stays, so re-runs keeps its counts.
     said = lambda quote: {"kind": "owner_page", "source_id": sources["page"], "quote": quote}
     inputs = plan_inputs(sources, v1["check_set"])
@@ -101,16 +109,27 @@ async def test_the_loop_steers_the_split_pauses_an_arm_and_sends_nothing_on_paus
                                 ("Every payslip checked", said("Every payslip is checked against the timesheet")))
     inputs["arms"][1]["angle"] = OVERTIME
     v2 = run_plan(con, inputs)
+    assert v2["parent"] == 1 and v2["segments"] == v1["segments"] and v2["check_set"] == v1["check_set"]
     assert v2["version"] == 2 and reruns in {a["id"] for a in v2["arms"]} and audit not in {a["id"] for a in v2["arms"]}
 
     # Batch 3 under version 2.
     third = await run_batch(con, gmail, 41, 20, NOW + timedelta(days=22))
     assert {a["arm"] for a in third["split"]} == {a["id"] for a in v2["arms"]}
 
-    # The log: no email went on audit after its pause, and every allocation re-runs to the same split.
+    # A cycle after the plan change and the pause: the revived follow-up is on a paused, then retired, arm.
+    sent_before = len(gmail.sent)
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(days=40), sleep=no_sleep)
+    row = sb.rows("SELECT status FROM outbox WHERE id=?", (revived["id"],))[0]
+    assert row["status"] in ("cancelled", "approved") and row["status"] != "sent"
+    assert revived["to_email"] not in [m["to"] for m in gmail.sent[sent_before:]]
     drafted = plan.drafted_arms(con)
-    late = [p for event, p in payloads(con, "outreach_sent") if event > paused_at and drafted[p["target"]]["arm"] == audit]
+
+    # The log: no email went on audit after its pause, and every allocation re-runs to the same split.
+    late = [p for event, p in payloads(con, "outreach_sent")
+            if event > paused_at and drafted.get(p["target"], {}).get("arm") in (audit, None)]
     assert late == []
+    per_day = Counter(r["sent_at"][:10] for r in sb.rows("SELECT sent_at FROM outbox WHERE status='sent'"))
+    assert per_day and max(per_day.values()) <= settings.daily_cap(s, date(2026, 12, 14))
     trial = report.trial(con)
     assert trial["allocations"] == trial["allocations_matched_on_rerun"] == 3
     assert trial["plan_quotes"] == trial["plan_quotes_found_word_for_word"] == 8
