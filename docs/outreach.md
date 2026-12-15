@@ -108,7 +108,8 @@ Hunter keeps a written plan for who to look for and what to say. You approve eve
   the live arm of its segment with the most slots left. The choice is logged and does not change.
   A company moves only when its arm is no longer live, and the new arm's record says which arm it
   replaced. After a new plan version, Claude asks for a draft context before the batch preview
-  can be shown.
+  can be shown. A company whose batch was approved without it keeps its arm; asking for its draft
+  context again opens the next batch, and its emails go in that one.
 - **Guardrails.** An arm pauses itself when its opt-outs are over 2% of 50 or more first emails,
   or its bounces are over 5% of 10 or more. A pause cancels that arm's emails that are not yet
   sent and gives it no slots. Its counts cannot improve while it sends nothing, so a paused arm
