@@ -29,6 +29,7 @@ It carries no dates and no promises. An item under "Not built" may never be buil
   ranking, a send check that holds poor fits, actions with a decision log, reply rates per
   check, and the sender. Tested against invented websites, a stand-in for Gmail and a stand-in
   for Claude; the check benchmark is in [benchmark.md](benchmark.md).
+- **Outreach O2:** a GTM plan that adapts to your results, and Wikidata as a free company source. Tested with stand-ins for the owner's site, Wikidata, Gmail and Claude; not yet run on a real pilot.
 - **No company has used Hunter.** Everything above has been run on invented data and test
   fixtures only.
 - **No release is published.** The Claude Desktop extension file is built and its server
@@ -49,8 +50,6 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 ## Not built
 
 - The dashboard for the hunt (plan 2).
-- Outreach O2: learning that changes the next batch from the reply records, so the GTM plan
-  adapts to your results.
 - Outreach O3: drafted answers to replies, and booking meetings.
 - Outreach O4: Outlook, SMTP and other mailboxes.
 - Starting the sender at login on Windows and Linux.

@@ -50,7 +50,8 @@ Execution acts on it.
 | Intelligence | **Count what separates won from lost** | Hunter compares closed deals with Fisher's exact test, corrects for the number of comparisons it made, and labels each pattern strong, preliminary, no clear difference or insufficient data. | [Patterns and statistics](docs/patterns-and-statistics.md) |
 | Intelligence | **Answer in chat** | "Why are we losing deals?" gets counts with their denominators and the quotes behind them. Three goals: who buys, who books a meeting, who replies. | [Tools](docs/tools.md) |
 | Intelligence | **Write the report** | One HTML page and a text file with the same numbers, saved on your computer. | [The report](docs/how-it-works.md#the-report) |
-| Execution | **Find and email new customers** | Hunter finds companies from a free map search, a paid provider you approve, or your own list. It checks each one's fit from its own website, drafts the emails with you, and sends only what you approved, from your own Gmail. | [Outreach](docs/outreach.md) |
+| Execution | **Find and email new customers** | Hunter finds companies from a free map search, Wikidata, a paid provider you approve, or your own list. It checks each one's fit from its own website, drafts the emails with you, and sends only what you approved, from your own Gmail. | [Outreach](docs/outreach.md) |
+| Execution | **A GTM plan that adapts to your results** | Hunter keeps a written plan: who to look for, what to say, and how to split each batch between two or three ways of doing it. Once each person's reply window closes, the next split tilts towards what gets interested replies; every arm keeps at least 20% of a batch, and an arm with too many opt-outs or bounces pauses itself. You approve every change to the plan. At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm. | [Outreach](docs/outreach.md#the-gtm-plan) |
 | Execution | **Steer an existing Sellbird** | With a Sellbird you already run: Hunter drafts a short brief from the strong patterns. If you approve the exact text, it goes into the knowledge file Sellbird's agents read. | [Outreach](docs/outreach.md#connecting-an-existing-sellbird) |
 
 ```text
@@ -206,7 +207,7 @@ Claude talks to the brain through twenty-one tools.
 
 ### Outreach tools
 
-The outreach server has seventeen more.
+The outreach server has nineteen more.
 
 | Tool | What it does |
 |---|---|
@@ -216,8 +217,8 @@ The outreach server has seventeen more.
 | `outreach_connect_gmail` | Opens Google's sign-in and keeps the Gmail permission in this computer's keychain. |
 | `outreach_check_domain` | Checks the sending domain's MX, SPF, DKIM and DMARC records, its age and blocklists, each with a plain fix. |
 | `outreach_save_key` | Keeps a paid provider's key in the keychain, read from a file holding only the key. |
-| `outreach_find_options` | The search sources, the saved target, and what your wins have in common. |
-| `outreach_import_list` | Uses your own list of companies instead of a search. |
+| `outreach_find_options` | What to plan from: the sources (Wikidata among the free ones), your wins, patterns, buyer quotes, your own pages and description, and the plan's rules. Looks up Wikidata industries by name. |
+| `outreach_import_list` | Uses your own list of companies instead of a search, under one of the plan's segments when a plan is approved. |
 | `outreach_next_company` | The next company to check, with the saved text of its own website and the fit checks. |
 | `outreach_find_person` | For a company that fits: finds the person to email on its site and grades the address. |
 | `outreach_draft_context` | What to write one company's three emails from. |
@@ -226,7 +227,9 @@ The outreach server has seventeen more.
 | `outreach_sort_reply` | Sorts one reply as interested, not now, no or out of office, with a quote. |
 | `outreach_pause` | Stops every send at once. |
 | `outreach_mark_fit` | Records your judgment of whether a contacted company was a real fit. |
-| `outreach_report` | Reply rates by angle, source and fit check, with Hunter's labels, and the trial's counts. |
+| `outreach_report` | Replied (opt-outs left out), opted out and interested, by angle, source, fit check and plan arm, with Hunter's labels, and the trial's counts. |
+| `outreach_plan` | The approved plan and each arm's counts, chance of being best from these counts, label and guardrail state, the next split, and the caveat. |
+| `outreach_read_own_site` | Reads your own website and saves it, with your description of who you sell to, for the plan to quote. |
 
 Every parameter and return value: [Tools](docs/tools.md).
 
@@ -238,12 +241,13 @@ you approve it.
 1. You set up once: your sender name, your Gmail address, a postal address for the footer, a
    daily limit and sending hours. You sign in to Google in your browser, with your own Google
    sign-in client. Hunter checks your sending domain and explains any fix.
-2. Hunter proposes a target from what your wins have in common, with the counts behind it. You edit it and approve it.
-3. Hunter finds companies, from a free source first or from your own list. A paid search shows its cost first.
+2. Hunter proposes a plan from your wins, or, with none yet, from your own website and a few sentences on who you sell to. Every pain and proof in it quotes its source word for word. You edit it and approve it.
+3. Hunter finds companies for each segment of the plan, from a free source first (OpenStreetMap, or Wikidata, which lists mostly larger, well-known companies) or from your own list. A paid search shows its cost first.
 4. Claude checks each company's fit from its own website, with a word-for-word quote for every answer.
 5. Hunter finds the person to email and grades the address. An address it is not sure of waits.
 6. Claude drafts three emails per company with you. You approve them in one preview that shows every recipient, text and time.
 7. A small background sender sends the approved emails at their times. It checks six things before every email. A reply, a bounce or an opt-out stops that person's follow-ups at once.
+8. After each batch, the counts tilt the next split towards the arm getting interested replies. Every change to the plan itself is shown to you first. At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm.
 
 Say "pause outreach" and every send stops. Details: [Outreach](docs/outreach.md).
 
@@ -331,7 +335,6 @@ conversations. Full output and caveats: [bench/RESULTS.md](bench/RESULTS.md) and
 ## Not built yet
 
 - Writing anything back to a CRM.
-- A GTM plan that adapts to your results: learning that changes the next batch.
 - Drafted answers to replies, booking meetings, and mailboxes other than Gmail. See
   [Roadmap](docs/roadmap.md).
 - Predictions checked against your own history.

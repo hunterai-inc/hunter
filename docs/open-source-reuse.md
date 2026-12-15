@@ -7,7 +7,7 @@
 | [Graphiti](https://github.com/getzep/graphiti) | Apache-2.0 | Pattern only: a fact is a first-class record that points back to the episode it came from. No code copied. |
 | [Sellbird](https://github.com/ethanplusai/sellbird) | AGPL-3.0 | A pinned dependency of `hunter-outreach` (AGPL-3.0-only), installed at commit `b9787e43dd06f75fb000b42aab8cd611fd93abb4` and never patched or copied. Hunter's code reaches it only through `outreach/hunter_outreach/sb.py`. The brain, `hunter-ai`, never imports it: `src/hunter/sellbird.py` reads the SQLite file Sellbird keeps and writes one approved section into its knowledge file, so no AGPL code enters the Apache-2.0 package. The modules Hunter calls are listed below. |
 | [Twenty](https://github.com/twentyhq/twenty) | AGPL-3.0 | Read for how a CRM models objects. No code copied. |
-| `attio-mcp` (npm) | Apache-2.0 | Its shipped package was inspected with [REA](https://github.com/morluto/rea) to see how a CRM exposes itself over MCP: about 45 record-level tools. Hunter chose the opposite: question-shaped tools, 21 in the brain and 17 in outreach. |
+| `attio-mcp` (npm) | Apache-2.0 | Its shipped package was inspected with [REA](https://github.com/morluto/rea) to see how a CRM exposes itself over MCP: about 45 record-level tools. Hunter chose the opposite: question-shaped tools, 21 in the brain and 19 in outreach. |
 
 Considered and not used: dlt's HubSpot source (Apache-2.0). It is installed by copying
 source files into a project, and v1 needs no live connection. It is the first choice for

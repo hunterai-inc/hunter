@@ -134,7 +134,7 @@ async def outreach_find_options(wikidata_search: str = "") -> dict:
     """What to plan from: the search sources (free and ready first, Wikidata among the free ones), what the owner's
     wins have in common, patterns for won, meeting and replied, buyer quotes with fact ids, the owner's own pages and
     description, the plan rules and the current plan. wikidata_search looks up industries by label (up to 10, each
-    with its Q-id); the owner picks one, and no id is guessed."""
+    with its Q-id) and sends those search words to Wikidata; the owner picks one, and no id is guessed."""
     with closing(store.connect()) as con:
         return await find.options(con, wikidata_search.strip() or None)
 

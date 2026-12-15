@@ -9,6 +9,17 @@ still change behaviour.
 
 ### Added
 
+- A GTM plan that adapts to your results (outreach O2): segments, angles and arms saved only
+  through a preview, every pain and proof quoted from its source; each batch split between the
+  live arms by Thompson sampling from interested replies after a 14-day reply window, with at
+  least 20% per arm and a logged seed; guardrails that pause an arm on opt-outs or bounces and
+  cancel its unsent emails; a plan view with each arm's counts, label and the caveat. At these
+  volumes the plan steers the next batch and catches large failures; it cannot show that one plan
+  beats another.
+- Wikidata as a free company source, searched by industry, country and staff numbers, one query
+  at a time with Hunter's user agent.
+- Two outreach tools, `outreach_plan` and `outreach_read_own_site` (nineteen in all), and the
+  actions `save_plan` and `retire_plan`.
 - Outreach (`hunter-outreach`, AGPL-3.0-only): find companies with Sellbird's discovery after an
   approved spend, or from the owner's own list; check fit in chat from each company's own site;
   find the person and grade the address; draft three emails with Claude, citing the site and buyer
@@ -42,6 +53,11 @@ still change behaviour.
 
 ### Changed
 
+- Reply rates in `outreach_report` leave out opt-outs, including the by-angle and by-source
+  breakdowns, and count opt-outs and interested replies apart. Reply rates shown before this
+  change counted an opt-out as a reply, so they read lower now.
+- The reports say `interested` where they said `positive`.
+- While a plan is approved, `save_target` is refused: change the plan instead.
 - Hunter now sends, but only what the owner approved, from the owner's own Gmail.
 - The brain (`hunter-ai`) still makes no network calls and holds no keys; the outreach package
   does both.

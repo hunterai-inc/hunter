@@ -88,6 +88,7 @@ Hunter is unsure. See [Outreach](outreach.md#the-six-send-checks).
   Hunter's repository and never you.
 - **Search providers.** OpenStreetMap's place search and map data are used first. A paid
   provider is used only after you approve the spend.
+- **Wikidata.** Its public query service at query.wikidata.org, only for a plan segment you approved: one query at a time, with the HunterBot user agent, never your name, address or domain. Wikidata's data is CC0; nothing from it is committed.
 - **Email-checking providers**, only if you saved their keys. Each person found can use one paid
   check, and Claude asks you first.
 - **Gmail.** To send the emails you approved, and to read replies on threads it started.
@@ -96,6 +97,7 @@ Hunter is unsure. See [Outreach](outreach.md#the-six-send-checks).
 
 - The outreach records file, at `<HUNTER_HOME>/<workspace>/outreach/data/sellbird.db`: companies,
   people, emails, sends, replies and opt-outs.
+- Your own website's pages and your description of who you sell to, as records in the brain under `HUNTER_HOME`, so a plan can quote them.
 - The brain's event log, in the workspace's `hunter.db`: each send, hold, cancel and decision, with its reason.
 
 **What it keeps in the keychain:** the Gmail permission and any paid keys, in the macOS keychain

@@ -8,7 +8,7 @@ brain, in the Claude Code plugin, so a fault in outreach does not stop the brain
 happens in chat. You never need a terminal.
 
 The brain (`hunter-ai`) sends nothing, makes no network calls and holds no keys. Outreach
-reaches company websites, the search providers you approve and Gmail.
+reaches company websites, the search providers you approve (Wikidata included) and Gmail.
 
 ## What you do in chat
 
@@ -35,14 +35,14 @@ saves them after you approve the preview. The daily limit ramps: 5 emails on the
 
 ### Choose a target
 
-Claude proposes who to look for from what your wins have in common: the kind of company, its size, where it
+Without a plan, Claude proposes who to look for from what your wins have in common: the kind of company, its size, where it
 is, and the titles to email, with the counts behind each. It adds 3 to 8 fit checks. You edit them, and
 approve them with a preview.
 
 ### Find companies
 
 Say "Find 30 companies like that". Claude previews the search with the target shown, the provider,
-the count and the most you allow to spend. A free source (OpenStreetMap) comes first. A paid
+the count and the most you allow to spend. A free source (OpenStreetMap or Wikidata) comes first. With a plan approved, you search one of its segments. A paid
 provider runs only after you approve its estimated cost. If you save the target again after
 the preview, the run is refused and must be previewed again. Or say "use this list" and hand over a CSV or CRM
 export; rows without a website of their own are skipped, each with its reason.
@@ -80,12 +80,65 @@ approved in Sellbird's records, through Sellbird's own approval step.
 
 "How's outreach going?" shows sent, waiting, held (with reasons), bounced, opted out and
 replied. Claude reads each new reply with you and sorts it: interested, not now, no or out of
-office, with a quote. Counts of reply rates by angle, source and fit check come from
+office, with a quote. Counts of reply rates by angle, source, fit check and plan arm come from
 `outreach_report`, with Hunter's usual labels.
 
 ### Pause
 
 "Pause outreach" stops every send at once, with no preview. Resuming needs a preview.
+
+## The GTM plan
+
+Hunter keeps a written plan for who to look for and what to say. You approve every version in a preview.
+
+- **What a plan holds.** One to three segments (who to look for, from which source), two or three
+  angles (each a pain and a proof), and arms, which are pairs of one segment and one angle. At most
+  three arms are live at once.
+- **Where the first version comes from.** Your own website and a few sentences on who you sell to,
+  read with `outreach_read_own_site`. Once five won deals have buyer quotes, the plan cites those
+  quotes instead. Every pain and proof quotes its source word for word, and a quote that is not
+  found there refuses the plan.
+- **One change at a time.** Each new version changes the segments or the angles, not both. A new
+  offer starts a new plan.
+- **The split.** After a person's 14-day reply window closes, the counts of interested replies
+  decide how the next batch is split between the live arms (Thompson sampling). Every live arm
+  keeps at least 20% of a batch. The random seed is logged, so anyone can run an allocation again
+  and get the same split. A batch under 5 first emails is refused, so every arm gets a slot.
+- **Which arm a company gets.** When Claude asks for a company's draft context, Hunter gives it
+  the live arm of its segment with the most slots left. The choice is logged and does not change.
+  A company moves only when its arm is no longer live, and the new arm's record says which arm it
+  replaced. After a new plan version, Claude asks for a draft context before the batch preview
+  can be shown.
+- **Guardrails.** An arm pauses itself when its opt-outs are over 2% of 50 or more first emails,
+  or its bounces are over 5% of 10 or more. A pause cancels that arm's emails that are not yet
+  sent and gives it no slots. Only a new plan version sets it live again.
+- **Retiring an arm.** Hunter suggests it only after 100 counted first emails and under a 5% chance
+  of being best, from these counts. You can retire any arm yourself with a preview.
+- **What it can show.** At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm.
+
+Say "How's the plan doing?" and Claude reads `outreach_plan`: each arm's counts, its chance of
+being best from these counts, its label and any guardrail, then the caveat above. Hunter never
+calls an arm a winner.
+
+## Wikidata
+
+Wikidata is a free source that needs no key. A segment can use it with these filters:
+
+- industries, by Wikidata Q-id, found by searching a label and picked by you;
+- countries, as two-letter codes;
+- optionally, a band of employee numbers.
+
+It costs $0. The preview shows the filters, the estimated number of matching companies, and this
+sentence: "Wikidata lists mostly larger, well-known companies. Small firms are often missing. Your
+own list and the other providers stay available."
+
+Hunter sends one query at a time, with its user agent, and waits when Wikidata asks it to. The
+words you search industries by are sent to Wikidata. Nothing else about you is.
+
+## How replies are counted
+
+"Replied" leaves out opt-outs. Opt-outs and interested replies are counted apart. Reply rates
+shown before this change counted an opt-out as a reply, so they read lower now.
 
 ## The sender
 
@@ -149,13 +202,13 @@ save with `outreach_save_key` is read from a file that holds only the key. Hunte
   `~/.hunter/default/outreach/data/sellbird.db`). They hold companies found, people, emails,
   sends, replies and opt-outs.
 - **The brain's event log**, in the workspace's `hunter.db`, holds every send, hold, cancel and
-  decision with its reason. The two are linked, so reply rates flow into the brain's reports.
+  decision with its reason. The two are linked, so reply rates flow into the brain's reports. It also holds the plan's events: `gtm_plan`, `gtm_allocation`, `gtm_found`, `gtm_assigned`, `gtm_arm_paused` and `owner_sources_saved`.
+- **Your own pages and description** (read by `outreach_read_own_site`) are stored in the brain under `HUNTER_HOME`, out of Git, so a plan can quote them.
 
 Customer data stays on your computer and out of Git.
 
 ## What O1 does not do
 
-- Learning that changes the next batch (O2). The records are kept for it.
 - Drafting answers to replies, and booking meetings (O3).
 - Outlook, SMTP and other mailboxes, LinkedIn, phone and text (O4 or later).
 - A dashboard.

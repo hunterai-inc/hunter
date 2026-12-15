@@ -23,7 +23,7 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
    Only `outreach/` touches the network: prospects' public web pages (robots.txt obeyed, one
    request a second per site, 10 second timeout, 2 MB a page, web pages only, redirects only
    within the same site, a user agent naming the project), the search providers the owner approved
-   a spend for, and Gmail. Nothing in this repository calls a model.
+   a spend for, Wikidata's public query service (no key, one query at a time, the same user agent), and Gmail. Nothing in this repository calls a model.
 2. **Counting is code.** Every number shown to a person comes from a query in `analyze` or
    `query`, never from model output.
 3. **No fact without a quote.** `facts.py` is the only module that stores facts, through
@@ -87,7 +87,7 @@ Python 3.11 and 3.12. The suite has never been run on Windows.
   `.claude-plugin/plugin.json` carry the same version. `scripts/build_bundle.py` stops if
   the first two differ.
 - **The tool list is a contract.** `tests/test_mcp.py` holds the twenty-one tool names, and
-  `outreach/tests/test_mcp.py` holds the seventeen outreach tool names, under the same rule. Adding,
+  `outreach/tests/test_mcp.py` holds the nineteen outreach tool names, under the same rule. Adding,
   renaming or removing a tool means updating that test, [docs/tools.md](docs/tools.md), the
   README's tools tables and the skills that name the tool.
 - **Docs follow the code.** A behaviour change updates the matching guide in `docs/` and

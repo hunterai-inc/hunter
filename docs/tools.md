@@ -1,7 +1,7 @@
 # Tools
 
 Hunter has two Model Context Protocol servers: the brain's, with twenty-one tools, and
-outreach's, with seventeen. Claude calls them; you never have to. This page lists each one, its
+outreach's, with nineteen. Claude calls them; you never have to. This page lists each one, its
 parameters and what it returns, taken from `src/hunter/mcp_server.py`,
 `outreach/hunter_outreach/mcp_server.py` and the modules behind them.
 
@@ -17,7 +17,7 @@ CRM. The one write outside Hunter's own folder is `hunter_sellbird_brief` with a
 | [Ask](#ask) | `hunter_find_patterns`, `hunter_win_loss`, `hunter_search`, `hunter_get`, `hunter_sql` |
 | [Hand over](#hand-over) | `hunter_report`, `hunter_sellbird_brief` |
 | [The hunt](#the-hunt) | `hunter_leads`, `hunter_lead`, `hunter_record_checks`, `hunter_preview_action`, `hunter_run_action` |
-| [Outreach tools](#outreach-tools) | `outreach_status`, `outreach_preview`, `outreach_run`, `outreach_connect_gmail`, `outreach_check_domain`, `outreach_save_key`, `outreach_find_options`, `outreach_import_list`, `outreach_next_company`, `outreach_find_person`, `outreach_draft_context`, `outreach_save_drafts`, `outreach_replies`, `outreach_sort_reply`, `outreach_pause`, `outreach_mark_fit`, `outreach_report` |
+| [Outreach tools](#outreach-tools) | `outreach_status`, `outreach_preview`, `outreach_run`, `outreach_connect_gmail`, `outreach_check_domain`, `outreach_save_key`, `outreach_find_options`, `outreach_import_list`, `outreach_next_company`, `outreach_find_person`, `outreach_draft_context`, `outreach_save_drafts`, `outreach_replies`, `outreach_sort_reply`, `outreach_pause`, `outreach_mark_fit`, `outreach_report`, `outreach_plan`, `outreach_read_own_site` |
 
 When the server connects, it gives the agent these standing instructions: the person is
 probably not technical, so never ask them to open a terminal; start with `hunter_status` and
@@ -310,7 +310,7 @@ These belong to the outreach server, which runs beside the brain in the Claude C
 send email, but only what you approved. See [Outreach](outreach.md).
 
 An action that changes things is previewed first with `outreach_preview`, and runs only with
-`outreach_run` after your yes. These are previewed: saving settings and the target, searching for
+`outreach_run` after your yes. These are previewed: saving settings and the target, saving or retiring a plan, searching for
 companies, approving emails, resuming sending and starting the sender. These act at once:
 pausing, saving a key file, importing a list, finding a person, saving drafts, sorting a reply and marking fit.
 
@@ -323,7 +323,7 @@ reasons), replies, opt-outs and bounces, whether sending is paused, and the next
 
 | Parameter | Meaning |
 |---|---|
-| `action` | `save_outreach_settings`, `save_target`, `find_companies`, `approve_emails`, `resume_outreach` or `start_sender` |
+| `action` | `save_outreach_settings`, `save_target`, `save_plan`, `retire_plan`, `find_companies`, `approve_emails`, `resume_outreach` or `start_sender` |
 | `inputs` | The action's inputs, below |
 
 Returns what the action will do and a `preview_id`. Show the sentence, and for `approve_emails` every email, before running it.
@@ -331,9 +331,11 @@ Returns what the action will do and a `preview_id`. Show the sentence, and for `
 | Action | Inputs |
 |---|---|
 | `save_outreach_settings` | `sender_name`, `address`, `postal_address`, `signature`, `daily_limit`, `hours_start`, `hours_end`, `timezone`, `opt_out_line`, `do_not_contact`, `ramp_start` |
-| `save_target` | `industries`, `cities`, `company_size`, `titles`, `offer` |
-| `find_companies` | `provider`, `count`, `max_spend` |
-| `approve_emails` | `item_ids`; empty for every draft waiting |
+| `save_target` (refused while a plan is approved) | `industries`, `cities`, `company_size`, `titles`, `offer` |
+| `save_plan` | `segments`, `check_set`, `offer`, `angles`, `arms`, `batch_size`, `spend_cap`, `new_plan` (true to start a new plan). Every pain and proof quotes its source word for word. A version may change the segments or the angles, not both. |
+| `retire_plan` | none. Outreach goes back to one target. |
+| `find_companies` | `provider`, `count`, `max_spend`; with a plan approved, `segment`, `count`, `max_spend` |
+| `approve_emails` | `item_ids`; empty for every draft waiting. With a plan, it also binds the split: each arm's share and slots. |
 | `resume_outreach`, `start_sender` | none |
 
 ### `outreach_run`
@@ -366,14 +368,21 @@ Keeps the key in the keychain. The key is never shown.
 
 ### `outreach_find_options`
 
-No parameters. The search sources (free and ready ones first, with costs), the saved target, and
-what your wins have in common by industry, size and location.
+| Parameter | Meaning |
+|---|---|
+| `wikidata_search` | Optional. Words to look up Wikidata industries by label. Up to 10 matches come back, each with its Q-id. The words are sent to Wikidata. |
+
+What to plan from: the search sources (free and ready ones first, Wikidata among the free ones,
+with costs), the current plan and saved target, what your wins have in common, patterns for won,
+meeting and replied, buyer quotes with fact ids, the owner's own pages and description
+(`owner_sources`), the plan's rules (`plan_rules`) and the caveat.
 
 ### `outreach_import_list`
 
 | Parameter | Meaning |
 |---|---|
 | `path` | A CSV or CRM export of companies, used instead of a search |
+| `segment` | With a plan approved, the segment the list belongs to |
 
 Rows without a website of their own are skipped, each with its reason.
 
@@ -397,6 +406,9 @@ deliverable, or one the company publishes, can be emailed. If you saved email-ch
 | Parameter | Meaning |
 |---|---|
 | `account_id` | The company |
+
+Under a plan, it also gives the company's arm (its angle, pain and proof) and the offer. If the
+company's arm is no longer live, it gets a new one and the record names the one it replaced.
 
 What to write its three emails from: its fit answers and pages, the person, buyer quotes from
 won deals, winning patterns, the offer, the writing rules and the footer Hunter adds.
@@ -441,5 +453,25 @@ For the trial's fit share.
 
 ### `outreach_report`
 
-No parameters. Reply rates by angle, by source and by fit check, with Hunter's labels
-(`measures`), and the trial's counts and timings (`trial`).
+No parameters. Replied (opt-outs left out), opted out and interested, by angle, by source, by fit
+check and by plan arm, with Hunter's labels (`measures`), the plans tried (`plans`), and the
+trial's counts and timings (`trial`). Reply rates before the counting change counted an opt-out
+as a reply, so they read lower now.
+
+### `outreach_plan`
+
+No parameters. The approved plan and each arm's counts (sent, counted, interested, replied, opted
+out, bounced), its chance of being best from these counts, its label and guardrail state, the open
+or next split, Hunter's suggestions, `versions_tried`, the `caveat` to read out, and `next`. With
+no plan it says how to start one.
+
+### `outreach_read_own_site`
+
+| Parameter | Meaning |
+|---|---|
+| `domain` | The owner's own website |
+| `description` | The owner's description of who they sell to, exactly as written |
+
+Either may be empty, not both. Reads the site with Hunter's polite reader and saves each page and
+the description as the owner's own records, for a plan to quote. Returns `sources` (each with its
+source id), `unreadable` and `next`. Sends nothing and changes no plan.
