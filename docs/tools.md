@@ -7,7 +7,9 @@ parameters and what it returns, taken from `src/hunter/mcp_server.py`,
 
 The brain's tools read or write only the local workspace. None calls a model, the network or a
 CRM. The one write outside Hunter's own folder is `hunter_sellbird_brief` with action
-`apply` or `remove`. The outreach tools are listed [below](#outreach-tools).
+`apply` or `remove`. The outreach tools are listed [below](#outreach-tools); outreach also
+writes outside Hunter's folder in two cases, each after your yes: export files, in a folder you
+name, and on a Mac one login item for the sender.
 
 | Group | Tools |
 |---|---|
@@ -85,10 +87,9 @@ folder, after `set_slack_channels`); or the company's own product docs. Safe to 
 | Parameter | Default | Meaning |
 |---|---|---|
 | `path` | required | A `.csv` file, a folder, a Slack export (`.zip` or folder) or a folder of product docs |
-| `kind` | empty | `deal`, `account`, `contact` or `feedback`, only when a single CSV cannot be recognised on its own; `product_doc` for the company's own docs |
+| `kind` | empty | `deal`, `account`, `contact` or `feedback`, only when a single CSV cannot be recognised on its own; `product_doc` for the company's own docs; `outbound` for one CSV of another tool's past campaigns, or `inbound` for one CSV of inbound leads (a tool's export is also recognised without it) |
 | `product` | empty | With `product_doc`: the product the docs are about |
 | `columns` | empty | For one CSV: Hunter's names mapped to its headers, such as `{"score": "NPS", "text": "Why?"}` |
-| `kind` `outbound` or `inbound` | | One CSV of another tool's past campaigns, or of inbound leads. A tool's export is also recognised without it |
 | `layout` | empty | With `outbound`: `instantly`, `smartlead`, `lemlist`, `apollo`, `hubspot` or `generic`, when two layouts match or none does |
 | `outcomes` | empty | With `inbound`: meanings for outcome values Hunter could not read, onto `booked a meeting`, `nothing decided`, `no meeting`, `won` or `lost` |
 
@@ -360,7 +361,7 @@ says how many.
 Also returns `results` (reply rates for each check's yes against its no, and for held leads
 the person released against leads that passed, each with a label), `suggestions` (changes
 Hunter proposes to the checks), `pattern_candidates` (winning patterns that could become
-checks) and `checking` (whether background checking is running or paused, and why).
+checks).
 
 A row reference that is malformed is refused with a sentence saying what is wrong: an unknown
 fit, `released` that is not yes or no, a check without an answer or an answer without a check,
@@ -400,7 +401,7 @@ send email, but only what you approved. See [Outreach](outreach.md).
 
 An action that changes things is previewed first with `outreach_preview`, and runs only with
 `outreach_run` after your yes. These are previewed: saving settings and the target, saving or retiring a plan, searching for
-companies, approving emails, resuming sending and starting the sender. These act at once:
+companies, approving emails, exporting a batch for another tool, resuming sending and starting the sender. These act at once:
 pausing, saving a key file, importing a list, finding a person, saving drafts, sorting a reply and marking fit.
 
 ### `outreach_status`
@@ -412,7 +413,7 @@ reasons), replies, opt-outs and bounces, whether sending is paused, and the next
 
 | Parameter | Meaning |
 |---|---|
-| `action` | `save_outreach_settings`, `save_target`, `save_plan`, `retire_plan`, `find_companies`, `approve_emails`, `resume_outreach` or `start_sender` |
+| `action` | `save_outreach_settings`, `save_target`, `save_plan`, `retire_plan`, `find_companies`, `approve_emails`, `export_campaign`, `resume_outreach` or `start_sender` |
 | `inputs` | The action's inputs, below |
 
 Returns what the action will do and a `preview_id`. Show the sentence, and for `approve_emails` every email, before running it.
@@ -546,8 +547,7 @@ For the trial's fit share.
 No parameters. Replied (opt-outs left out), opted out and interested, by angle, by source, by fit
 check and by plan arm, with Hunter's labels (`measures`), sends by other tools from imported results, kept
 apart, by tool and by exported plan arm (`measures.sent_by_another_tool`), the plans tried (`plans`), and the
-trial's counts and timings (`trial`). Reply rates before the counting change counted an opt-out
-as a reply, so they read lower now.
+trial's counts and timings (`trial`).
 
 ### `outreach_plan`
 

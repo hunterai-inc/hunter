@@ -109,9 +109,20 @@ still change behaviour.
 - The brain (`hunter-ai`) still makes no network calls and holds no keys; the outreach package
   does both.
 - `docs/sellbird.md` is now `docs/outreach.md`. Connecting an existing Sellbird is a section in it.
+- The design and docs audit's fixes: a new guide, `docs/setup-outreach.md` (uv and git, the
+  Google sign-in client step by step and its 7-day limit in "Testing", the sending domain and its
+  records, the postal address and the daily ramp); the README's install steps say that no release
+  is published and that installing uv and git needs one terminal command; the README and the
+  benchmark page show how rarely the `backtested` label came with fewer than 300 decided deals;
+  imported results are described as counted in patterns, with their columns unconfirmed;
+  `docs/competition.md` says only what Hunter does; OpenStreetMap (ODbL), Wikidata (CC0) and UCI
+  Bank Marketing (CC BY 4.0) are credited in `docs/open-source-reuse.md`; troubleshooting,
+  the roadmap, the hunt and onboard skills and the check benchmark's notes match the code.
 
 ### Removed
 
+- `hunter_leads` no longer returns `checking`. Nothing set it since fit moved into chat, so it
+  always read "running".
 - The `hunter-sellbird` connector. Its website reader and judge moved into `hunter-outreach`; its
   send rule is now send check 4. Fit is checked in chat instead of in Sellbird's heartbeat.
 

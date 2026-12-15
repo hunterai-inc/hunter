@@ -21,7 +21,7 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 - A demo on an invented company, and a benchmark with planted patterns.
 - A Claude Code plugin with six skills, and a Claude Desktop extension file built from the
   same code.
-- 119 tests, run on Python 3.11 and 3.12.
+- A test suite for each package, run on Python 3.11 and 3.12 on Linux and macOS.
 
 ## Built, not yet tried by anyone
 
@@ -37,9 +37,9 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 - **Working with other outbound tools, as CSV import and export.** Past results from Instantly, Smartlead, lemlist, Apollo, HubSpot sequences or a generic layout, inbound leads, and an approved plan exported for Instantly, Smartlead, lemlist or a generic layout. Tested on invented files in each layout; no real export from any tool has been read and no file has been uploaded to one yet, and every vendor column name is unconfirmed.
 - **No company has used Hunter.** Everything above has been run on invented data and test
   fixtures only.
-- **No release is published.** The Claude Desktop extension file is built and its server
-  starts from the unpacked file. It has not yet been installed in Claude Desktop by a real
-  user.
+- **No release is published.** The Claude Desktop extension file can be built from a
+  checkout, and its server starts from the unpacked file. It has not yet been installed in
+  Claude Desktop by anyone.
 - **Windows.** The test suite has never been run on Windows, and the test workflow covers
   Linux and macOS only. The extension's manifest lists Windows, and the code has Windows
   paths for finding Sellbird, but none of it has been tried there.

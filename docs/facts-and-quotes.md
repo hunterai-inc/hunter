@@ -30,13 +30,17 @@ There are nine types.
 
 ## The quote check
 
-`hunter_record_facts` is the only tool that stores a fact, and it runs this check on every
-one. A fact is saved only when all four hold:
+`hunter_record_facts` is the only tool that stores a fact from a conversation, and it runs
+this check on every one. A fact is saved only when all four hold:
 
 1. its type is one of the fact types;
 2. its value is not empty;
 3. its quote is at least 12 characters long;
 4. its quote appears in the conversation's stored text.
+
+`hunter_record_checks` also stores facts: answers to fit checks, read from a company's own
+website. It runs the same quote check against the saved page; an answer whose quote is not
+there is kept as unclear.
 
 Before comparing, Hunter lower-cases both texts, turns curly quote marks into straight ones
 and treats any run of spaces or line breaks as one space. Nothing else is forgiven. A quote

@@ -120,14 +120,6 @@ def test_fit_comes_from_the_must_haves(must, fit):
     assert checks.fit(current, None) == "not checked"
 
 
-def test_checking_status_is_noted_once_per_change(con):
-    assert checks.checking_status(con) == {"state": "running", "reason": ""}
-    checks.set_checking_status(con, "paused", "Claude is not signed in")
-    checks.set_checking_status(con, "paused", "Claude is not signed in")
-    assert con.execute("SELECT COUNT(*) FROM event WHERE type='checking_status'").fetchone()[0] == 1
-    assert checks.checking_status(con) == {"state": "paused", "reason": "Claude is not signed in"}
-
-
 def test_a_reference_names_a_metric_and_its_filters():
     assert checks.ref("emailed", check="evening_hours", answer="yes", fit="") == "emailed?answer=yes&check=evening_hours"
 

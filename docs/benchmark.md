@@ -89,7 +89,8 @@ numbers as printed.
 ## Check answers
 
 A benchmark for check answers is in [bench/checks](../bench/checks/README.md). It has not been
-run yet, so there is no result to report.
+run yet, so there is no result to report. It grades a fixed prompt, not the reading Claude does
+in chat with the outreach skill, which is how fit is checked now.
 
 An answer counts as right only when three things hold: it matches the truth, it is on the page
 that holds the fact, and its quote overlaps the sentence that states the fact. A true answer
@@ -130,5 +131,12 @@ by the guard; let through, it raised the model's Brier skill from 0.1545 to 0.99
 UCI Bank Marketing file (45,211 bank telemarketing calls, of which the 24-month replay scored 17,495), the tier used
 was T2, the model, with a Brier skill of 0.2623 against the overall rate (90% interval 0.2514 to
 0.2733). The success rate in that file drifts over time, so part of this skill may come from the overall rate being badly calibrated: the base-rate tier's eight calibration rows (equal estimates share a row) estimated 0.05 to 0.109 against observed rates from 0.096 to 0.52. Its verdict was "better than your overall rate".
+
+**With fewer deals, expect less.** In the world with a planted signal, the runs labelled
+`backtested` were 0 of 20 at 15 decided deals (all insufficient data), 0 of 20 at 30, 1 of 20 at
+60 and 0 of 20 at 120, against 20 of 20 at 300. On samples of the bank file, they were 1 of 20 at
+100 calls, 1 of 20 at 200 and 11 of 20 at 400. In the world with no signal, 1 of 20 runs at 120
+decided deals was labelled `backtested`: a false alarm. Below about 300 decided deals, expect your
+overall rate, or "not clearly better than your overall rate".
 
 Full output: [bench/predict/RESULTS.md](../bench/predict/RESULTS.md).

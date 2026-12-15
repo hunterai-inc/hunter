@@ -54,6 +54,14 @@ Where an item says it is for the security review, that review has not been done 
   plugin. Cold email: no. Without the outreach server, nothing is sent.
 - **Starting the sender at login works on macOS only.** On other systems the owner would have to
   start the sender another way. Cold email: no. A sender that is not running sends nothing.
+- **After the plugin is updated, the sender's login item can point at the old copy.** The login
+  item runs the Python inside the plugin's own folder. If an update moves that folder, the sender
+  stops, and `outreach_status` still reports it as started, because it checks only that the login
+  item exists. Cold email: no. A sender that is not running sends nothing; after six days without
+  an inbox read, sending pauses itself. Ask Claude to start the sender again after an update.
+- **A Google sign-in client left in "Testing" stops working after 7 days.** This is Google's
+  documented behaviour for an External client in Testing. Cold email: no. Every email waits until
+  you sign in again. See [Setting up outreach](setup-outreach.md#the-7-day-limit-and-why-it-matters).
 - **Sellbird's discovery reads a `.env` file found above its installed folder, if one exists
   there.** That is Sellbird's own behaviour, and Hunter does not change it. A stray file could
   supply a key you did not mean to use. Cold email: no. It affects finding companies, not sending.
@@ -127,8 +135,13 @@ Where an item says it is for the security review, that review has not been done 
 - **The check benchmark (`bench/checks`) scores a quote as matching when it overlaps the true
   quote in either direction.** A quote that is much longer or shorter than the true one can
   still score as right, so the measured numbers can read a little high. Cold email: no. That
-  benchmark grades the same prompt the fit check uses, and it never decides a
-  send.
+  benchmark grades a fixed prompt (`outreach/hunter_outreach/judge.py`), not the reading Claude
+  does in chat with the skill, and it never decides a send.
+- **The check benchmark sits outside the two rules it touches.** `bench/checks/run.py` asks the
+  Claude Code CLI, and imports Sellbird's `claude_runtime` directly, not through `sb.py`, from a
+  folder under the Apache-2.0 root. It is run by hand only, never by the tests or CI, and is not
+  part of either Python package. [AGENTS.md](../AGENTS.md) names it as the one exception to each
+  rule. Cold email: no. It should move under `outreach/` and reach Sellbird through `sb.py`.
 
 ## The preview id
 
@@ -145,8 +158,8 @@ Where an item says it is for the security review, that review has not been done 
 
 - **Some paths have thin or missing tests.** The gaps are: waiting for the writer, recording a
   check, the failure and expiry of previews, ranking cases, a declined suggestion run through
-  to success, released references that compare 0 with 0, thin tool tests, the paused and
-  budget paths of checking, and some unused imports. Cold email: no. These are untested
+  to success, released references that compare 0 with 0, thin tool tests, and some unused
+  imports. Cold email: no. These are untested
   paths, not known failures.
 - **A test setup line can point tests at a real Sellbird, but only when `SELLBIRD_HOME` is
   already set.** The test configuration sets `SELLBIRD_HOME` only when it is not already set.

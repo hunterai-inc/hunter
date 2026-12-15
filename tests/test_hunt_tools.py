@@ -22,7 +22,7 @@ def test_the_hunt_runs_from_chat(con, lead):
     assert recorded["fit"] == "fits"
     listed = mcp_server.hunter_leads()
     assert listed["counts"]["fits"]["value"] == 1 and listed["leads"][0]["name"] == "Lakeview Dental"
-    assert listed["checking"] == {"state": "running", "reason": ""} and listed["suggestions"] == []
+    assert "checking" not in listed and listed["suggestions"] == []
     history = [h["action"] for h in mcp_server.hunter_lead(lead)["history"] if "action" in h]
     assert history == []  # checking is not an owner's action; release and cancel are
     mcp_server.hunter_run_action(mcp_server.hunter_preview_action("release_lead", lead)["preview_id"])

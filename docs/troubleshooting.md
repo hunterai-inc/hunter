@@ -15,8 +15,16 @@ yet. The file can be built from a checkout by a developer; see
 [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 **The Claude Code plugin is installed but Hunter's tools do not appear.** The plugin starts
-its server with [uv](https://docs.astral.sh/uv/), which has to be installed on the machine.
-Install uv, then start Claude Code again.
+its servers with [uv](https://docs.astral.sh/uv/), and outreach also needs git. Both have to be
+installed on the computer, once. This needs a terminal command; say to Claude Code: "Install uv
+and git on this computer for Hunter", and approve each command it shows. On a Mac, git may open
+Apple's own install window; let it finish. Then quit Claude Code and open it again. The first
+start can take a few minutes while Hunter's parts download. See
+[Before you start](setup-outreach.md#before-you-start-uv-and-git).
+
+**Hunter's tools appear but the outreach tools do not.** The outreach server downloads
+Sellbird's code the first time it starts, which needs git and the network. Ask Claude to check
+that git is installed, then quit Claude Code and open it again.
 
 ## Loading files
 
@@ -37,8 +45,8 @@ has to be a `.csv`. Spreadsheet files such as `.xlsx` are not read. Export to CS
 **Rows were skipped on import.** Those rows had no id, email, domain or name, so Hunter could
 not tell them apart on a later import. Export again with the record id column included.
 
-**A CSV in a subfolder was not imported.** Hunter imports the CSV files directly inside the
-folder you give. Transcripts are picked up from subfolders; CSV files are not.
+**A CSV in a hidden folder was not imported.** Hunter imports every CSV in the folder and its
+subfolders, except in folders whose names start with a dot.
 
 **A date came out wrong.** A date with slashes is read month first, so `03/04/2026` is
 4 March. Export dates as `2026-03-04` to be safe.
@@ -82,7 +90,8 @@ gets a rate. With fewer than about 20 closed deals in all, most groups fall belo
 compared. Import deals that have closed.
 
 **"Nothing is recorded yet for the goal 'replied'."** The goals `replied` and `meeting` need
-outreach results, such as a connected Sellbird. A CRM export alone does not have them.
+outreach results: Hunter's own outreach, another outbound tool's results you imported, or a
+connected Sellbird. A CRM export alone does not have them.
 
 **No pattern passed.** That is a real answer. It means no difference in the data was large
 enough, given how many comparisons were made.
@@ -147,29 +156,35 @@ email with its reason, and says if sending is paused. A hold names the send chec
 A sender that has not been started sends nothing; Claude can preview starting it.
 
 **Sending paused itself.** It does so when more than 5 percent of at least 10 sent emails
-bounced, or Gmail errors repeated. The reason is shown the next time you ask. Resuming needs a preview.
+bounced, when Gmail errors repeated three times, or when your inbox could not be read for over
+six days. The reason is shown the next time you ask. Resuming needs a preview.
+
+**Nothing is sending after Hunter was updated.** The sender started at login may still point at
+the old copy of Hunter. Ask Claude to start the sender again: it previews `start_sender`.
 
 **The Mac asks to let the sender use the keychain.** Allow it. After an update it may ask once
 more. If you refuse, the sender cannot read the Gmail permission and holds every email.
 
 **Gmail says it is not connected.** Ask Claude to connect Gmail again. Sign in as the same
-address you saved in the settings, within five minutes.
+address you saved in the settings, within five minutes. If this happens about a week after you
+connected, your Google sign-in client is still in "Testing", and Google ends its sign-in after
+7 days. See [the 7-day limit](setup-outreach.md#the-7-day-limit-and-why-it-matters).
 
 **A search was refused.** If you save the target again after the preview, the run is refused. Ask
 Claude to preview the search again.
 
 **"Couldn't confirm: there is no website of its own to check".** Sellbird has no website for
 this company, or only a page on a shared host such as sites.google.com or facebook.com. Hunter
-cannot check it, so its cold email waits, even if you release it. Give the company its own
-website in Sellbird, and Hunter checks it.
+cannot check it, so its cold email waits, even if you release it. Give Claude the company's
+own website, for example in a list you import, or leave the company out.
 
 **"Couldn't confirm: it was matched to another company with the same name".** Hunter matched
 this company to another one with the same name, and the website it checked is the other
 company's. So this company's cold email waits.
 
 **"Couldn't confirm: Sellbird has no company for this person".** Sellbird has this person
-without a company, for example from an import of people or an inbound lead. Give the person a
-company with a website in Sellbird, and Hunter checks it.
+without a company, for example from an import of people or an inbound lead. Give Claude the
+person's company and its website, for example in a list you import, or leave the person out.
 
 **A company's answers all say "There was no readable text on the website".** Hunter read the
 site but found no text on it. Ask Claude to recheck it later.
@@ -185,9 +200,6 @@ email waits. The reason after the colon says why:
 - "its robots.txt asks robots not to read it": the site asks robots to stay out.
 - "the website sends visitors to another site": the address moves to a different domain, which Hunter does not read.
 - "it shows almost no text without JavaScript": the page fills in its words with a script, which Hunter does not run.
-
-**"Hunter does not support Sellbird X yet".** Sellbird was updated past the version Hunter was
-tested against. Ask Claude to reinstall the pinned version.
 
 **A company's answers all say Hunter could not check it.** Something went wrong while reading
 that one company. The others were checked. Ask Claude to recheck it.

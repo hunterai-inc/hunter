@@ -29,12 +29,13 @@ server tells Claude so each time it connects, and the analysis skill repeats it.
    Sellbird's knowledge file; and, through outreach, the emails you approved
 ```
 
-## The four layers
+## Four levels of storage
 
-Everything is kept in one SQLite file. It has four layers, and each one can be traced to the
-layer below it.
+Everything is kept in one SQLite file. It has four levels, and each one can be traced to the
+level below it. These are levels of storage, not the three layers of the README (the Revenue
+Ontology, Intelligence and Execution).
 
-| Layer | What it holds | The rule code enforces |
+| Level | What it holds | The rule code enforces |
 |---|---|---|
 | Source records | Your rows and files, as imported | Importing the same file twice changes nothing |
 | Objects and links | Accounts, contacts, deals, products, conversations | Every property names the record it came from |
@@ -42,7 +43,8 @@ layer below it.
 | Event log | What was imported, read and decided | Append-only |
 
 **Source records.** Each imported row or file is stored as it arrived, with a hash of its
-content. On the next import, a row whose hash has not changed is skipped. A row that changed
+content. Rows of another tool's results and of inbound leads keep only the values Hunter reads,
+and the names of the other columns. On the next import, a row whose hash has not changed is skipped. A row that changed
 updates its object in place.
 
 **Objects and links.** There are five object types: account, contact, deal, product and interaction

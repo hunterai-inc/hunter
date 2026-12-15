@@ -25,7 +25,9 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
    Apart from the one exception below, only `outreach/` touches the network: prospects' public web pages (robots.txt obeyed, one
    request a second per site, 10 second timeout, 2 MB a page, web pages only, redirects only
    within the same site, a user agent naming the project), the search providers the owner approved
-   a spend for, Wikidata's public query service (no key, one query at a time, the same user agent), and Gmail. Nothing in this repository calls a model.
+   a spend for, Wikidata's public query service (no key, one query at a time, the same user agent), and Gmail.
+   Nothing in `src/hunter` or `outreach/hunter_outreach` calls a model. One benchmark,
+   `bench/checks/run.py`, run by hand, asks the Claude Code CLI; tests and CI never run it.
    The one exception: `bench/predict/data.py` downloads one public dataset, UCI Bank Marketing
    (CC BY 4.0), checked against a pinned SHA-256 and cached outside the checkout, and only when a
    developer runs the benchmark by hand. Tests and CI never download, and `src/hunter` never
@@ -47,11 +49,16 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
    (`outreach/hunter_outreach/batch.py`), and is sent only after the six checks in `sendcheck.py`
    pass. Every check fails closed: whenever Hunter is not sure, the email waits.
 9. **Sellbird's code is reached only through `outreach/hunter_outreach/sb.py`.** It is installed
-   at one pinned commit and never patched or copied into this repository. `src/hunter` never
+   at one pinned commit and never patched or copied into this repository. The one exception is
+   `bench/checks/run.py`, run by hand and part of neither Python package, which imports
+   `sellbird.claude_runtime` directly; it should move under `outreach/`. `src/hunter` never
    imports it (`sellbird.py` reads a Sellbird database read-only). `hunter-ai` is Apache-2.0;
    `hunter-outreach` is AGPL-3.0-only.
 10. **No terminal for users.** Skills, tool results and the README's install steps never
-    tell a person to run a command. The `hunter` command is for developers.
+    tell a person to run a command. The `hunter` command is for developers. The one exception
+    is installing uv and git once: it needs a command, so the docs say so plainly, in one marked
+    box in `docs/setup-outreach.md` that the README and troubleshooting point to, and offer to let
+    Claude Code run it after the owner's yes.
 
 ## Before you finish a change
 

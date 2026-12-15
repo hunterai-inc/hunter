@@ -1,6 +1,6 @@
 ---
 name: hunter-onboard
-description: Set up Hunter with a business's sales data. Use when the person wants to connect, plug in, import or load their CRM, HubSpot, Salesforce, exports, call transcripts, emails or Sellbird into Hunter, asks to "set up Hunter", or asks to see a demo.
+description: Set up Hunter with a business's sales data. Use when the person wants to connect, plug in, import or load their CRM, HubSpot, Salesforce, exports, call transcripts, emails, Slack channels, product docs, customer feedback, another outbound tool's results (Instantly, Smartlead, lemlist, Apollo, HubSpot sequences), inbound leads or Sellbird into Hunter, asks to "set up Hunter", or asks to see a demo.
 ---
 
 # Set up Hunter with a business's data

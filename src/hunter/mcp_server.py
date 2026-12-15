@@ -268,15 +268,14 @@ def hunter_leads(fit: str = "", limit: int = 50, offset: int = 0) -> dict:
     """The companies Sellbird found, ranked by how well they fit the checks, and how each check has done.
 
     fit filters to one group: fits, unclear, does not fit or not checked. Also returns suggested
-    changes to the checks, ideas for new checks from winning patterns, and whether background
-    checking is running or paused.
+    changes to the checks and ideas for new checks from winning patterns.
     """
     with closing(store.connect()) as con:
         checks.suggest_changes(con)
         ranked = checks.rank(con, fit, limit, offset)
         ranked["counts"] = {f: query.counted("leads", n, fit=f) for f, n in ranked["counts"].items()}
         return {**ranked, "results": checks.results(con), "suggestions": checks.suggestions(con),
-                "pattern_candidates": checks.pattern_candidates(con), "checking": checks.checking_status(con)}
+                "pattern_candidates": checks.pattern_candidates(con)}
 
 
 @tool

@@ -365,18 +365,6 @@ def ref(metric: str, **filters) -> str:
     return metric + ("?" + urlencode(sorted(clean.items())) if clean else "")
 
 
-def checking_status(con) -> dict:
-    row = con.execute("SELECT payload FROM event WHERE type='checking_status' ORDER BY id DESC LIMIT 1").fetchone()
-    return json.loads(row["payload"]) if row else {"state": "running", "reason": ""}
-
-
-def set_checking_status(con, state: str, reason: str = "") -> None:
-    """Note whether background checking is running or paused, once per change, and commit."""
-    if checking_status(con) == {"state": state, "reason": reason}:
-        return
-    log(con, "checking_status", "hunter", state=state, reason=reason)
-    con.commit()
-
 # --- the gate and the ranking --------------------------------------------------------
 
 QUOTE_SHOWN = 100
