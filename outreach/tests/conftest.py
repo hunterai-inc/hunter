@@ -188,3 +188,26 @@ def domain_checked(con, domain="owner.example", ready=True, ts=None):
     con.execute("INSERT INTO event(ts, type, actor, payload) VALUES (?, 'domain_checked', 'test', ?)",
                 (ts or now(), json.dumps({"domain": domain, "ready": ready, "results": []})))
     con.commit()
+
+
+TARGET = {"industries": ["dentist"], "cities": ["Denver, CO"], "company_size": "2 to 20 staff",
+          "titles": ["Owner", "Practice manager"], "offer": "A phone answering service for busy dental practices."}
+
+
+def save_target(con, **changes):
+    from hunter import actions
+
+    shown = actions.preview(con, "save_target", 0, {**TARGET, **changes})
+    return actions.run(con, shown["preview_id"], "test")["target"]
+
+
+async def add_company(con, name="Lakeview Dental", domain="lakeview.example", location="Denver, CO"):
+    """One company in the outreach records, synced into the brain as a lead."""
+    from hunter import checks
+    from hunter_outreach import find, sb
+
+    st = await sb.state()
+    company = await st.add_company(sb.Company(name=name, domain=domain, website=f"https://{domain}",
+                                              location=location, source="discover:osm"))
+    find.sync(con)
+    return company, checks.account_for_company(con, company)

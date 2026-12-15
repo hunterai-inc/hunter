@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from hunter import actions
 
-from . import settings
+from . import find, settings, target
 
-MODULES = [settings]
+MODULES = [settings, target, find]
 HOOKS: dict = {}
 
 
