@@ -538,3 +538,11 @@ async def test_every_field_the_run_returns_is_documented_in_the_tool_reference(c
     docs = Path(__file__).resolve().parents[2] / "docs" / "tools.md"
     row = next(line for line in docs.read_text().splitlines() if line.startswith("| `export_campaign` |"))
     assert [k for k in out if f"`{k}`" not in row] == []
+
+
+async def test_the_exported_files_can_be_read_only_by_the_owner(con, tmp_path):
+    await approved_plan(con)
+    await planned_draft(con)
+    await run_export(con, export.preview(con, {"plan_id": 1, "layout": "generic", "folder": str(out_folder(tmp_path))}))
+    modes = {p.name: p.stat().st_mode & 0o777 for p in out_folder(tmp_path).iterdir()}
+    assert modes and set(modes.values()) == {0o600}, modes

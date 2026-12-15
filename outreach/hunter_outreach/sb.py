@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parseaddr
 from pathlib import Path
@@ -38,6 +39,7 @@ from sellbird.gate import do_not_contact_match, pre_send_check  # noqa: E402
 from sellbird.integrations.email_finder import (  # noqa: E402
     DEFAULT_PATTERN, find_email, site_email_evidence, verify_published_address,
 )
+from sellbird.integrations import email_finder as _email_finder  # noqa: E402
 from sellbird.integrations.gmail import GmailProvider, run_auth_flow  # noqa: E402
 from sellbird.integrations.mail_provider import InboundMessage, MailIdentity, strip_quoted_reply  # noqa: E402
 from sellbird.models.company import Company  # noqa: E402
@@ -68,6 +70,27 @@ async def thread_senders(gmail, thread_ref: str) -> list[str]:
             raise RuntimeError("A message in the thread has no sender")
         senders.append(found[0])
     return senders
+
+
+@contextmanager
+def smtp_probe(allowed: bool):
+    """Whether Sellbird's grading may ask a company's own mail server, over SMTP on port 25 from this computer's
+    internet address, whether an address exists. When the owner turned it off, Sellbird's SMTP check answers "could
+    not tell" for the duration, the answer it gives itself when port 25 is blocked, so an address is graded from what
+    the company publishes and the paid checks only. Sellbird's code is not changed; only this one call is answered."""
+    if allowed:
+        yield
+        return
+    real = _email_finder.verify_email_smtp
+
+    async def could_not_tell(email: str):
+        return None
+
+    _email_finder.verify_email_smtp = could_not_tell
+    try:
+        yield
+    finally:
+        _email_finder.verify_email_smtp = real
 
 
 def folder(workspace: str | None = None) -> Path:

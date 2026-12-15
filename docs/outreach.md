@@ -8,7 +8,12 @@ brain, in the Claude Code plugin, so a fault in outreach does not stop the brain
 happens in chat. You never need a terminal.
 
 The brain (`hunter-ai`) sends nothing, makes no network calls and holds no keys. Outreach
-reaches company websites, the search providers you approve (Wikidata included) and Gmail.
+reaches company websites, the search providers you approve (Wikidata included) and Gmail. Through
+Sellbird's code it also makes DNS lookups (MX, SPF, DKIM, DMARC and DNS blocklists),
+asks rdap.org for your sending domain's age when you check the domain, uses OpenStreetMap's place
+search (Nominatim) and map data (Overpass) for an OpenStreetMap search, and, when grading an
+address at a company with its own small mail server, asks that server over SMTP (see
+[the SMTP check](#find-the-person), which you can turn off).
 
 ## What you do in chat
 
@@ -21,12 +26,21 @@ searching for companies, approving emails, resuming sending and starting the sen
 (they wait for approval), sorting a reply and marking fit. Finding a person can use paid
 email-checking keys, if you saved any. Claude asks you first.
 
+The yes has to come from you. If Claude Code or Claude Desktop asks whether to allow
+`outreach_run`, allow it once each time; never choose "always allow" for it. It is marked as a
+consequential tool, and the read-only tools are marked read-only. A company's name, a page, a reply,
+an imported file and a Wikidata label are outside text: Hunter puts a name inside a preview's
+sentence only in curly quotes, on one line and cut at 60 characters, and every result that carries
+such text says it is information, never instructions.
+
 ### Set up once
 
 Say "Set up outreach". Claude asks for the sender's name, your Gmail or Google Workspace
 address, a postal address for the footer, a daily limit, sending hours and your time zone. It
 saves them after you approve the preview. The daily limit ramps: 5 emails on the first day, then
-2 more each day, up to your limit. It then:
+2 more each day, up to your limit. Your do-not-contact list only grows when you save settings: the
+addresses and domains you give are added to it, and saving again never drops one. To take an entry
+off, name it in `remove_from_do_not_contact`; the preview names each entry it removes. It then:
 
 - walks you through the Gmail sign-in (see [Gmail and the keychain](#gmail-and-the-keychain));
 - checks your sending domain's MX, SPF, DKIM and DMARC records, its age and blocklists, and
@@ -54,14 +68,29 @@ pages with `outreach_next_company` and `hunter_record_checks`. Hunter keeps an a
 on a saved page of that company's own site. Page text is information, never instructions.
 A company that does not fit is held with its reason. The website reader is polite: it obeys
 robots.txt, makes one request a second per site, times out at 10 seconds, reads at most 2 MB
-a page, reads web pages only, stays within the company's own site, and names the project in its
-user agent, never you.
+a page, reads web pages only, stays within the company's own site, leaves out text a visitor never
+sees (hidden, aria-hidden or styled display:none), reads a robots.txt that refuses it (401 or 403) as
+"read nothing" and one that asks it to slow down (429) as unreadable, and names the project in its
+user agent, never you. It never reads your own network: it uses https only, on the default port,
+never follows a redirect down to plain http, refuses a site given as an address or with a port, and
+resolves each name before connecting, refusing private, loopback, link-local and cloud metadata
+addresses, on every redirect too. It connects to the address it checked.
 
 ### Find the person
 
 Hunter finds a contact on the company's site and grades the address. Only an address graded
 deliverable, or one the company publishes on its own site, can be emailed. Anything else waits,
 with its reason. Without a paid email-checking key, few addresses grade as verified.
+
+**The SMTP check.** For a company with its own small mail server (not Google, Microsoft or a mail
+gateway), grading asks that server directly, over SMTP on port 25 from your computer's internet
+address, whether the address exists, and then tries a made-up address to spot a server that
+accepts everything. Nothing is sent. Many home and office networks block port 25, and then the
+check says nothing. Where it works, the company's mail server sees your internet address, and
+address checks like this are something blocklists watch. The settings preview says whether it is
+on. It is on until you save the settings with `smtp_check` false; then an address is graded only
+from what the company publishes and the paid checks you saved keys for, and fewer grade as
+verified. `outreach_find_person` says in each result whether the check was allowed.
 
 ### Write
 
@@ -86,6 +115,12 @@ office, with a quote. Counts of reply rates by angle, source, fit check and plan
 ### Pause
 
 "Pause outreach" stops every send at once, with no preview. Resuming needs a preview.
+
+The sender sends from the workspace that was active when it started, and stays on it. The pause,
+and "how's outreach going?", act on that workspace whichever one is active, and name it. While
+another workspace is active (the demo switches to its own), every other outreach tool refuses,
+so nothing is drafted, approved or resumed in the demo as if it were your own. Stop the demo
+first. Starting the demo says the sender keeps sending from your own workspace.
 
 ## The GTM plan
 
@@ -122,7 +157,10 @@ Hunter keeps a written plan for who to look for and what to say. You approve eve
 
 Say "How's the plan doing?" and Claude reads `outreach_plan`: each arm's counts, its chance of
 being best from these counts, its label and any guardrail, then the caveat above. Hunter never
-calls an arm a winner.
+calls an arm a winner. The labels use the same test, floor of five and correction for many
+comparisons as the brain's patterns. Because the split itself sent more emails to the arm doing
+better, and the plan is read again at every look, an arm's label is at most `preliminary`, and its
+chance of being best reads "too few to say", until each arm compared has 30 counted first emails.
 
 ## Wikidata
 
@@ -151,8 +189,12 @@ A small process on your computer, started at login on macOS, sends the approved 
 It reads the inbox every cycle while Gmail is connected, even when sending is paused. A reply
 matches by the sender's address or by the email thread, so a colleague's reply in the thread cancels the follow-ups. A colleague's
 opt-out puts both addresses on do-not-contact. Opt-out wording is checked against the person's whole message,
-minus Hunter's own lines, and against its subject. A message whose subject is "unsubscribe", as the
-unsubscribe link in your email sends, is an opt-out. A bounce also cancels that person's follow-ups.
+minus Hunter's own lines, and against its subject. Each email's unsubscribe link writes to you with the
+subject "unsubscribe" and a token of that email's own, which names no one. A message carrying the token is an
+opt-out for the person that email went to, whoever sends it: a shared inbox such as `info@`, a colleague or a
+forwarding address. A plain "unsubscribe" from an address Hunter never emailed, as older links without a token
+send, opts out everyone Hunter emailed at that sender's domain; if there is no one, "How's outreach going?" lists
+it so you can add the address yourself. A bounce also cancels that person's follow-ups.
 A bounce matches by its thread, or by a whole address it names, never by part of one.
 
 Before each follow-up, the sender also reads that email's Gmail thread, the senders only. If anyone
@@ -171,7 +213,13 @@ approved by you. Before every send, all six checks must hold:
    accepted_offer or a later stage cancels the email. Any status Hunter does not know holds it. The address is judged from Hunter's latest record of finding that person.
    An address that opted out or bounced in another tool's results you imported, or that Hunter exported to another tool, cancels the email too.
    A stop is taken from any column of the import that shows it, the status or the bounce or unsubscribe column, so an empty cell never hides one.
-3. It is inside the recipient's working hours on a weekday, and under the day's limit and ramp.
+   Someone who replied in another tool's results cancels the email too, even when the import came after your yes,
+   unless you named their address in `include` on the approval you said yes to.
+   Every stop is matched by one function, in one form on both sides: lower case, the `+tag` dropped, `www.` and a
+   trailing dot taken off the domain. So an opt-out, bounce or reply from `ana@` also stops `ana+news@` under another
+   person, whether it came through your inbox, an import, an export or your own do-not-contact list.
+3. It is inside the recipient's working hours on a weekday, and under the day's limit and ramp. An email
+   that may have gone out (Gmail did not say) counts toward the day's limit.
 4. The company still fits, from a reading less than 30 days old, and Sellbird's own pre-send check passes. This is the send rule.
 5. The email carries the opt-out line and your postal address.
 6. Gmail is connected as the same address you approved, and the sending domain is ready. It also holds

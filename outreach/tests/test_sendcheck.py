@@ -262,10 +262,17 @@ async def test_check_2_cancels_an_email_to_an_address_that_bounced_in_another_to
         "cancel", "The address bounced in another tool's results")
 
 
-async def test_another_tool_s_send_or_reply_alone_does_not_cancel_hunter_s_email(con, tmp_path):
+async def test_another_tool_s_send_alone_does_not_cancel_hunter_s_email(con, tmp_path):
+    _, ids = await sendable(con)
+    import_results(con, tmp_path, "sent")
+    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == ("send", "")
+
+
+async def test_a_reply_in_another_tool_imported_after_approval_cancels_hunter_s_email(con, tmp_path):
     _, ids = await sendable(con)
     import_results(con, tmp_path, "interested")
-    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == ("send", "")
+    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == (
+        "cancel", "They replied in another tool's results (Spring)")
 
 
 def address_as(item_id, address):
@@ -417,3 +424,40 @@ async def test_check_2_reads_the_stops_once_and_again_only_after_a_new_stop_is_l
         reason="opted_out")
     con.commit()
     assert (await sendcheck.person(ctx, item(ids[0])))[0] == "cancel" and len(calls) == 2
+
+
+# --- tests that kill the audit's surviving mutations (ruling 10) ---------------------------------------
+
+
+async def test_check_1_holds_an_email_marked_approved_by_anything_but_the_owner_s_approval(con):
+    _, ids = await sendable(con)
+    raw = sqlite3.connect(sb.db_path())
+    raw.execute("UPDATE outbox SET approved_by='agent' WHERE id=?", (ids[0],))
+    raw.commit()
+    raw.close()
+    assert await sendcheck.approved(await ctx_for(con), item(ids[0])) == ("hold", "It is not approved in the outreach records")
+
+
+async def test_check_2_cancels_an_address_graded_invalid_by_itself(con):
+    _, ids = await sendable(con)
+    raw = sqlite3.connect(sb.db_path())
+    raw.execute("UPDATE prospects SET email_status='invalid' WHERE id=?", (item(ids[0])["prospect_id"],))
+    raw.commit()
+    raw.close()
+    assert await sendcheck.person(await ctx_for(con), item(ids[0])) == ("cancel", "The address bounced")
+
+
+def test_a_time_with_an_offset_is_converted_to_utc_as_the_plan_reads_it():
+    from hunter_outreach import plan
+
+    assert sendcheck._when("2026-12-14T10:00:00+05:00") == datetime(2026, 12, 14, 5, 0)
+    assert sendcheck._when("2026-12-14T10:00:00Z") == sendcheck._when("2026-12-14T10:00:00") == datetime(2026, 12, 14, 10)
+    assert plan._when("2026-12-14T10:00:00+05:00") == datetime(2026, 12, 14, 5, 0)
+
+
+async def test_an_email_whose_outcome_is_unknown_counts_toward_the_day_s_limit(con):
+    _, ids = await sendable(con)
+    st = await sb.state()
+    before = (await ctx_for(con)).sent_today
+    await st.update_outbox_item(ids[0], status="failed", error="may have gone out: RuntimeError")
+    assert (await ctx_for(con)).sent_today == before + 1

@@ -90,13 +90,25 @@ Hunter is unsure. See [Outreach](outreach.md#the-six-send-checks).
 
 - **Company websites.** Only the website of a company outreach found, up to six pages, obeying
   its robots.txt, one request a second. The request uses the user agent `HunterBot`, which names
-  Hunter's repository and never you.
+  Hunter's repository and never you. It never reaches your own network or computer: a name that
+  resolves to a private, loopback, link-local or cloud metadata address is refused, on every
+  redirect too, and only https on the default port is read.
 - **Search providers.** OpenStreetMap's place search and map data are used first. A paid
   provider is used only after you approve the spend.
 - **Wikidata.** Its public query service at query.wikidata.org, only for a plan segment you approved: one query at a time, with the HunterBot user agent, never your name, address or domain. Wikidata's data is CC0; nothing from it is committed.
 - **Email-checking providers**, only if you saved their keys. Each person found can use one paid
   check, and Claude asks you first.
 - **Gmail.** To send the emails you approved, and to read replies on threads it started.
+- **A company's own mail server, from your internet address.** When Hunter grades a person's
+  address at a company with its own small mail server, it asks that server over SMTP on port 25
+  whether the address exists, and tries a made-up address to spot one that accepts everything.
+  Nothing is sent, but the company's mail server sees your computer's internet address. It is on
+  until you save the outreach settings with `smtp_check` false, and the settings preview says
+  which. See [Outreach](outreach.md#find-the-person).
+- **DNS and a few public services, through Sellbird's code.** DNS lookups for mail records and
+  DNS blocklists, rdap.org for your sending domain's age, and OpenStreetMap's Nominatim and
+  Overpass for an OpenStreetMap search. These requests carry Sellbird's user agent where they
+  send one, never your name or address.
 
 **What it stores:**
 
@@ -217,6 +229,8 @@ unless you name them.
 An export for another tool writes three files: the leads with their emails, a sequence file, and
 your do-not-contact list. They hold personal data. They go to the workspace's `exports` folder or
 a folder you name, never inside a Git working tree, and an existing file is never overwritten.
+Each file is created readable by your user account only. A folder you name that a sync service
+such as iCloud Drive or Dropbox copies leaves this computer with it.
 Hunter never deletes them; delete them when you are done. Once the other tool sends, its own rules
 apply, not Hunter's send checks. Whether each tool's terms allow this use of its exports is not
 confirmed; this is Hunter's reading, not legal advice, and you are responsible for the data you

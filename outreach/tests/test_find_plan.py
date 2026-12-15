@@ -30,7 +30,7 @@ async def test_a_wikidata_segment_preview_shows_filters_estimate_cost_skew_and_t
     shown = await find.preview_segment(con, {"segment": "UK haulage", "count": 30, "max_spend": 0},
                                        http=WikidataStandIn(count=140).client())
     said = shown["will_happen"]
-    assert "road freight transport (Q7058)" in said and "GB" in said and "50 to 500 employees" in said
+    assert "“road freight transport” (Q7058)" in said and "GB" in said and "50 to 500 employees" in said
     assert "estimates 140 matching companies" in said and "cost of $0" in said
     assert "Wikidata lists mostly larger, well-known companies" in said and "This batch's split" in said
     assert [a["slots"] for a in shown["split"]] == [10, 10]

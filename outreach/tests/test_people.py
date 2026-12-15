@@ -113,3 +113,55 @@ async def test_a_different_person_at_the_same_company_is_added_and_named_by_the_
     assert old and new and old.id != new.id
     last = con.execute("SELECT payload FROM event WHERE type='person_found' ORDER BY rowid DESC").fetchone()
     assert new.id in last["payload"]
+
+
+# --- the SMTP check is disclosed and the owner can turn it off (audit I9) ------------------------------
+
+
+def smtp_recorder(monkeypatch):
+    from sellbird.integrations import email_finder
+
+    asked = []
+
+    async def mx(domain):
+        return "mail.lakeview.example"  # a small self-hosted server: the kind Sellbird asks over SMTP
+
+    async def smtp(email):
+        asked.append(email)
+        return True
+
+    monkeypatch.setattr(email_finder, "get_mx_host", mx)
+    monkeypatch.setattr(email_finder, "verify_email_smtp", smtp)
+    monkeypatch.delenv("HUNTER_API_KEY", raising=False)
+    return asked
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_the_smtp_check_runs_only_while_the_owner_allows_it(con, monkeypatch, allowed):
+    from conftest import save_settings
+
+    save_settings(con, smtp_check=allowed)
+    asked = smtp_recorder(monkeypatch)
+    _, account = await ready(con)
+    out = await people.find_person(con, account, http=Web(site()).client(), sleep=Sleeps())
+    assert bool(asked) is allowed and out["smtp_check"] is allowed
+    if not allowed:
+        assert out["graded"] != "verified"
+
+
+def test_the_settings_preview_says_what_the_smtp_check_does_and_how_to_turn_it_off(con):
+    from conftest import SETTINGS
+    from hunter import actions
+
+    on = actions.preview(con, "save_outreach_settings", 0, SETTINGS)["will_happen"]
+    assert "this computer's internet address" in on and "smtp_check" in on
+    off = actions.preview(con, "save_outreach_settings", 0, {**SETTINGS, "smtp_check": False})["will_happen"]
+    assert "never asks a company's mail server" in off
+
+
+def test_the_smtp_check_setting_must_be_yes_or_no(con):
+    from conftest import SETTINGS
+    from hunter import actions
+
+    with pytest.raises(ValueError, match="smtp_check"):
+        actions.preview(con, "save_outreach_settings", 0, {**SETTINGS, "smtp_check": "maybe"})

@@ -7,6 +7,7 @@ person replied, bounced, opted out or is on do-not-contact, or the owner cancell
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -40,7 +41,10 @@ class Context:
 
 
 def _when(text: str) -> datetime:
-    return datetime.fromisoformat(str(text).replace("Z", "")).replace(tzinfo=None)
+    """A stored time as naive UTC, the one parser for outreach. An offset is converted, not dropped; a bare time is
+    taken as UTC, as Sellbird stores times."""
+    parsed = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    return parsed.astimezone(timezone.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
 
 
 def _local_day(now: datetime, zone: str) -> tuple[date, str]:
@@ -49,10 +53,16 @@ def _local_day(now: datetime, zone: str) -> tuple[date, str]:
     return local.date(), midnight.replace(tzinfo=None).isoformat(timespec="seconds")
 
 
+UNKNOWN_TODAY = ("SELECT COUNT(*) AS n FROM outbox WHERE kind='sequence' AND updated_at >= ? AND (status='sending' OR "
+                 "(status='failed' AND error LIKE 'may have gone out%'))")
+
+
 async def context(con, st, s: dict, now: datetime) -> Context:
     today, since = _local_day(now, s["timezone"])
+    unknown = sb.rows(UNKNOWN_TODAY, (since,))  # an email that may have gone out counts toward the day's limit
     return Context(con=con, st=st, settings=s, approvals=batch.approvals(con), now=now,
-                   sent_today=await st.count_outbox_sent_today(kind="sequence", since=since),
+                   sent_today=await st.count_outbox_sent_today(kind="sequence", since=since)
+                   + (unknown[0]["n"] if unknown else 0),
                    cap=settings.daily_cap(s, today), gmail_ok=setup.connected(s))
 
 
@@ -102,6 +112,10 @@ async def person(ctx: Context, item: dict) -> tuple[str, str]:
     stopped = stop_reason(ctx.con, item["to_email"], ctx.stops)
     if stopped:
         return "cancel", stopped
+    # a reply in another tool's results, even one imported after the yes, unless the approved preview named it
+    elsewhere = replied_elsewhere(ctx.stops, item["to_email"], (ctx.approvals.get(item["id"]) or {}).get("include"))
+    if elsewhere:
+        return "cancel", replied_reason(elsewhere)
     # every stop above reads the address the email goes to, so a stop is never missed because the address differs
     if (p.email or "").lower() != str(item["to_email"]).lower():
         return "hold", "The address no longer matches the person's"
@@ -142,37 +156,80 @@ def _table(entries) -> dict:
     for value, reason in entries:
         if "@" in str(value):
             table["address"].setdefault(canonical(value), reason)
-        else:
+        elif str(value).strip():
             table["domain"].append((str(value), reason))
     return table
 
 
+def _own(con) -> dict:
+    """Hunter's own stops, read fresh every time, never cached: the outreach records' do-not-contact list (opt-outs
+    and bounces read from Hunter's inbox, and imported ones), every person whose status or stage stops email (a reply
+    to Hunter's own email included), and the owner's own list. All in canonical form, as imported stops are, so an
+    opt-out from ana@ also stops ana+tag@ under another person row."""
+    entries = [(r["value"], f"The address is on do-not-contact ({r['reason']})")
+               for r in sb.rows("SELECT value, reason FROM suppressions")]
+    for r in sb.rows("SELECT email, status, stage, email_status FROM prospects WHERE email IS NOT NULL AND email != ''"):
+        status, stage = str(r["status"] or ""), str(r["stage"] or "")
+        if status in STOPPED or status == "accepted_offer":
+            entries.append((r["email"], f"The same address {status.replace('_', ' ')} as another person in the "
+                                        "outreach records"))
+        elif stage in TALKING_STAGES:
+            entries.append((r["email"], f"The same address is at stage {stage} as another person"))
+        elif r["email_status"] == "invalid":
+            entries.append((r["email"], "The address bounced in the outreach records"))
+    owner = (settings.current(con) or {}).get("do_not_contact") or []
+    entries += [(value, "The address is on your do-not-contact list") for value in owner]
+    return _table(entries)
+
+
+def _replied(con) -> dict:
+    """{canonical address: the imported history row} for everyone who replied in another tool's results."""
+    out: dict = {}
+    for h in platforms.history(con):
+        if h["replied"]:
+            for part in re.split(r"[,;]", str(h["email"])):  # a cell holding several addresses names each of them
+                if "@" in part:
+                    out.setdefault(canonical(part), h)
+    return out
+
+
+def _mark(con) -> tuple:
+    events = con.execute(f"SELECT MAX(id) FROM event WHERE type IN ({','.join('?' * len(STOP_EVENTS))})",
+                         STOP_EVENTS).fetchone()[0]
+    imports = tuple(con.execute("SELECT COUNT(*), MAX(id), MAX(imported_at) FROM source_record WHERE kind='outbound'")
+                    .fetchone())
+    return (events, imports)
+
+
 def stops(con, cached: dict | None = None) -> dict:
-    """Every stop from imports and exports, read once: platforms.blocked and platforms.exported. A cached reading is
-    used again only while no stop event has been logged since it was made, so a stop logged mid-cycle is never missed."""
-    mark = con.execute(f"SELECT MAX(id) FROM event WHERE type IN ({','.join('?' * len(STOP_EVENTS))})",
-                       STOP_EVENTS).fetchone()[0]
+    """Every stop, read once: Hunter's own (read fresh every call), and those from imports and exports
+    (platforms.blocked, platforms.exported and imported replies). A cached reading of the imports is used again only
+    while no stop event and no import has been logged since it was made, so a stop logged mid-cycle is never missed."""
+    mark = _mark(con)
     if cached is not None and cached["mark"] == mark:
-        return cached
+        return {**cached, "own": _own(con)}
     blocked = sorted(platforms.blocked(con).items(), key=lambda kv: kv[1]["reason"] != "opted_out")  # opt-out first
     exported = platforms.exported(con)
-    return {"mark": mark, "imported": dict(blocked),
+    return {"mark": mark, "imported": dict(blocked), "own": _own(con), "replied": _replied(con),
             "blocked": _table((v, f"The address {platforms.why(e)}") for v, e in blocked),
             "exported": _table((v, f"The address was exported to {platforms.TOOL_NAMES.get(f[0]['tool'], f[0]['tool'])}"
                                    f" for plan {f[0]['plan']}") for v, f in exported.items())}
 
 
 def stop_reason(con, email: str, read: dict | None = None) -> str:
-    """Why another tool's results, or an export, stop Hunter emailing this address; "" when nothing does.
+    """Why Hunter must never email this address; "" when nothing stops it. The one matcher for every stop, used by
+    check 2, the approval and export previews, and the sender's imported-stops pass.
 
-    An opt-out or bounce found in an import (platforms.blocked), or an address Hunter exported to another tool,
-    which then sends to it under its own rules: Hunter never sends to it too. Both sides are compared in canonical
-    form, so the same mailbox matches with any +tag, www., trailing dot or international domain; a domain entry
-    covers its subdomains, as Sellbird's matcher decides. read is a stops() reading, to read the log once.
+    Hunter's own stops (the outreach records' do-not-contact list, a person who replied, opted out or bounced, and the
+    owner's list), an opt-out or bounce found in an import (platforms.blocked), and an address Hunter exported to
+    another tool, which then sends to it under its own rules. Both sides are compared in canonical form, so the same
+    mailbox matches with any +tag, www., trailing dot or international domain; a domain entry covers its subdomains,
+    as Sellbird's matcher decides. read is a stops() reading, to read the log once. Replies found in another tool's
+    results are a separate stop the owner can override: see replied_elsewhere.
     """
     read = read if read is not None else stops(con)
     address = canonical(email)
-    for kind in ("blocked", "exported"):
+    for kind in ("own", "blocked", "exported"):
         table = read[kind]
         if address in table["address"]:
             return table["address"][address]
@@ -180,6 +237,19 @@ def stop_reason(con, email: str, read: dict | None = None) -> str:
             if sb.do_not_contact_match(address, [value]):
                 return reason
     return ""
+
+
+def replied_elsewhere(read: dict, email: str, include=()) -> dict | None:
+    """The imported row showing this address replied in another tool's results, unless the owner named the address
+    in include on the preview they approved. Compared in canonical form on both sides."""
+    address = canonical(email)
+    if address in {canonical(e) for e in include or ()}:
+        return None
+    return read["replied"].get(address)
+
+
+def replied_reason(h: dict) -> str:
+    return f"They replied in {platforms.TOOL_NAMES.get(h['source'], h['source'])}'s results ({h['campaign']})"
 
 
 async def timing(ctx: Context, item: dict) -> tuple[str, str]:

@@ -14,14 +14,15 @@ LATER = datetime(2026, 12, 1, 15, 0)
 async def test_the_plan_view_shows_each_arm_s_counts_chance_label_guardrail_and_the_caveat(con):
     _, v = await approved_plan(con)
     a, b = (arm["id"] for arm in v["arms"])
-    for n in range(6):
+    for n in range(plan.LABEL_MIN):  # enough counted on each side for the chance to be shown as a number
         await first_sent(con, a, f"a{n}", SENT)
         await first_sent(con, b, f"b{n}", SENT)
     for n in range(3):
         reply_event(con, f"a{n}", sort="interested")
     out = await plan.view(con, now=LATER)
     rows = {r["arm"]: r for r in out["arms"]}
-    assert (rows[a]["sent"], rows[a]["counted"], rows[a]["interested"], rows[a]["alpha"], rows[a]["beta"]) == (6, 6, 3, 4, 4)
+    assert (rows[a]["sent"], rows[a]["counted"], rows[a]["interested"], rows[a]["alpha"], rows[a]["beta"]) == (
+        30, 30, 3, 4, 28)
     assert rows[a]["chance_of_being_best_from_these_counts"] > rows[b]["chance_of_being_best_from_these_counts"]
     assert rows[a]["next_slots"] > rows[b]["next_slots"] >= 4 and out["split"] == "next"
     assert {r["label"] for r in out["arms"]} <= {"strong", "preliminary", "no clear difference", "insufficient data"}
@@ -140,7 +141,7 @@ async def test_with_an_allocation_open_the_view_s_chance_is_from_today_s_counts_
     _, v = await approved_plan(con)
     a, b = (arm["id"] for arm in v["arms"])
     opened = plan.open_allocation(con)  # nothing counted yet: an even chance
-    for n in range(6):
+    for n in range(plan.LABEL_MIN):
         await first_sent(con, a, f"a{n}", SENT)
         await first_sent(con, b, f"b{n}", SENT)
     for n in range(4):
@@ -152,3 +153,29 @@ async def test_with_an_allocation_open_the_view_s_chance_is_from_today_s_counts_
     today = plan.next_split(con, v, now=LATER)["chance"]
     assert {arm: rows[arm]["chance_of_being_best_from_these_counts"] for arm in (a, b)} == today
     assert rows[a]["chance_of_being_best_from_these_counts"] > opened["chance"][a] + 0.3
+
+
+# --- five lucky replies never read as proof (audit I7) ----------------------------------------------------
+
+
+def test_five_interested_of_five_against_none_of_five_is_never_strong():
+    assert plan.labels({"x": _fake(5, 5), "y": _fake(5, 0)}) == {"x": "preliminary", "y": "preliminary"}
+    assert set(plan.labels({"x": _fake(5, 4), "y": _fake(6, 0)}).values()) == {"preliminary"}
+
+
+def test_strong_needs_the_minimum_counted_on_each_side_compared():
+    assert plan.labels({"x": _fake(plan.LABEL_MIN, 12), "y": _fake(plan.LABEL_MIN, 0)}) == {"x": "strong", "y": "strong"}
+    assert plan.labels({"x": _fake(plan.LABEL_MIN, 12), "y": _fake(plan.LABEL_MIN - 1, 0)}) == {
+        "x": "preliminary", "y": "preliminary"}
+
+
+async def test_below_the_minimum_counted_the_chance_reads_too_few_to_say_and_the_view_says_the_split_was_adaptive(con):
+    _, v = await approved_plan(con)
+    a, b = (arm["id"] for arm in v["arms"])
+    for n in range(3):
+        await first_sent(con, a, f"a{n}", SENT)
+        await first_sent(con, b, f"b{n}", SENT)
+    reply_event(con, "a0", sort="interested")
+    out = await plan.view(con, now=LATER)
+    assert {r["chance_of_being_best_from_these_counts"] for r in out["arms"]} == {"too few to say"}
+    assert "adaptive" in out["labels_note"] and str(plan.LABEL_MIN) in out["labels_note"]

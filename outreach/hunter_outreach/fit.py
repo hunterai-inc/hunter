@@ -21,7 +21,7 @@ READS_PER_CALL = 5
 
 
 def client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(headers={"User-Agent": pages.USER_AGENT}, timeout=pages.TIMEOUT, follow_redirects=True)
+    return pages.client()  # never the owner's own network: see pages.PublicOnly
 
 
 def _all_unclear(con, account: int, current: dict, reason: str) -> None:

@@ -30,3 +30,16 @@ def test_the_planted_patterns_are_found_in_the_default_sample(con, tmp_path):
     found = {(p["dimension"], p["value"]): p["direction"] for p in analyze.patterns(con)["patterns"]}
     for planted in sample.TRUTH:
         assert found.get((planted["dimension"], planted["value"])) == planted["direction"], planted
+
+
+def test_starting_the_demo_says_plainly_that_the_outreach_sender_keeps_its_own_workspace(con):
+    import json
+
+    from hunter import store
+
+    plain = sample.start_demo()
+    assert "outreach" not in plain
+    store.set_active("default")
+    (store.home() / "outreach-sender.json").write_text(json.dumps({"workspace": "default"}))
+    told = sample.start_demo()
+    assert "'default'" in told["outreach"] and "pause outreach" in told["outreach"]

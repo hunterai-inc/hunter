@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
-from hunter import analyze, checks, facts, ingest, platforms
+from hunter import analyze, checks, facts, ingest
 from hunter.store import log
 
 from . import owner, sb, settings
@@ -99,7 +99,7 @@ def _arm_out(arm: dict) -> dict:
 
 
 def context(con, account_id: int, *, now: datetime | None = None) -> dict:
-    from . import plan  # here, not at the top: plan reads this module's constants
+    from . import batch, plan, sendcheck  # here, not at the top: plan reads this module's constants
 
     s, detail, person = _ready(con, account_id)
     arm = plan.assign(con, account_id, now=now)  # None without a plan; refused when the company must wait
@@ -111,7 +111,7 @@ def context(con, account_id: int, *, now: datetime | None = None) -> dict:
         "pages": detail["pages"], "note": detail["note"], "buyer_quotes": buyer_quotes(con), "won_patterns": angles,
         "offer": (checks.active_set(con) or {}).get("offer", ""), "rules": RULES, "footer_added": footer(s),
         # who else emailed this person, from the results imported from other tools: say so, never repeat their pitch
-        "also_contacted": platforms.contacted(con).get(str(person["email"]).strip().lower(), []),
+        "also_contacted": batch.contacted_canonical(con).get(sendcheck.canonical(person["email"]), []),
     }
     if arm:
         out.update(arm=_arm_out(arm), offer=plan.current(con)["offer"], rules=(*RULES, PLAN_RULE))
@@ -221,9 +221,11 @@ async def save(con, account_id: int, emails: list[dict], *, now: datetime | None
     if any(r["status"] not in ("pending_review", "cancelled") for r in existing):
         raise ValueError(f"{person['email']} already has approved or sent emails. A new draft cannot replace them.")
     st = await sb.state()
-    for r in existing:
-        if r["status"] == "pending_review":
-            await st.update_outbox_item(r["id"], status="cancelled", error="replaced by a newer draft")
+    waiting = [r["id"] for r in existing if r["status"] == "pending_review"]
+    # cancelled only while still waiting, all or none: an approval that landed since the read is never overwritten
+    if waiting and not await sb.cancel_drafts(st, waiting, "replaced by a newer draft"):
+        raise ValueError(f"The drafts to {person['email']} changed while this one was saved (approved or cancelled "
+                         "meanwhile). Nothing was saved; check outreach_status before drafting again.")
     start = now or datetime.now(timezone.utc).replace(tzinfo=None)
     campaign = f"hunter:{account_id}:{len(existing) // len(STEPS) + 1}"
     angle = " ".join(str(by_step[1]["angle"]).split())

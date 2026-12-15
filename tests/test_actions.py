@@ -129,7 +129,8 @@ def test_previews_say_a_released_lead_keeps_getting_cold_email(con, lead):
     assert "Each company keeps its last reading" in said
     assert "companies that were waiting only because of this check may now get cold email" in said
     released = actions.preview(con, "release_lead", lead)["will_happen"]
-    assert "every future cold email to Lakeview Dental goes, not only the ones queued now, until you cancel" in released
+    assert ("every future cold email to the company named “Lakeview Dental” goes, not only the ones queued now, "
+            "until you cancel") in released
 
 
 PARKING = {"slug": "parking", "question": "Does the practice mention parking for patients?", "role": "nice"}

@@ -7,6 +7,46 @@ still change behaviour.
 
 ## [Unreleased]
 
+### Fixed (outreach send safety, from the outreach audit)
+
+- "Pause outreach" pauses the workspace the background sender sends from, which the sender and its
+  login item record, even while the demo is active; it names that workspace. `outreach_status`
+  reports on the sender's workspace, and every other outreach tool refuses while another
+  workspace is active. Starting the demo says the sender keeps its own workspace.
+- A reply found in another tool's results stops Hunter's approved emails at send time, not only at
+  the approval preview: check 2 and the sender's imported-stops pass cancel them, unless the owner
+  named the address in `include` on the approval, which the approval now binds.
+- One matcher decides "stopped" for check 2, both previews, the export and the imported-stops pass.
+  Hunter's own opt-outs and bounces, a person who replied, and the owner's do-not-contact list are
+  matched in canonical form, as imported stops already were.
+- The unsubscribe link carries a per-email opaque token, and an unsubscribe is matched by it, so
+  one sent from a shared inbox, a colleague or a forwarding address still stops that person's
+  follow-ups. A plain "unsubscribe" from an unknown address opts out Hunter's people at its
+  domain, and one that matches no one is listed in `outreach_status`.
+- Saving the outreach settings never empties or shrinks the do-not-contact list: entries given are
+  added to the saved list. An entry leaves only when named in `remove_from_do_not_contact`, and
+  the preview names each one removed.
+- The website reader never reaches the owner's own network. It resolves each name before
+  connecting and refuses private, loopback, link-local, shared and metadata addresses, connecting
+  to the address it checked; it reads https only on the default port, never follows a redirect to
+  plain http, ignores proxy settings, and refuses a site given as an address or with a port.
+- A plan arm's label is at most `preliminary`, and its chance of being best reads "too few to
+  say", until each arm compared has 30 counted first emails: five lucky replies no longer read as
+  `strong`. The plan view says the split was adaptive.
+- Outside text is marked as data. A company name inside `will_happen` is put in curly quotes, on
+  one line, cut at 60 characters, and the preview carries a `data_note`; results that carry page,
+  reply, import or Wikidata text carry the same note; Wikidata labels and descriptions are capped.
+  `outreach_run` is annotated as destructive and the read-only tools as read-only.
+- The SMTP check that grading runs against a small company's own mail server, from the owner's
+  internet address, is disclosed in the settings preview and the docs, and the owner can turn it
+  off with `smtp_check` false. The docs now list every network destination outreach reaches.
+- Smaller fixes from the same audit: saving a new draft cancels the old drafts only while they
+  are still waiting, all or none, so an approval that lands meanwhile is never overwritten; one
+  time parser converts a UTC offset everywhere; an email that may have gone out counts toward the
+  day's limit; a robots.txt answered 401 or 403 reads as "read nothing" and 429 as unreadable;
+  hidden page text is not read; export files and the sender's log are created readable by the
+  owner only; another tool's contact is shown under any form of the address.
+
 ### Added
 
 - Working with other outbound tools, as CSV import and export (sub-project 5). `hunter_import`

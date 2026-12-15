@@ -16,7 +16,7 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
-from hunter import checks
+from hunter import actions, checks
 
 from . import pages, sb
 
@@ -28,6 +28,8 @@ MAX_WAIT = 60
 PAGE = 100
 MAX_PAGES = 5
 MAX_LABELS = 10
+MAX_LABEL_TEXT = 80      # a label from Wikidata is outside text: one line, capped
+MAX_DESCRIPTION = 200
 MAX_EMPLOYEES = 10_000_000
 QID = re.compile(r"^Q[1-9][0-9]*$")
 CODE = re.compile(r"^[A-Z]{2}$")
@@ -90,7 +92,7 @@ def validate_filters(filters) -> dict:
 
 
 def describe(filters: dict) -> str:
-    industries = ", ".join(f"{i['label']} ({i['qid']})" for i in filters["industries"])
+    industries = ", ".join(f"{actions.data(i['label'])} ({i['qid']})" for i in filters["industries"])
     band = filters.get("employees")
     size = (f"{band['min']} to {band['max']} employees (companies with no employee count are left out)" if band
             else "any size")
@@ -206,6 +208,11 @@ def _rows(answer) -> list[dict]:
     return rows
 
 
+def _capped(text, limit: int) -> str:
+    clean = " ".join("".join(ch if ch.isprintable() else " " for ch in str(text or "")).split())
+    return clean if len(clean) <= limit else clean[: limit - 1].rstrip() + "…"
+
+
 async def search_labels(text: str, *, http=None, sleep=asyncio.sleep) -> list[dict]:
     """Up to 10 Wikidata items whose label matches, with Q-id, label and description, for the owner to pick from."""
     query = label_query(text)  # refused before any request
@@ -215,7 +222,8 @@ async def search_labels(text: str, *, http=None, sleep=asyncio.sleep) -> list[di
     for row in _rows(answer)[:MAX_LABELS]:
         qid = _value(row, "item").rsplit("/", 1)[-1]
         if QID.match(qid):
-            out.append({"qid": qid, "label": _value(row, "itemLabel"), "description": _value(row, "itemDescription")})
+            out.append({"qid": qid, "label": _capped(_value(row, "itemLabel"), MAX_LABEL_TEXT),
+                        "description": _capped(_value(row, "itemDescription"), MAX_DESCRIPTION)})
     return out
 
 

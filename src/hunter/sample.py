@@ -125,11 +125,21 @@ def start_demo() -> dict:
     with closing(store.connect()) as con:
         summary = load(con, folder)
         paths = report.write(con)
-    return {
+    out = {
         "workspace": "demo", "deals": summary["deals"]["rows"], "accounts": summary["accounts"]["rows"],
         "calls": summary["calls"]["files"], "report": paths["html"], "summary": paths["summary"],
         "note": "This company is invented; nothing in it is real. Call hunter_demo with action stop before loading real data.",
     }
+    sender = store.home() / "outreach-sender.json"  # written by hunter-outreach's sender; read as text, never imported
+    try:
+        pinned = json.loads(sender.read_text()).get("workspace") if sender.exists() else None
+    except (OSError, ValueError, AttributeError):
+        pinned = "unknown"
+    if pinned and pinned != "demo":
+        out["outreach"] = (f"Hunter's outreach sender keeps sending approved emails from the '{pinned}' workspace while "
+                           "the demo is on. The outreach tools refuse to work on the demo; \"pause outreach\" still "
+                           "pauses that sender.")
+    return out
 
 
 def stop_demo() -> dict:

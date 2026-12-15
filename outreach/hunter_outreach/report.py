@@ -65,6 +65,8 @@ async def status(con) -> dict:
         "held": [{"reason": reason, "emails": n} for reason, n in held.most_common()],
         "people": {"replied": _count(con, "outreach_reply"), "opted_out": _count(con, "outreach_opt_out"),
                    "bounced": _count(con, "outreach_bounce")},
+        "unsubscribes_unmatched": [json.loads(r["payload"]) for r in con.execute(
+            "SELECT payload FROM event WHERE type='outreach_unsubscribe_unmatched' ORDER BY id DESC LIMIT 20")],
         "checklist": None if s else {"items": list(setup.CHECKLIST), "note": setup.NOT_ADVICE},
         "next": _next(con, s, ready, counts),
     }

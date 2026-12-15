@@ -6,6 +6,7 @@ its own label, and never touches Sellbird's.
 
 from __future__ import annotations
 
+import json
 import os
 import plistlib
 import subprocess
@@ -27,6 +28,29 @@ def installed(home: Path | None = None) -> bool:
     return path(home).exists()
 
 
+def record_file() -> Path:
+    """Which workspace the background sender sends from, kept at the top of HUNTER_HOME, beside the 'active' file.
+
+    The sender's workspace is fixed when it starts; the 'active' workspace can change under it (the demo
+    switches it). The chat's sender controls read this file, so "pause outreach" pauses the sender that sends.
+    """
+    return store.home() / "outreach-sender.json"
+
+
+def record(workspace: str) -> None:
+    store.home().mkdir(parents=True, exist_ok=True)
+    record_file().write_text(json.dumps({"workspace": workspace}))
+
+
+def sender_workspace() -> str | None:
+    """The workspace the installed sender sends from, or None when no sender was ever installed or started."""
+    try:
+        name = json.loads(record_file().read_text()).get("workspace")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return str(name) if name else None
+
+
 def render(log_file: Path) -> bytes:
     return plistlib.dumps({
         "Label": LABEL,
@@ -46,9 +70,12 @@ def install(*, home: Path | None = None, runner=subprocess.run, platform: str = 
         raise ValueError("Starting the sender at login works on macOS only in this version.")
     log_file = sb.folder() / "sender.log"
     log_file.parent.mkdir(parents=True, exist_ok=True)
+    log_file.touch(mode=0o600, exist_ok=True)  # Gmail error snippets: readable by the owner only
+    log_file.chmod(0o600)
     plist = path(home)
     plist.parent.mkdir(parents=True, exist_ok=True)
     plist.write_bytes(render(log_file))
+    record(store.active_workspace())
     domain = f"gui/{os.getuid()}"
     runner(["/bin/launchctl", "bootout", f"{domain}/{LABEL}"], check=False, capture_output=True)
     runner(["/bin/launchctl", "bootstrap", domain, str(plist)], check=True, capture_output=True)
