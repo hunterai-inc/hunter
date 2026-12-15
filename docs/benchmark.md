@@ -95,3 +95,30 @@ An answer counts as right only when three things hold: it matches the truth, it 
 that holds the fact, and its quote overlaps the sentence that states the fact. A true answer
 without that support counts as unclear. A failure or timeout of the Claude Code CLI counts as
 failed, separately from unclear.
+
+## Prediction
+
+`bench/predict/` grades the [estimated chances](prediction.md). It is run by hand, not in CI. Its
+[README](../bench/predict/README.md) says what each part measures.
+
+- **Part 1, invented deals with known chances.** Two worlds, one with a planted signal (industry,
+  whether a competitor was named, and days open) and one with none, at 15 to 600 decided deals,
+  20 seeds each. It reports how often each tier was used, how often the answer was insufficient
+  data, the mean gap between Hunter's estimate and the true chance, and the Brier skill. In the
+  world with no signal, a run labelled `backtested` is a false alarm. It also times 2,000 decided
+  deals through `hunter_backtest`, and plants a leak to compare the guard on and off.
+- **Part 2, UCI Bank Marketing.** Real outbound phone calls from 2008 to 2010, used as people
+  emailed, with the call length dropped because it is known only afterwards.
+
+Neither is a real B2B pipeline. Bank calls are not B2B email, and invented deals are invented.
+The numbers show the method works on data shaped like Hunter's. They do not show how well it does
+on your deals.
+
+```bash
+uv run python bench/predict/run.py --quick   # part 1 only, no download
+uv run python bench/predict/run.py           # also part 2, downloaded once and checked
+```
+
+### Results
+
+Not run yet, so there is no result to report.

@@ -152,7 +152,7 @@ The brain's server needs no model and no key. It is packaged for Claude Code and
 no other MCP client has been tried. The Claude Code plugin starts a second server, for outreach,
 beside it. The Claude Desktop extension file holds the brain only.
 
-Claude talks to the brain through twenty-one tools.
+Claude talks to the brain through twenty-three tools.
 
 ### Start here
 
@@ -187,6 +187,13 @@ Claude talks to the brain through twenty-one tools.
 | `hunter_search` | Finds accounts, contacts, deals or conversations by name or any property value. |
 | `hunter_get` | One object in full: each property with the record it came from, its links, and its facts with quotes. |
 | `hunter_sql` | One read-only SELECT, for questions the other tools do not cover. |
+
+### Estimate
+
+| Tool | What it does |
+|---|---|
+| `hunter_predict` | The estimated chance for each open deal or person emailed, from your own history, with its interval, tier and label. |
+| `hunter_backtest` | How those estimates would have done on your past deals, replayed month by month. |
 
 ### Hand over
 
@@ -362,7 +369,7 @@ The full list, including what has never been tried: [Roadmap](docs/roadmap.md).
 | [Facts and quotes](docs/facts-and-quotes.md) | The six fact types, the quote check, the vocabulary, and correcting a fact |
 | [Patterns and statistics](docs/patterns-and-statistics.md) | What is compared, the test, the four labels, and how to read a result |
 | [Outreach](docs/outreach.md) | Finding, fit checks, drafts, approval, the sender and its six checks, Gmail, and connecting an existing Sellbird |
-| [Tools](docs/tools.md) | All thirty-eight tools, with parameters and return values |
+| [Tools](docs/tools.md) | All forty-two tools, with parameters and return values |
 | [Privacy and data](docs/privacy-and-data.md) | Where files live, what Hunter reads and writes, and what leaves your computer |
 | [Benchmark](docs/benchmark.md) | How the pattern finder is graded, the measured results, and what they do not show |
 | [Troubleshooting](docs/troubleshooting.md) · [Known issues](docs/known-issues.md) · [Roadmap](docs/roadmap.md) | Fixing common problems, what is known to be wrong, and what is built, untried and not built |

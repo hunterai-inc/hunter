@@ -108,6 +108,11 @@ under the service name `hunter-outreach`. They are never in a file.
 **From the brain: nothing.** There is no code in `src/hunter` that opens a network connection.
 There is no telemetry, no crash reporting and no update check.
 
+**From the prediction benchmark, for developers only.** `bench/predict/data.py` downloads one
+public dataset, UCI Bank Marketing, when a developer runs that benchmark by hand. It is checked
+against a pinned SHA-256 and kept outside the checkout. It is not part of the brain, and nothing
+you install runs it.
+
 **From outreach:** the requests listed above, and the emails you approved. Two more things happen:
 
 - **Prospects' public web pages are saved.** The page text is saved under `HUNTER_HOME` and
@@ -150,6 +155,7 @@ can read your home folder can read the database.
 Hunter logs imports, conversations read, facts reviewed, Sellbird syncs, briefs written
 or removed, and every outreach send, hold, cancel and decision. The log is append-only: the database refuses updates and deletes on that table.
 It is a record for you, kept in the same file. It is not sent anywhere.
+Each estimate on new data adds one `backtest` event, holding counts and scores only: no names, values or quotes.
 
 ## The demo
 

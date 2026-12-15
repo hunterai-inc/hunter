@@ -9,6 +9,18 @@ still change behaviour.
 
 ### Added
 
+- Estimated chances (`src/hunter/predict.py`): for each open deal and each person emailed from
+  Hunter, from the company's own history, in three tiers (a base rate, segment rates and a ridge
+  logistic regression) chosen by counts and labelled by a monthly replay of that history. Every
+  estimate carries its interval, tier, label and counts. Pure Python, no new dependency. A
+  leakage guard leaves out fields that restate the outcome (including probability, forecast and
+  weighted fields), fields filled in only on decided deals as of today's record, and values dated
+  on or after the day of the estimate. A person emailed is decided no 14 days after their last
+  email, the same wait outreach uses, and an opt-out at any point is a no. The first call on new
+  data stores the replay as a `backtest` event, with counts and scores only.
+- Two MCP tools, `hunter_predict` and `hunter_backtest`, and the guide `docs/prediction.md`.
+- `bench/predict/`: invented deals with known chances, and UCI Bank Marketing, downloaded by hand
+  with a pinned checksum.
 - A GTM plan that adapts to your results (outreach O2): segments, angles and arms saved only
   through a preview, every pain and proof quoted from its source; each batch split between the
   live arms by Thompson sampling from interested replies after a 14-day reply window, with at
@@ -70,6 +82,8 @@ still change behaviour.
 
 ### Fixed
 
+- The pattern finder no longer compares fields a CRM works out from the stage, such as a
+  probability, a forecast category or a weighted amount: they restate whether the deal was won.
 - Outreach reads each follow-up's Gmail thread before sending it, and holds the follow-up if
   anyone but the owner wrote there, so a reply that was archived or is over a week old still
   stops it. A thread that cannot be read holds the follow-up.

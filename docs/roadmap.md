@@ -25,6 +25,9 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 
 ## Built, not yet tried by anyone
 
+- **Estimated chances** for open deals and for people emailed from Hunter, each with its interval,
+  tier and label, checked by replaying your history (`hunter_predict`, `hunter_backtest`). Tested
+  on invented data; the benchmark is described in [benchmark.md](benchmark.md#prediction).
 - Outreach and the hunt: checks with quoted answers for every company outreach finds, a fit
   ranking, a send check that holds poor fits, actions with a decision log, reply rates per
   check, and the sender. Tested against invented websites, a stand-in for Gmail and a stand-in
@@ -55,7 +58,8 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 - Starting the sender at login on Windows and Linux.
 - Live read-only connections to a CRM, Gmail, a calendar or Stripe.
 - A next-step suggestion for each open deal.
-- Predictions checked against your own history.
+- When a deal closes, money-weighted or quarterly forecasts, and meetings as an estimated outcome.
+- Saying which field made one deal's estimate high or low.
 - Slack, product docs and customer feedback as sources.
 - Working with outbound tools other than Sellbird.
 - Writing anything back to a CRM.

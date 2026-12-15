@@ -63,6 +63,30 @@ Where an item says it is for the security review, that review has not been done 
 - **Hunter does not obey a robots.txt `Crawl-delay`.** It leaves one second between its own
   requests to a site, which can be shorter than a delay the site asks for. Cold email: no.
 
+## Estimated chances
+
+- **Fields with no date are taken as known from the day a deal opened.** A CRM field filled in
+  during a deal, on open deals too, passes every guard rule; the replay shows it only as a tier
+  that fails. Each result lists the undated fields it used. Cold email: no.
+- **The amount is the value at close.** Hunter keeps one amount per deal, so a decided deal's
+  amount band is its final amount, not what it was while the deal was open. Cold email: no.
+- **For segment rates, a decided deal's fact types are taken as of its close, and an open deal's
+  as of today.** Long, lost deals hold more facts, so a fact type can look worse than it is. The
+  model's training rows at several ages reduce this, and the replay measures it. Cold email: no.
+- **A segment rate's interval is a little too narrow**, because it treats the fitted pull toward
+  the overall rate as exact. Cold email: no.
+- **`backtested` can happen by chance.** The label needs the lower end of a 90% interval above 0,
+  a one-sided 95% bound, so about 1 in 20 histories with no real signal could still be labelled
+  `backtested`. Cold email: no.
+- **The calibration table counts predictions, not deals.** A deal scored in several months can
+  appear in more than one of its rows. Cold email: no.
+- **The guard's name rule leaves out some ordinary fields.** Any field whose name says outcome,
+  won, lost, closed, probability, forecast or weighted is excluded, so a name such as
+  `forecasting_tool_used` is left out of patterns and estimates too. Excluding is the safe side
+  for a leakage guard, and each one is listed with its reason. Cold email: no.
+- **Reply estimates need volume.** Until 20 people emailed from Hunter have a decided answer,
+  `hunter_predict` with kind `prospect` says "Not enough data". Cold email: no.
+
 ## The benchmark
 
 - **The check benchmark (`bench/checks`) scores a quote as matching when it overlaps the true

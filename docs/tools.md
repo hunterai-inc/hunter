@@ -1,6 +1,6 @@
 # Tools
 
-Hunter has two Model Context Protocol servers: the brain's, with twenty-one tools, and
+Hunter has two Model Context Protocol servers: the brain's, with twenty-three tools, and
 outreach's, with nineteen. Claude calls them; you never have to. This page lists each one, its
 parameters and what it returns, taken from `src/hunter/mcp_server.py`,
 `outreach/hunter_outreach/mcp_server.py` and the modules behind them.
@@ -15,6 +15,7 @@ CRM. The one write outside Hunter's own folder is `hunter_sellbird_brief` with a
 | [Get data in](#get-data-in) | `hunter_import`, `hunter_add_records`, `hunter_connect_sellbird` |
 | [Read conversations](#read-conversations) | `hunter_next_conversation`, `hunter_record_facts`, `hunter_review_fact` |
 | [Ask](#ask) | `hunter_find_patterns`, `hunter_win_loss`, `hunter_search`, `hunter_get`, `hunter_sql` |
+| [Estimate](#estimate) | `hunter_predict`, `hunter_backtest` |
 | [Hand over](#hand-over) | `hunter_report`, `hunter_sellbird_brief` |
 | [The hunt](#the-hunt) | `hunter_leads`, `hunter_lead`, `hunter_record_checks`, `hunter_preview_action`, `hunter_run_action` |
 | [Outreach tools](#outreach-tools) | `outreach_status`, `outreach_preview`, `outreach_run`, `outreach_connect_gmail`, `outreach_check_domain`, `outreach_save_key`, `outreach_find_options`, `outreach_import_list`, `outreach_next_company`, `outreach_find_person`, `outreach_draft_context`, `outreach_save_drafts`, `outreach_replies`, `outreach_sort_reply`, `outreach_pause`, `outreach_mark_fit`, `outreach_report`, `outreach_plan`, `outreach_read_own_site` |
@@ -23,7 +24,7 @@ When the server connects, it gives the agent these standing instructions: the pe
 probably not technical, so never ask them to open a terminal; start with `hunter_status` and
 follow its `next` line; take every count from the tools and give counts with their
 denominators; repeat each result's label; a pattern is a difference in counts, not a cause;
-and get a clear yes before applying a Sellbird brief.
+and get a clear yes before applying a Sellbird brief. They also say to give an estimated chance with its interval, tier and label in the same sentence, and never to say a deal will close or a person will reply.
 
 ## Errors
 
@@ -232,6 +233,57 @@ other than a SELECT is refused. A query that runs longer than five seconds is st
 
 The tables: `object(id, type, key, name, props JSON)`, `link(type, from_id, to_id)`,
 `fact(object_id, predicate, value, status, quote)`, `source_record` and `event`.
+
+## Estimate
+
+Estimated chances from your own history. How they are worked out: [Estimated chances](prediction.md).
+
+### `hunter_predict`
+
+The estimated chance for each open deal (of being won) or person emailed from Hunter (of replying
+interested). The first call on new data runs the replay and stores it as a `backtest` event;
+later calls reuse it until the data changes.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `kind` | `deal` | `deal` or `prospect` |
+| `ids` | empty | Deal ids as `hunter_get` shows them, or prospect ids as the outreach tools show them. Empty means every open one |
+| `as_of` | empty | A past date, `YYYY-MM-DD`, to see what Hunter would have estimated then. Empty means today |
+| `limit`, `offset` | 50, 0 | A page of the estimates, highest first |
+
+Returns:
+
+| Field | What it holds |
+|---|---|
+| `kind`, `as_of`, `question` | What was estimated, and as of which day |
+| `decided`, `open` | The decided counts (`yes`, `no`, `total`, and the words for each), and how many are open |
+| `tier_allowed`, `tier_used`, `label` | The highest tier the counts allow, the tier used after the replay, and its label |
+| `base_rate` | Your overall rate: `estimate`, `interval`, `yes`, `of` and `shown` |
+| `segment_field` | With T1 or T2: the field used for comparable deals, its `alpha` and `beta`, and its counts |
+| `model` | With T2: its fields, its column count, its penalty and how many decided units it was fitted on |
+| `estimates` | For each open unit: `id`, `name`, `estimate`, `interval`, `shown`, `tier`, `tier_name`, `label`, `segment` (its value and counts), `why_this_tier`, and the `features` used, each with `known_from` |
+| `total`, `already_decided` | How many open units were estimated, and any requested id that is already decided, with its outcome and date |
+| `backtest` | The stored replay: months, scored, resolved, unresolved and undated counts, each tier's scores with intervals and verdict, the calibration table or why it is absent, and `stored_as_event` |
+| `excluded`, `skipped` | Fields the leakage guard left out, and fields with more than 30 values, each with its reason |
+| `notes`, `left_out` | Why a tier could not run, and counts of units left out |
+| `said` | A plain sentence when there is nothing to estimate, such as "No deals are loaded." or "Not enough data yet." |
+| `snapshot_note`, `words` | That undated fields count from the day a deal opened, and that an estimate is not a forecast |
+
+### `hunter_backtest`
+
+How good the estimates have been: the history replayed month by month and scored against what
+happened. Like `hunter_predict`, the first call on new data stores the replay as a `backtest`
+event.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `kind` | `deal` | `deal` or `prospect` |
+| `as_of` | empty | A past date, `YYYY-MM-DD`. Empty means today |
+
+Returns `kind`, `as_of`, `question`, `origins` (for each month: `decided`, `yes`, `tier_allowed`,
+`scored`), `tiers` (for each tier: `resolved`, `brier`, `log_loss` and `skill`, each with its 90%
+interval, a `verdict` and a `calibration` table or its reason), `scored_units`, `resolved`,
+`unresolved`, `undated`, `decided`, `excluded`, `notes`, `left_out`, `stored_as_event` and `words`.
 
 ## Hand over
 

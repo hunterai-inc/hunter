@@ -7,7 +7,7 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
 ## Layout
 
 - `src/hunter/` is the engine. One module, one job: `store`, `ingest`, `facts`, `analyze`,
-  `query`, `sample`, `report`, `sellbird`, `checks`, `actions`, `mcp_server`, `cli`.
+  `predict`, `query`, `sample`, `report`, `sellbird`, `checks`, `actions`, `mcp_server`, `cli`.
 - `outreach/` is `hunter-outreach` (AGPL-3.0-only): finding, fit checks in chat, drafts, approval
   and the background sender, built on Sellbird's code at one pinned commit. Run its tests with
   `uv run --project outreach pytest -q outreach/tests`.

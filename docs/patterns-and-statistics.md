@@ -118,7 +118,7 @@ A result also lists what Hunter did not test.
 |---|---|
 | `insufficient` | Values with fewer than five decided deals. The 40 largest are listed |
 | `one_sided` | A field recorded for only one outcome, such as a lost reason, when at least three deals have it. It is tallied, not compared, because there is no other side |
-| `skipped` | A dimension not compared, with its reason: more than 30 distinct values, such as a free-text field, or a column that restates whether the deal was won or lost, such as "Closed Reason" |
+| `skipped` | A dimension not compared, with its reason: more than 30 distinct values, such as a free-text field, or a column that restates whether the deal was won or lost, such as "Closed Reason", or a probability, forecast or weighted field worked out from the stage |
 
 A value that every known deal has is not tested either, because there is nothing to compare
 it with.
@@ -141,3 +141,10 @@ it with.
 
 Hunter's output never uses words such as "proven" or "drives". Claude is told to give each
 pattern's counts and label in the same sentence, and to say plainly when nothing passed.
+
+## Patterns and estimated chances
+
+A pattern says which values separate won deals from lost ones, in counts. An estimated chance
+says what your history suggests for one open deal, with an interval, and is checked by replaying
+that history. They are different things: a value can be a strong pattern and still move an
+estimate very little, and neither says why. See [Estimated chances](prediction.md).
