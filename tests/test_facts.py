@@ -210,3 +210,16 @@ def test_a_buyer_role_for_an_unlinked_or_imported_contact_is_stored_without_sett
     assert "not linked" in out["role_not_set"][0]["reason"] and "import" in out["role_not_set"][1]["reason"]
     roles = {r["key"]: json.loads(r["props"]).get("role") for r in people.execute("SELECT key, props FROM object WHERE type='contact'")}
     assert roles == {"jo@acme.example": None, "ray@cedar.example": None, "kai@acme.example": "Champion"}
+
+
+def test_a_need_finding_is_stored_with_its_quote_and_cleared_unless_a_person_confirmed_it(con, lead):
+    page = save_page(con, lead, "https://lakeview.example/booking", BOOKING)
+    assert facts.record_need(con, lead, "phone_booking", "evidenced", "We take appointments by phone only.", page) is None
+    assert facts.record_need(con, lead, "phone_booking", "maybe", "We take appointments by phone only.", page) == \
+        "A need finding must be evidenced or met."
+    assert facts.record_need(con, lead, "late_hours", "met", "Open all night long.", page) == \
+        "The quote does not appear word for word in the page."
+    facts.record_need(con, lead, "late_hours", "evidenced", "Open until 8 pm on weekdays.", page)
+    con.execute("UPDATE fact SET status='confirmed' WHERE predicate='need:late_hours'")
+    facts.clear_needs(con, lead)
+    assert [r["predicate"] for r in con.execute("SELECT predicate FROM fact")] == ["need:late_hours"]

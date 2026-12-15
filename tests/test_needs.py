@@ -1,7 +1,9 @@
-import pytest
-from conftest import NEEDS
+import json
 
-from hunter import needs
+import pytest
+from conftest import NEED_PAGE, NEED_QUOTES, NEED_URL, NEEDS, need
+
+from hunter import checks, facts, ingest, needs
 
 SLUGS = [s["slug"] for s in NEEDS]
 
@@ -51,3 +53,128 @@ def test_the_newest_saved_need_set_is_active(con):
     current = needs.active_set(con)
     assert (current["id"], current["offer"], current["min_tier"]) == (second, "second", "strong") and first < second
     assert [s["slug"] for s in current["signals"]] == SLUGS
+
+@pytest.fixture
+def ready(con, lead):
+    needs.save_set(con, NEEDS, "AI receptionists for dental practices", "test")
+    checks.save_page(con, lead, NEED_URL, NEED_PAGE)
+    con.commit()
+    return lead
+
+
+def test_recording_needs_without_a_need_set_says_what_to_do(con, lead):
+    with pytest.raises(ValueError, match="no need signals yet"):
+        needs.record(con, lead, [], "test")
+
+
+def test_a_quoted_finding_is_kept_and_a_quote_that_cannot_be_checked_is_refused(con, ready):
+    got = needs.record(con, ready, [
+        need("voicemail_language"),
+        {**need("call_to_book"), "quote": "We answer every call within two rings."},
+        {**need("short_hours"), "url": "https://lakeview.example/nowhere"},
+        {"slug": "answering_service", "state": "maybe"},
+    ], "test")
+    assert got["voicemail_language"] == {"state": "evidenced", "quote": NEED_QUOTES["voicemail_language"], "url": NEED_URL}
+    assert got["call_to_book"] == {"state": "not_checked", "reason": checks.QUOTE_NOT_FOUND}
+    assert got["short_hours"] == {"state": "not_checked", "reason": checks.PAGE_NOT_SAVED}
+    assert got["answering_service"] == {"state": "not_checked", "reason": needs.NO_STATE}
+    assert [tuple(r) for r in con.execute("SELECT predicate, value FROM fact")] == [("need:voicemail_language", "evidenced")]
+    reading = json.loads(con.execute("SELECT payload FROM event WHERE type='need_checked'").fetchone()["payload"])
+    assert reading["results"]["call_to_book"] == {"state": "not_checked", "reason": checks.QUOTE_NOT_FOUND}
+    assert reading["results"]["voicemail_language"] == {"state": "evidenced"}  # the quote lives in the fact
+    short = needs.record(con, ready, [{**need("voicemail_language"), "quote": "leave a"}], "test")
+    assert short["voicemail_language"] == {"state": "not_checked", "reason": checks.QUOTE_TOO_SHORT}
+    assert short["call_to_book"] == {"state": "not_checked", "reason": needs.NOT_ANSWERED}
+
+
+def test_not_found_keeps_the_pages_read_earns_nothing_and_is_never_a_fact(con, ready):
+    got = needs.record(con, ready, [need(s["slug"], "not_found") for s in NEEDS], "test")
+    assert got["voicemail_language"] == {"state": "not_found", "pages_read": [NEED_URL]}
+    assert con.execute("SELECT COUNT(*) FROM fact").fetchone()[0] == 0
+    current = needs.active_set(con)
+    assert needs.findings(con, ready, current)["voicemail_language"]["shown"] == "not seen on 1 page"
+    assert needs.for_account(con, ready, current) == {
+        "tier": "none", "label": "No need evidence found", "evidenced_count": 0, "need_points": 0, "coverage": 1.0,
+        "met": False}
+
+
+def test_not_found_needs_a_page_of_the_company_s_own_site_and_so_does_a_quote(con, lead):
+    needs.save_set(con, NEEDS, "x", "test")
+    checks.save_page(con, lead, "https://facebook.com/lakeview", NEED_PAGE)
+    con.commit()
+    got = needs.record(con, lead, [need("voicemail_language", "not_found"),
+                                   need("call_to_book", url="https://facebook.com/lakeview")], "test")
+    assert got["voicemail_language"] == {"state": "not_checked", "reason": needs.NO_PAGES}
+    assert got["call_to_book"] == {"state": "not_checked", "reason": needs.OFF_SITE}
+    assert needs.for_account(con, lead, needs.active_set(con))["tier"] == "unchecked"
+
+
+def test_evidence_for_a_met_signal_is_stored_as_met_and_met_for_a_need_signal_is_refused(con, ready):
+    got = needs.record(con, ready, [need("answering_service", "evidenced"), need("voicemail_language", "met")], "test")
+    assert got["answering_service"] == {"state": "met", "quote": NEED_QUOTES["answering_service"], "url": NEED_URL}
+    assert got["voicemail_language"] == {"state": "not_checked", "reason": needs.MET_FOR_NEED}
+    assert needs.for_account(con, ready, needs.active_set(con))["tier"] == "met"
+
+
+def test_a_new_reading_replaces_the_last_one(con, ready):
+    needs.record(con, ready, [need("voicemail_language")], "test")
+    needs.record(con, ready, [need("short_hours", "not_found")], "test")
+    found = needs.findings(con, ready, needs.active_set(con))
+    assert found["voicemail_language"] == {"state": "not_checked", "reason": needs.NOT_ANSWERED}
+    assert found["short_hours"]["state"] == "not_found"
+    assert con.execute("SELECT COUNT(*) FROM fact WHERE predicate LIKE 'need:%'").fetchone()[0] == 0
+
+
+def test_a_finding_whose_quote_the_owner_rejected_reads_as_not_checked(con, ready):
+    needs.record(con, ready, [need("voicemail_language"), need("call_to_book")], "test")
+    current = needs.active_set(con)
+    found = needs.findings(con, ready, current)
+    assert needs.score(current, found)["tier"] == "strong"
+    facts.review(con, found["voicemail_language"]["fact_id"], "rejected")
+    again = needs.findings(con, ready, current)
+    assert again["voicemail_language"] == {"state": "not_checked", "reason": needs.REJECTED}
+    assert needs.score(current, again)["tier"] == "some"
+
+
+def test_findings_belong_to_one_need_set_and_one_website(con, ready):
+    needs.record(con, ready, [need("voicemail_language"), need("call_to_book")], "test")
+    assert not needs.missing(con, ready, needs.active_set(con))
+    needs.save_set(con, NEEDS, "a new offer", "test")
+    con.commit()
+    current = needs.active_set(con)
+    assert needs.findings(con, ready, current) is None and needs.missing(con, ready, current)
+    assert needs.for_account(con, ready, current)["tier"] == "unchecked"
+    needs.record(con, ready, [need("voicemail_language"), need("call_to_book")], "test")
+    assert needs.for_account(con, ready, current)["tier"] == "strong"
+    ingest.import_rows(con, "account", [{"_id": "c1", "name": "Lakeview Dental", "domain": "lakeview-dental.example"}],
+                       "sellbird")
+    con.commit()
+    assert needs.findings(con, ready, current) is None and needs.missing(con, ready, current)
+
+
+def test_an_unreadable_site_is_recorded_as_not_checked_with_its_reason(con, ready):
+    needs.record_unread(con, ready, "couldn't read the website: timed out", "hunter")
+    current = needs.active_set(con)
+    assert not needs.missing(con, ready, current)
+    assert {f["reason"] for f in needs.findings(con, ready, current).values()} == {"couldn't read the website: timed out"}
+    assert needs.missing(con, ready, None) is False
+
+
+@pytest.mark.parametrize("states, tier", [
+    ({"voicemail_language": "evidenced", "call_to_book": "evidenced"}, "strong"),
+    ({"call_to_book": "evidenced", "short_hours": "evidenced"}, "some"),  # two signs, none worth 3 points
+    ({"voicemail_language": "evidenced"}, "some"),  # a 3-pointer alone
+    ({"voicemail_language": "evidenced", "call_to_book": "evidenced", "short_hours": "evidenced",
+      "answering_service": "met"}, "met"),  # met beats any number of evidenced signals
+    ({"voicemail_language": "not_found", "call_to_book": "not_found"}, "none"),  # half the signals checked
+    ({"voicemail_language": "not_found"}, "unchecked"),  # a quarter checked
+    ({}, "unchecked"),
+])
+def test_tiers_follow_the_rules_in_order(states, tier):
+    current = needs.validate(NEEDS)
+    assert needs.score(current, {slug: {"state": s} for slug, s in states.items()})["tier"] == tier
+
+
+def test_with_no_need_set_every_company_is_not_checked_enough():
+    assert needs.score(None, None) == {"tier": "unchecked", "label": "Not checked enough", "evidenced_count": 0,
+                                       "need_points": 0, "coverage": 0.0, "met": False}

@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import json
 
-from . import checks
-from .store import now
+from . import checks, facts, ingest
+from .store import log, now
 
 MIN_SIGNALS, MAX_SIGNALS = 3, 8
 POLARITIES = ("need", "met")
@@ -20,6 +20,17 @@ NEED_POINTS = (1, 2, 3)
 MIN_TIERS = ("any", "some", "strong")
 LEVELS = {"some": "Some need evidence or Strong need evidence", "strong": "Strong need evidence"}
 TEXT_LIMITS = {"observable": (10, 200), "why": (10, 200)}
+GIVEN = ("evidenced", "met", "not_found")
+TIERS = ("strong", "some", "none", "unchecked", "met")  # the order leads take within one fit
+LABELS = {"strong": "Strong need evidence", "some": "Some need evidence", "none": "No need evidence found",
+          "unchecked": "Not checked enough", "met": "Need may already be met"}
+NO_SET = "There are no need signals yet. Save them first with hunter_preview_action save_needs."
+NOT_ANSWERED = "not answered"
+NO_STATE = "no usable state: give evidenced, met or not_found"
+MET_FOR_NEED = "this signal is a sign of need: answer evidenced or not_found, not met"
+NO_PAGES = "no page of this company's own site is saved"
+OFF_SITE = "page not on this company's own site"
+REJECTED = "its quote was rejected"
 
 
 def _text(signal: dict, key: str) -> str:
@@ -81,3 +92,153 @@ def active_set(con) -> dict | None:
         "SELECT id, payload FROM proposal WHERE kind='need_set' AND status='approved' ORDER BY id DESC LIMIT 1"
     ).fetchone()
     return {"id": row["id"], **json.loads(row["payload"])} if row else None
+
+
+# --- findings ------------------------------------------------------------------------
+
+
+def _finding(con, account_id: int, signal: dict, item: dict | None, saved: dict, site: str, own: list[str],
+             actor: str) -> dict:
+    if item is None:
+        return {"state": "not_checked", "reason": NOT_ANSWERED}
+    state = str(item.get("state", "")).strip().lower()
+    if state not in GIVEN:
+        return {"state": "not_checked", "reason": NO_STATE}
+    if state == "not_found":
+        return {"state": "not_found", "pages_read": own} if own else {"state": "not_checked", "reason": NO_PAGES}
+    if state == "met" and signal["polarity"] == "need":
+        return {"state": "not_checked", "reason": MET_FOR_NEED}
+    value = "met" if signal["polarity"] == "met" else "evidenced"  # evidence of a met signal says it is met
+    quote, url = str(item.get("quote", "")).strip(), str(item.get("url", ""))
+    page = saved.get(checks._url_key(url))
+    if not page:
+        return {"state": "not_checked", "reason": checks.PAGE_NOT_SAVED}
+    if not checks.on_site(page["url"], site):
+        return {"state": "not_checked", "reason": OFF_SITE}
+    problem = facts.record_need(con, account_id, signal["slug"], value, quote, page["page_id"], actor)
+    if problem:
+        return {"state": "not_checked", "reason": checks._refusal(problem)}
+    return {"state": value, "quote": quote, "url": page["url"]}
+
+
+def _log(con, account_id: int, current: dict, results: dict, actor: str) -> None:
+    kept = {slug: {k: v for k, v in r.items() if k in ("state", "pages_read", "reason")} for slug, r in results.items()}
+    log(con, "need_checked", actor, target=f"account:{account_id}", need_set=current["id"],
+        domain=checks._domain(con, account_id), results=kept)
+
+
+def record(con, account_id: int, given: list[dict], actor: str) -> dict[str, dict]:
+    """Store one reading of a company against the active need set, and commit.
+
+    Each item names a signal's slug and a state: evidenced or met with a quote and the page's url, or not_found.
+    A quote that is not on a saved page of the company's own site leaves the signal not checked, with the reason.
+    A signal with no item is not checked. The previous reading's findings are cleared first.
+    """
+    current = active_set(con)
+    if not current:
+        raise ValueError(NO_SET)
+    if not con.execute("SELECT 1 FROM object WHERE id=? AND type='account'", (account_id,)).fetchone():
+        raise ValueError(f"No company has id {account_id}.")
+    if not isinstance(given, list):
+        raise ValueError("Give needs as a list of objects, each with slug and state.")
+    site = ingest.norm_domain(checks._domain(con, account_id))
+    saved = {checks._url_key(p["url"]): p for p in checks.pages(con, account_id)}
+    own = [p["url"] for p in saved.values() if p["text"] and checks.on_site(p["url"], site)]
+    by_slug = {str(item.get("slug")): item for item in given if isinstance(item, dict)}
+    facts.clear_needs(con, account_id)
+    out = {s["slug"]: _finding(con, account_id, s, by_slug.get(s["slug"]), saved, site, own, actor)
+           for s in current["signals"]}
+    _log(con, account_id, current, out, actor)
+    con.commit()
+    return out
+
+
+def record_unread(con, account_id: int, reason: str, actor: str = "hunter") -> None:
+    """A company whose site gave nothing to read: every signal not checked, with the reason. Commits."""
+    current = active_set(con)
+    if not current:
+        return
+    facts.clear_needs(con, account_id)
+    _log(con, account_id, current, {s["slug"]: {"state": "not_checked", "reason": reason} for s in current["signals"]},
+         actor)
+    con.commit()
+
+
+def _reading(con, account_id: int, current: dict) -> dict | None:
+    """The latest reading against this need set, or None. A reading of another website does not count."""
+    row = con.execute(
+        "SELECT payload FROM event WHERE type='need_checked' AND json_extract(payload, '$.target')=?"
+        " AND json_extract(payload, '$.need_set')=? ORDER BY id DESC LIMIT 1",
+        (f"account:{account_id}", current["id"]),
+    ).fetchone()
+    if not row:
+        return None
+    reading = json.loads(row["payload"])
+    return reading if reading.get("domain") == checks._domain(con, account_id) else None
+
+
+def missing(con, account_id: int, current: dict | None) -> bool:
+    """True when there is a need set and this company has no reading against it on its current website."""
+    return bool(current) and _reading(con, account_id, current) is None
+
+
+def findings(con, account_id: int, current: dict | None) -> dict[str, dict] | None:
+    """Each signal's finding for one company, or None when it has not been read against this need set."""
+    if not current:
+        return None
+    reading = _reading(con, account_id, current)
+    if reading is None:
+        return None
+    site = ingest.norm_domain(checks._domain(con, account_id))
+    out = {}
+    for signal in current["signals"]:
+        slug = signal["slug"]
+        got = dict(reading["results"].get(slug) or {"state": "not_checked", "reason": NOT_ANSWERED})
+        if got["state"] in ("evidenced", "met"):
+            rows = con.execute(
+                "SELECT f.id, f.quote, s.source_id url FROM fact f JOIN source_record s ON s.id=f.source_record_id"
+                " WHERE f.object_id=? AND f.predicate=? AND f.value=? AND f.status != 'rejected'"
+                " ORDER BY f.status = 'confirmed' DESC, f.id DESC",
+                (account_id, f"need:{slug}", got["state"]),
+            )
+            fact = next((f for f in rows if checks.on_site(f["url"], site)), None)
+            got = ({"state": got["state"], "quote": fact["quote"], "url": fact["url"], "fact_id": fact["id"]} if fact
+                   else {"state": "not_checked", "reason": REJECTED})
+        elif got["state"] == "not_found":
+            n = len(got.get("pages_read") or [])
+            got["shown"] = f"not seen on {n} page{'' if n == 1 else 's'}"
+        out[slug] = got
+    return out
+
+
+# --- score and tier ------------------------------------------------------------------
+
+
+def tier(evidenced: list[dict], met: bool, coverage: float) -> str:
+    """The first rule that matches: met, strong, some, none, else not checked enough."""
+    if met:
+        return "met"
+    if len(evidenced) >= 2 and any(s["points"] == 3 for s in evidenced):
+        return "strong"
+    if evidenced:
+        return "some"
+    return "none" if coverage >= 0.5 else "unchecked"
+
+
+def score(current: dict | None, got: dict | None) -> dict:
+    """One company's need evidence against the active set: its tier, label, counts and coverage."""
+    signals = (current or {}).get("signals", [])
+
+    def state(signal: dict) -> str:
+        return ((got or {}).get(signal["slug"]) or {}).get("state", "not_checked")
+
+    evidenced = [s for s in signals if s["polarity"] == "need" and state(s) == "evidenced"]
+    met = any(state(s) == "met" for s in signals)
+    coverage = sum(state(s) != "not_checked" for s in signals) / len(signals) if signals else 0.0
+    name = tier(evidenced, met, coverage)
+    return {"tier": name, "label": LABELS[name], "evidenced_count": len(evidenced),
+            "need_points": sum(s["points"] for s in evidenced), "coverage": round(coverage, 2), "met": met}
+
+
+def for_account(con, account_id: int, current: dict | None) -> dict:
+    return score(current, findings(con, account_id, current))

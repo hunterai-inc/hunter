@@ -223,15 +223,11 @@ def review(con, fact_id: int, verdict: str, actor: str = "human") -> None:
 
 
 CHECK_ANSWERS = ("yes", "no")
+NEED_VALUES = ("evidenced", "met")
 
 
-def record_check(con, account_id: int, slug: str, answer: str, quote: str, page_id: int, actor: str = "agent") -> str | None:
-    """Store one yes or no answer to a check, with its quote checked against a saved page of that company.
-
-    Returns None when stored, else the reason it was refused. Does not commit.
-    """
-    if answer not in CHECK_ANSWERS:
-        return "The answer must be yes or no."
+def _page_fact(con, account_id: int, predicate: str, value: str, quote: str, page_id: int, actor: str) -> str | None:
+    """Store one fact read from a saved page of this company, with its quote checked against the page. Does not commit."""
     page = con.execute("SELECT text, payload FROM source_record WHERE id=? AND kind='web_page'", (page_id,)).fetchone()
     if not page or json.loads(page["payload"]).get("account_id") != account_id:
         return "That page was not saved for this company."
@@ -242,9 +238,29 @@ def record_check(con, account_id: int, slug: str, answer: str, quote: str, page_
     con.execute(
         "INSERT OR IGNORE INTO fact(object_id, predicate, value, status, source_record_id, quote, created_at, created_by)"
         " VALUES (?,?,?,?,?,?,?,?)",
-        (account_id, f"check:{slug}", answer, "extracted", page_id, quote, now(), actor),
+        (account_id, predicate, value, "extracted", page_id, quote, now(), actor),
     )
     return None
+
+
+def record_check(con, account_id: int, slug: str, answer: str, quote: str, page_id: int, actor: str = "agent") -> str | None:
+    """Store one yes or no answer to a check, with its quote checked against a saved page of that company.
+
+    Returns None when stored, else the reason it was refused. Does not commit.
+    """
+    if answer not in CHECK_ANSWERS:
+        return "The answer must be yes or no."
+    return _page_fact(con, account_id, f"check:{slug}", answer, quote, page_id, actor)
+
+
+def record_need(con, account_id: int, slug: str, value: str, quote: str, page_id: int, actor: str = "agent") -> str | None:
+    """Store one need finding, evidenced or met, with its quote checked against a saved page of that company.
+
+    Returns None when stored, else the reason it was refused. Does not commit.
+    """
+    if value not in NEED_VALUES:
+        return "A need finding must be evidenced or met."
+    return _page_fact(con, account_id, f"need:{slug}", value, quote, page_id, actor)
 
 
 def clear_checks(con, account_id: int, slugs: list[str]) -> None:
@@ -253,3 +269,8 @@ def clear_checks(con, account_id: int, slugs: list[str]) -> None:
         "DELETE FROM fact WHERE object_id=? AND predicate=? AND status='extracted'",
         [(account_id, f"check:{slug}") for slug in slugs],
     )
+
+
+def clear_needs(con, account_id: int) -> None:
+    """Forget the model's earlier need findings for this company before a new reading. A person's review is kept."""
+    con.execute("DELETE FROM fact WHERE object_id=? AND predicate LIKE 'need:%' AND status='extracted'", (account_id,))
