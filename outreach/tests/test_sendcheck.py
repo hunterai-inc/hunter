@@ -1,0 +1,196 @@
+import sqlite3
+from datetime import datetime, timedelta
+
+import pytest
+from conftest import NOW, domain_checked, drafted, item, save_settings, sendable
+
+from hunter import checks
+from hunter_outreach import keychain, sb, sendcheck, settings
+
+
+async def ctx_for(con, now=NOW):
+    return await sendcheck.context(con, await sb.state(), settings.current(con), now)
+
+
+async def test_an_approved_due_email_passes_all_six(con):
+    _, ids = await sendable(con)
+    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == ("send", "")
+
+
+async def test_check_1_holds_an_email_that_was_never_approved(con):
+    save_settings(con)
+    _, ids = await drafted(con)
+    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == ("hold", "It was not approved")
+
+
+async def test_check_1_holds_an_email_changed_after_approval(con):
+    _, ids = await sendable(con)
+    raw = sqlite3.connect(sb.db_path())
+    raw.execute("UPDATE outbox SET body=body || ' P.S.' WHERE id=?", (ids[0],))
+    raw.commit()
+    raw.close()
+    verdict, reason = await sendcheck.check_all(await ctx_for(con), item(ids[0]))
+    assert verdict == "hold" and "changed after it was approved" in reason
+
+
+async def test_check_1_holds_an_email_whose_time_has_not_come_and_a_follow_up_before_its_email(con):
+    _, ids = await sendable(con)
+    assert (await sendcheck.check_all(await ctx_for(con, datetime(2026, 11, 30, 17)), item(ids[0])))[1] == "Its time has not come"
+    assert (await sendcheck.check_all(await ctx_for(con), item(ids[1])))[1] == "The email before it has not been sent"
+
+
+async def test_check_1_holds_a_follow_up_until_its_gap_after_the_email_before_has_passed(con):
+    _, ids = await sendable(con)
+    st = await sb.state()
+    await st.update_outbox_item(ids[0], status="sent", sent_at=(NOW - timedelta(days=1)).isoformat(timespec="seconds"))
+    verdict, reason = await sendcheck.check_all(await ctx_for(con), item(ids[1]))
+    assert verdict == "hold" and "waits 3 days" in reason
+    assert await sendcheck.check_all(await ctx_for(con, NOW + timedelta(days=2)), item(ids[1])) == ("send", "")
+
+
+@pytest.mark.parametrize("status", ["replied", "opted_out", "bounced"])
+async def test_check_2_cancels_an_email_to_someone_who_replied_bounced_or_opted_out(con, status):
+    _, ids = await sendable(con)
+    st = await sb.state()
+    await st.update_prospect_status(item(ids[0])["prospect_id"], status)
+    verdict, reason = await sendcheck.check_all(await ctx_for(con), item(ids[0]))
+    assert verdict == "cancel" and status.replace("_", " ") in reason
+
+
+async def test_check_2_cancels_an_address_on_do_not_contact(con):
+    _, ids = await sendable(con)
+    st = await sb.state()
+    await st.add_suppression("address", "ana@lakeview.example", "opted_out", "reply")
+    assert (await sendcheck.check_all(await ctx_for(con), item(ids[0])))[0] == "cancel"
+
+
+async def test_check_2_cancels_a_domain_the_owner_put_on_do_not_contact(con):
+    _, ids = await sendable(con)
+    save_settings(con, do_not_contact=["lakeview.example"])
+    verdict, reason = await sendcheck.check_all(await ctx_for(con), item(ids[0]))
+    assert verdict == "cancel" and "do-not-contact" in reason
+
+
+@pytest.mark.parametrize("now, where", [
+    (datetime(2026, 12, 15, 9, 0), "America/Denver"),   # 02:00 in Denver, overnight
+    (datetime(2026, 12, 19, 17, 0), "America/Denver"),  # Saturday
+])
+async def test_check_3_holds_outside_the_recipient_s_working_hours_and_at_weekends(con, now, where):
+    _, ids = await sendable(con)
+    verdict, reason = await sendcheck.check_all(await ctx_for(con, now), item(ids[0]))
+    assert verdict == "hold" and where in reason
+
+
+async def test_check_3_uses_the_recipient_s_time_zone_not_the_owner_s(con):
+    _, ids = await sendable(con)
+    st = await sb.state()
+    company = sb.rows("SELECT company_id FROM prospects")[0]["company_id"]
+    raw = sqlite3.connect(sb.db_path())
+    raw.execute("UPDATE companies SET location='London, UK' WHERE id=?", (company,))
+    raw.commit()
+    raw.close()
+    late = datetime(2026, 12, 14, 22, 0)  # 16:00 in Chicago, 22:00 in London
+    verdict, reason = await sendcheck.check_all(await ctx_for(con, late), item(ids[0]))
+    assert verdict == "hold" and "Europe/London" in reason
+
+
+async def test_check_3_holds_once_today_s_limit_is_reached(con):
+    _, ids = await sendable(con, daily_limit=1)
+    ctx = await ctx_for(con)
+    ctx.sent_today = 1
+    verdict, reason = await sendcheck.check_all(ctx, item(ids[0]))
+    assert verdict == "hold" and "limit of 1" in reason
+
+
+async def test_check_4_holds_a_company_that_no_longer_fits(con):
+    account, ids = await sendable(con)
+    url = "https://lakeview.example/booking"
+    checks.record_answers(con, account, [{"slug": "phone_only_booking", "answer": "no",
+                                          "quote": "We take appointments by phone only.", "url": url}], "agent")
+    verdict, reason = await sendcheck.check_all(await ctx_for(con), item(ids[0]))
+    assert verdict == "hold" and reason.startswith("Doesn't fit")
+
+
+async def test_check_4_holds_when_the_fit_reading_is_older_than_thirty_days(con):
+    _, ids = await sendable(con)
+    verdict, reason = await sendcheck.fit_ok(await ctx_for(con, datetime.now() + timedelta(days=40)), item(ids[0]))
+    assert verdict == "hold" and "older than 30 days" in reason
+
+
+async def test_check_4_runs_sellbird_s_own_pre_send_check(con):
+    _, ids = await sendable(con)
+    bad = {**item(ids[0]), "body": item(ids[0])["body"] + "\nClick here: https://a.example https://b.example"}
+    verdict, reason = await sendcheck.fit_ok(await ctx_for(con), bad)
+    assert verdict == "hold" and reason.startswith("Sellbird's pre-send check")
+
+
+async def test_check_5_holds_an_email_without_its_opt_out_line_or_postal_address(con):
+    _, ids = await sendable(con)
+    row = item(ids[0])
+    ctx = await ctx_for(con)
+    assert (await sendcheck.footer(ctx, {**row, "body": row["body"].replace(sb.DEFAULT_OPT_OUT_LINE, "")}))[0] == "hold"
+    assert (await sendcheck.footer(ctx, {**row, "body": row["body"].replace("12 Harbor Road", "")}))[0] == "hold"
+
+
+async def test_check_6_holds_when_the_sending_address_changed_after_approval(con):
+    _, ids = await sendable(con)
+    save_settings(con, address="other@owner.example")
+    verdict, reason = await sendcheck.check_all(await ctx_for(con), item(ids[0]))
+    assert verdict == "hold" and "another sending address" in reason
+
+
+async def test_check_6_holds_every_send_when_the_gmail_token_is_missing(con):
+    _, ids = await sendable(con)
+    keychain.forget("gmail-token:sam@owner.example")
+    verdict, reason = await sendcheck.check_all(await ctx_for(con), item(ids[0]))
+    assert verdict == "hold" and "Gmail is not connected" in reason
+
+
+async def test_check_6_holds_when_the_domain_needs_fixing(con):
+    _, ids = await sendable(con)
+    domain_checked(con, ready=False)
+    verdict, reason = await sendcheck.check_all(await ctx_for(con), item(ids[0]))
+    assert verdict == "hold" and "needs its MX, SPF or DMARC record fixed" in reason
+
+
+@pytest.mark.parametrize("broken", range(6))
+async def test_an_error_inside_any_check_holds_the_email(con, monkeypatch, broken):
+    _, ids = await sendable(con)
+
+    async def explode(ctx, item):
+        raise RuntimeError("boom")
+
+    replaced = list(sendcheck.CHECKS)
+    replaced[broken] = explode
+    monkeypatch.setattr(sendcheck, "CHECKS", tuple(replaced))
+    verdict, reason = await sendcheck.check_all(await ctx_for(con), item(ids[0]))
+    assert verdict == "hold" and f"Send check {broken + 1} could not run" in reason
+
+
+def _log_found(con, prospect, sendable, reason="", source="finder"):
+    from hunter.store import log
+
+    log(con, "person_found", "test", target="account:x", prospect=prospect, status="verified", source=source,
+        sendable=sendable, reason=reason)
+    con.commit()
+
+
+async def test_check_2_holds_a_person_hunter_has_no_record_of_finding(con):
+    _, ids = await sendable(con)
+    row = {**item(ids[0])}
+    st = await sb.state()
+    pid = await st.add_prospect(sb.Prospect(company_id=(await st.get_prospect(row["prospect_id"])).company_id,
+                                            first_name="Bo", last_name="Cole", email="bo@lakeview.example",
+                                            email_status="verified", email_verified=True, source="finder"),
+                                lead_source="hunter")
+    row["prospect_id"], row["to_email"] = pid, "bo@lakeview.example"
+    verdict, reason = await sendcheck.person(await ctx_for(con), row)
+    assert (verdict, reason) == ("hold", "Hunter has no record of finding this person")
+
+
+async def test_check_2_holds_when_the_latest_find_is_not_sendable_even_if_an_earlier_one_was(con):
+    _, ids = await sendable(con)
+    pid = item(ids[0])["prospect_id"]
+    _log_found(con, pid, False, "A guessed address", source="guess")
+    verdict, reason = await sendcheck.person(await ctx_for(con), item(ids[0]))
+    assert (verdict, reason) == ("hold", "A guessed address")

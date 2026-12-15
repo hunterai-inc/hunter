@@ -254,6 +254,7 @@ async def add_person(con, company, account, email="ana@lakeview.example", status
     return pid
 
 
+NOW = datetime(2026, 12, 14, 17, 0)  # a Monday: 10:00 in Denver, 11:00 in Chicago (naive UTC, like Sellbird)
 DRAFTED_AT = datetime(2026, 12, 1, 15, 0)  # a Tuesday, in the past, so Sellbird's claim of a due email works
 
 
@@ -314,3 +315,19 @@ async def approve(con, ids):
     done = actions.run(con, shown["preview_id"], "test")
     await batch.after_run(con, done)
     return done
+
+
+async def sendable(con, **changes):
+    """One approved sequence to Ana at Lakeview Dental, Gmail connected and the domain checked."""
+    save_settings(con, **changes)
+    connect()
+    domain_checked(con)
+    account, ids = await drafted(con)
+    await approve(con, ids)
+    return account, ids
+
+
+def item(item_id):
+    from hunter_outreach import sb
+
+    return sb.rows("SELECT * FROM outbox WHERE id=?", (item_id,))[0]
