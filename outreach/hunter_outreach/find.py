@@ -237,6 +237,7 @@ async def after_run(con, done: dict, *, http=None) -> dict:
         if "segment" in search else None
     config = target.config(con, wanted)
     before = {r["id"] for r in sb.rows("SELECT id FROM companies")}
+    ours = f"discover:{search['provider']}"
     try:
         report = await sb.run_discovery(st, config, search["provider"],
                                         sb.build_queries(config, cities=search["cities"], limit=search["count"]),
@@ -252,11 +253,13 @@ async def after_run(con, done: dict, *, http=None) -> dict:
     log(con, "companies_found", "hunter", provider=search["provider"], segment=search.get("segment"),
         errors=len(report.errors), **summary)
     if "segment" in search:
-        seen = {r["company_id"] for r in sb.rows(
+        run = getattr(report, "run_id", "") or ""
+        seen = {r["company_id"] for r in sb.rows(  # (a) companies this run observed
             "SELECT DISTINCT company_id FROM observations WHERE run_id=? AND signal_code='FOUND_IN_SERP' AND "
-            "company_id != ''", (getattr(report, "run_id", "") or "",))}
-        _found_under(con, search, search["provider"],
-                     list(seen | ({r["id"] for r in sb.rows("SELECT id FROM companies")} - before)))
+            "company_id != ''", (run,))} if run else set()
+        fresh = {r["id"] for r in sb.rows("SELECT id, source FROM companies")  # (b) new ones this provider added
+                 if r["id"] not in before and r["source"] == ours}
+        _found_under(con, search, search["provider"], list(seen | fresh))
     con.commit()
     sync(con)
     return {**summary, "problems": list(report.errors)[:5],

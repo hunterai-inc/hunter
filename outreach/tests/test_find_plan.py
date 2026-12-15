@@ -118,3 +118,35 @@ async def test_wikidata_needs_a_plan_and_a_plan_needs_a_segment_search(con):
     await approved_plan(con)
     with pytest.raises(ValueError, match="search one of its segments"):
         actions.run(con, shown["preview_id"], "test")
+
+
+async def test_a_paid_segment_search_tags_only_companies_it_found_not_unrelated_new_ones(con, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from hunter_outreach import keychain
+
+    key = tmp_path / "k.txt"
+    key.write_text("abc")
+    keychain.save_key("SERPER_API_KEY", str(key))
+    sources = await owner_material(con)
+    segment = {"name": "Leeds hauliers", "source": "serper", "size_band": "", "titles": ["Finance manager"],
+               "filters": {"industries": ["haulage"], "cities": ["Leeds"]}}
+    base = plan_inputs(sources, plan_checks(con))
+    v = run_plan(con, {**base, "segments": [segment], "spend_cap": 10,
+                       "arms": [{"segment": "Leeds hauliers", "angle": a["angle"], "status": "live"} for a in base["arms"]]})
+
+    async def fake_discovery(state, config, provider_key="serper", queries=None, max_spend=1.0, dry_run=False):
+        await state.add_company(sb.Company(name="Found Ltd", domain="found.example", website="https://found.example",
+                                           source="discover:serper"))
+        await state.add_company(sb.Company(name="Imported Ltd", domain="imported.example",
+                                           website="https://imported.example", source="import"))
+        return SimpleNamespace(found=1, new_companies=1, known_companies=0, excluded=0, junk=0, actual_cost=0.0,
+                               stopped="", errors=[], run_id="")
+
+    monkeypatch.setattr(sb, "run_discovery", fake_discovery)
+    shown = await find.preview_segment(con, {"segment": "Leeds hauliers", "count": 10, "max_spend": 5})
+    await find.after_run(con, actions.run(con, shown["preview_id"], "test"))
+    (found,) = events(con, "gtm_found")
+    names = {r["name"] for r in sb.rows("SELECT name FROM companies WHERE id IN (%s)" % ",".join("?" * len(found["companies"])),
+                                        tuple(found["companies"]))}
+    assert found["segment"] == v["segments"][0]["id"] and names == {"Found Ltd"}
