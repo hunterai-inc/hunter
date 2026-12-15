@@ -75,3 +75,23 @@ def save_page(con, account_id, url, text):
 
     page_id, _ = ingest.put_source(con, "web", "web_page", url, {"account_id": account_id, "url": url}, text)
     return page_id
+
+
+
+
+CRM_ACCOUNTS = [{"_id": "a1", "name": "Northwind", "domain": "northwind.example"},
+                {"_id": "a2", "name": "Blue Harbor", "domain": "blueharbor.example"},
+                {"_id": "a3", "name": "Lanternfly", "domain": "lanternfly.example"}]
+
+
+@pytest.fixture
+def crm(con):
+    """The owner's CRM, as Slack and feedback find it: three accounts (Lanternfly is the owner's own company),
+    one won deal and one known contact."""
+    from hunter import ingest
+
+    ingest.import_rows(con, "account", CRM_ACCOUNTS, "hubspot")
+    ingest.import_rows(con, "deal", [{"_id": "d1", "name": "Northwind rollout", "stage": "Closed Won",
+                                      "account_domain": "northwind.example"}], "hubspot")
+    ingest.import_rows(con, "contact", [{"email": "dana@northwind.example", "first_name": "Dana", "last_name": "Reyes"}], "hubspot")
+    return con

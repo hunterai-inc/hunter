@@ -687,6 +687,102 @@ def import_product_doc_records(con, records: list[dict], source: str) -> dict:
     return counts
 
 
+# --- Slack: the channel list --------------------------------------------------------
+
+SLACK_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,79}$")
+NAME_CHANNELS_FIRST = "Name the Slack channels to import first."
+
+
+def named_account(con, ref: str) -> int | None:
+    """An account Hunter already holds whose domain or normalised name is exactly this."""
+    domain, name = norm_domain(ref), norm_name(ref)
+    return (find_alias(con, "account", f"d:{domain}") if domain else None) or (
+        find_alias(con, "account", f"n:{name}") if name else None)
+
+
+def clean_slack_channels(con, inputs: dict) -> dict:
+    """The channel list the owner is asked to approve, checked. Only plain channel names; never a direct message."""
+    channels = inputs.get("channels")
+    if not isinstance(channels, list) or not channels:
+        raise ValueError("Give channels: a list of the Slack channels to import, each with its name.")
+    out, seen = [], set()
+    for item in channels:
+        item = {"name": item} if isinstance(item, str) else dict(item or {})
+        name = str(item.get("name") or "").strip()
+        if name.startswith("mpdm-"):
+            raise ValueError(f"{name} is a group direct message. Hunter never imports direct messages.")
+        if not SLACK_NAME.match(name):
+            raise ValueError(f"'{name}' is not a plain Slack channel name: lower-case letters, digits, - and _, without #.")
+        if name in seen:
+            raise ValueError(f"{name} is listed twice.")
+        seen.add(name)
+        entry = {"name": name}
+        if str(item.get("account") or "").strip():
+            entry["account"] = str(item["account"]).strip()
+            if not named_account(con, entry["account"]):
+                raise ValueError(f"Hunter holds no account whose domain or name is exactly '{entry['account']}'.")
+        if str(item.get("deal") or "").strip():
+            entry["deal"] = str(item["deal"]).strip()
+            deal, ambiguous = find_deal(con, "slack", entry["deal"])
+            if not deal:
+                raise ValueError(f"Two deals are called '{entry['deal']}'. Give the deal's record id." if ambiguous
+                                 else f"Hunter holds no deal named or numbered '{entry['deal']}'.")
+        if item.get("since"):
+            entry["since"] = parse_date(item["since"])
+            if not entry["since"]:
+                raise ValueError(f"'{item['since']}' is not a date. Write it as 2026-01-01.")
+        out.append(entry)
+    team = sorted({d for d in (norm_domain(x) for x in inputs.get("team_domains") or []) if d})
+    return {"channels": out, "team_domains": team}
+
+
+def approved_slack(con) -> dict | None:
+    """The newest approved channel list, less any channel forgotten since. None until the owner names channels."""
+    approved = None
+    rows = con.execute(
+        "SELECT payload FROM event WHERE type='action'"
+        " AND json_extract(payload, '$.action') IN ('set_slack_channels', 'forget_source') ORDER BY id"
+    )
+    for row in rows:
+        payload = json.loads(row["payload"])
+        result = payload.get("result")
+        if not result:  # an action that failed changed nothing
+            continue
+        if payload["action"] == "set_slack_channels":
+            approved = result["approved"]
+        elif approved and result.get("channel"):
+            approved = {**approved, "channels": [c for c in approved["channels"] if c["name"] != result["channel"]]}
+    return approved
+
+
+def _listed(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def slack_change(con, inputs: dict) -> tuple[dict, list[str], str]:
+    """(the checked list, the channels it drops, the sentence the owner approves)."""
+    clean = clean_slack_channels(con, inputs)
+    before = {c["name"] for c in (approved_slack(con) or {}).get("channels", [])}
+    dropped = sorted(before - {c["name"] for c in clean["channels"]})
+    sinces = {c.get("since") for c in clean["channels"]}
+    shared = next(iter(sinces)) if len(sinces) == 1 else None
+    phrases = []
+    for c in clean["channels"]:
+        notes = [c.get("account"), f"deal {c['deal']}" if c.get("deal") else None,
+                 None if shared or not c.get("since") else f"from {c['since']}"]
+        notes = [n for n in notes if n]
+        phrases.append(c["name"] + (f" ({', '.join(notes)})" if notes else ""))
+    count = len(clean["channels"])
+    sentence = f"Hunter will import {count} Slack {'channel' if count == 1 else 'channels'}: {_listed(phrases)}"
+    sentence += f", from {shared}." if shared else "."
+    if clean["team_domains"]:
+        sentence += f" People at {_listed(clean['team_domains'])} are your team, never the buyer."
+    if dropped:
+        sentence += (f" {_listed(dropped)} {'is' if len(dropped) == 1 else 'are'} taken off the list; what was imported "
+                     "stays until you forget it.")
+    return clean, dropped, sentence + " Direct messages and group messages are never imported."
+
+
 # --- folders and records from an agent ---------------------------------------------
 
 KIND_ORDER = {"account": 0, "deal": 1, "contact": 2}

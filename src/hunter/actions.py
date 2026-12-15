@@ -11,7 +11,7 @@ import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 
-from . import checks
+from . import checks, ingest
 from .store import log, now
 
 PREVIEW_MINUTES = 30
@@ -103,6 +103,19 @@ def _decline_apply(con, target_id, inputs, actor):
     return {}
 
 
+def _slack_describe(con, target_id, inputs):
+    return "slack", ingest.slack_change(con, inputs)[2]
+
+
+def _slack_apply(con, target_id, inputs, actor):
+    clean, dropped, _ = ingest.slack_change(con, inputs)
+    result = {"approved": clean, "dropped": dropped}
+    if dropped:
+        result["note"] = (f"Nothing from {', '.join(dropped)} was deleted. To delete it, preview forget_source "
+                          "with that channel.")
+    return result
+
+
 ACTIONS = {
     "save_checks": (_save_checks_describe, _save_checks_apply),
     "release_lead": (_release_describe, _logged_only),
@@ -110,6 +123,7 @@ ACTIONS = {
     "recheck_lead": (_recheck_describe, _logged_only),
     "accept_check_change": (_accept_describe, _accept_apply),
     "decline_check_change": (_decline_describe, _decline_apply),
+    "set_slack_channels": (_slack_describe, _slack_apply),
 }
 
 
