@@ -563,6 +563,27 @@ async def after_change(con, done: dict) -> dict:
     return await guard(con)
 
 
+def segment(version: dict, given) -> dict:
+    """A segment of this version, named by its name or id, that has a live arm."""
+    found = next((s for s in version["segments"] if given in (s["id"], s["name"])), None)
+    if not found:
+        raise ValueError(f"The plan has no segment '{given}'. Use one of: "
+                         f"{', '.join(s['name'] for s in version['segments'])}.")
+    return found
+
+
+def split_view(con, version: dict, allocation: dict) -> list[dict]:
+    """The batch's split, arm by arm: its share and slots, with the names the owner reads."""
+    return [{"arm": a["id"], "name": arm_name(version, a), "share": allocation["shares"].get(a["id"], 0.0),
+             "slots": allocation["slots"].get(a["id"], 0)} for a in arms(con, version) if a["id"] in allocation["slots"]]
+
+
+def as_target(version: dict, seg: dict) -> dict:
+    """A segment searched through Sellbird's discovery, in the shape of a saved target."""
+    return {"industries": seg["filters"]["industries"], "cities": seg["filters"]["cities"],
+            "company_size": seg["size_band"], "titles": seg["titles"], "offer": version["offer"]}
+
+
 def _kept_counts(con, version: dict, parent: dict | None) -> dict[str, dict]:
     if not parent:
         return {}

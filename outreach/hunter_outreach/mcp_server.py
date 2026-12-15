@@ -16,7 +16,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from hunter import actions, store
 
-from . import batch, drafts, find, fit, keychain, people, registry, replies, report, sb, sender, setup
+from . import batch, drafts, find, fit, keychain, people, plan, registry, replies, report, sb, sender, setup
 
 server = MCPServer(
     "hunter-outreach",
@@ -78,6 +78,8 @@ async def outreach_preview(action: str, inputs: dict | None = None) -> dict:
         if action == "approve_emails":
             return batch.preview(con, (inputs or {}).get("item_ids") or None)
         if action == "find_companies":
+            if plan.current(con):
+                return await find.preview_segment(con, inputs or {})
             return find.preview(con, inputs or {})
         return actions.preview(con, action, 0, inputs or {})
 
@@ -120,19 +122,21 @@ async def outreach_save_key(name: str, key_file: str) -> dict:
 
 
 @tool
-async def outreach_find_options() -> dict:
-    """The search sources (free and ready ones first, with costs), the saved target, and what the owner's wins have
-    in common by industry, size and location, for proposing a target."""
+async def outreach_find_options(wikidata_search: str = "") -> dict:
+    """What to plan from: the search sources (free and ready first, Wikidata among the free ones), what the owner's
+    wins have in common, patterns for won, meeting and replied, buyer quotes with fact ids, the owner's own pages and
+    description, the plan rules and the current plan. wikidata_search looks up industries by label (up to 10, each
+    with its Q-id); the owner picks one, and no id is guessed."""
     with closing(store.connect()) as con:
-        return find.options(con)
+        return await find.options(con, wikidata_search.strip() or None)
 
 
 @tool
-async def outreach_import_list(path: str) -> dict:
+async def outreach_import_list(path: str, segment: str = "") -> dict:
     """Use the owner's own list (a CSV or CRM export of companies) instead of a search. Rows without a website of
-    their own are skipped, each with its reason."""
+    their own are skipped, each with its reason. With a plan approved, name the segment the list belongs to."""
     with closing(store.connect()) as con:
-        return await find.import_list(con, path)
+        return await find.import_list(con, path, segment.strip() or None)
 
 
 @tool

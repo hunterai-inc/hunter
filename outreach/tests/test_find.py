@@ -19,9 +19,10 @@ def test_a_target_is_saved_only_through_a_preview_and_needs_an_offer(con):
         actions.preview(con, "save_target", 0, {**TARGET, "cities": []})
 
 
-def test_the_options_list_free_and_ready_sources_first(con):
-    out = find.options(con)
+async def test_the_options_list_free_and_ready_sources_first(con):
+    out = await find.options(con)
     assert out["providers"][0]["key"] == "osm" and out["providers"][0]["configured"]
+    assert out["providers"][1]["key"] == "wikidata" and out["providers"][1]["caveat"].startswith("Wikidata lists")
     assert all(set(p) >= {"key", "label", "configured", "env_keys"} for p in out["providers"])
 
 

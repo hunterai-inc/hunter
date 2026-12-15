@@ -61,9 +61,9 @@ def _apply(con, target_id, inputs, actor):
 ACTIONS = {"save_target": (_describe, _apply)}
 
 
-def config(con) -> sb.SellbirdConfig:
-    """Sellbird's settings object, built in code from the target and the outreach settings. No file is read."""
-    t = current(con)
+def config(con, t: dict | None = None) -> sb.SellbirdConfig:
+    """Sellbird's settings object, built in code from the target (or a plan segment's) and the outreach settings."""
+    t = t or current(con)
     if not t:
         raise ValueError("Save a target first (outreach_preview with save_target).")
     s = settings.current(con) or {}
