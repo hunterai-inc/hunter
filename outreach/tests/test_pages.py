@@ -210,3 +210,96 @@ async def test_each_page_read_keeps_its_html_for_finding_people():
     assert home["url"] == "https://smile.example/"
     assert '<a href="/team">' in home["html"]
     assert "Family dentistry since 1998" in home["text"]
+
+
+# --- never the owner's own network (audit I6) ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.5", "172.16.4.2", "192.168.1.1", "169.254.169.254",
+                                     "100.64.0.1", "0.0.0.0", "::1", "fe80::1", "fd00:ec2::254", "::ffff:127.0.0.1",
+                                     "224.0.0.1"])
+def test_private_loopback_link_local_and_metadata_addresses_are_refused(address):
+    assert not pages.public_address(address)
+
+
+def test_a_public_address_is_allowed():
+    assert pages.public_address("93.184.216.34") and pages.public_address("2606:2800:220:1::1")
+
+
+class Network:
+    """httpcore's network backend, recording each connection and opening none."""
+
+    def __init__(self):
+        self.connected = []
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        self.connected.append((host, port))
+        raise OSError("no network in tests")
+
+    async def sleep(self, seconds):
+        return None
+
+
+def resolver(answers):
+    async def resolve(host, port):
+        return answers[host]
+    return resolve
+
+
+async def test_a_name_that_resolves_to_a_private_address_is_never_connected_to():
+    import httpcore
+
+    network = Network()
+    backend = pages.PublicOnly(network, resolver({"lakeview.example": ["93.184.216.34", "10.0.0.5"]}))
+    with pytest.raises(httpcore.ConnectError, match="private or local"):
+        await backend.connect_tcp("lakeview.example", 443)
+    assert network.connected == []
+
+
+async def test_a_public_name_is_connected_to_by_the_address_that_was_checked():
+    network = Network()
+    backend = pages.PublicOnly(network, resolver({"lakeview.example": ["93.184.216.34"]}))
+    with pytest.raises(OSError):
+        await backend.connect_tcp("lakeview.example", 443)
+    assert network.connected == [("93.184.216.34", 443)]
+
+
+async def test_the_site_reader_s_own_client_refuses_a_site_on_a_private_network():
+    network = Network()
+    resolve = resolver({"lakeview.example": ["192.168.1.1"]})
+    async with pages.client(resolve=resolve, network=network) as client:
+        with pytest.raises(pages.Unreadable, match="private or local network"):
+            await pages.read_site("lakeview.example", client, sleep=Sleeps())
+    assert network.connected == []
+
+
+def test_the_site_reader_s_own_client_ignores_proxy_settings_and_uses_the_checked_network():
+    client = pages.client()
+    assert client._trust_env is False
+    assert isinstance(client._transport._pool._network_backend, pages.PublicOnly)
+
+
+async def test_a_redirect_from_https_to_plain_http_is_not_followed():
+    web = Web({"lakeview.example": {"robots": "", "redirects": {"/": "http://internal.lakeview.example/admin"}},
+               "internal.lakeview.example": dental()})
+    async with web.client() as client:
+        with pytest.raises(pages.Unreadable):
+            await pages.read_site("lakeview.example", client, sleep=Sleeps())
+    assert not any(url.startswith("http://") for url in web.requests)
+
+
+async def test_a_redirect_to_another_port_is_not_followed():
+    web = Web({"lakeview.example": {"robots": "", "redirects": {"/": "https://lakeview.example:8443/"}}})
+    async with web.client() as client:
+        with pytest.raises(pages.Unreadable):
+            await pages.read_site("lakeview.example", client, sleep=Sleeps())
+    assert not any(":8443" in url for url in web.requests)
+
+
+@pytest.mark.parametrize("domain", ["127.0.0.1", "192.168.1.1", "10.0.0.5:8080", "lakeview.example:8080", "[::1]"])
+async def test_an_address_or_a_port_is_not_a_website_and_is_never_requested(domain):
+    web = Web({})
+    async with web.client() as client:
+        with pytest.raises(pages.Unreadable, match="not a website's name"):
+            await pages.read_site(domain, client, sleep=Sleeps())
+    assert web.requests == []

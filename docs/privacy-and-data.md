@@ -90,7 +90,9 @@ Hunter is unsure. See [Outreach](outreach.md#the-six-send-checks).
 
 - **Company websites.** Only the website of a company outreach found, up to six pages, obeying
   its robots.txt, one request a second. The request uses the user agent `HunterBot`, which names
-  Hunter's repository and never you.
+  Hunter's repository and never you. It never reaches your own network or computer: a name that
+  resolves to a private, loopback, link-local or cloud metadata address is refused, on every
+  redirect too, and only https on the default port is read.
 - **Search providers.** OpenStreetMap's place search and map data are used first. A paid
   provider is used only after you approve the spend.
 - **Wikidata.** Its public query service at query.wikidata.org, only for a plan segment you approved: one query at a time, with the HunterBot user agent, never your name, address or domain. Wikidata's data is CC0; nothing from it is committed.

@@ -2,15 +2,23 @@
 
 Polite by design: robots.txt is obeyed, one request a second per site, a 10 second timeout,
 at most 2 MB a page, web pages only, and never off the company's own site. The user agent names the project, never the owner.
+
+Never the owner's own network: only https on the default port, never an address typed as a site's name, and every
+name is resolved before connecting and refused when any of its addresses is private, loopback, link-local, shared or
+otherwise not public (a cloud metadata address among them). The connection goes to the address that was checked, so
+the name cannot be pointed elsewhere between the check and the request. Every redirect is checked the same way.
 """
 
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import re
+import socket
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
+import httpcore
 import httpx
 from bs4 import BeautifulSoup
 
@@ -28,6 +36,77 @@ REDIRECTS = (301, 302, 303, 307, 308)
 
 class Unreadable(Exception):
     """The site could not be read. The message says why, in words the owner can read."""
+
+
+PRIVATE = "its name points to a private or local network address, which Hunter never reads"
+
+
+def public_address(text: str) -> bool:
+    """True only for an address on the public internet: never private, loopback, link-local (the cloud metadata
+    address 169.254.169.254 is one), shared (100.64.0.0/10), multicast, reserved or unspecified, in IPv4 or IPv6."""
+    try:
+        ip = ipaddress.ip_address(str(text).split("%", 1)[0])
+    except ValueError:
+        return False
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
+    return ip.is_global and not ip.is_multicast
+
+
+async def _resolve(host: str, port: int) -> list[str]:
+    infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    return list(dict.fromkeys(str(info[4][0]) for info in infos))
+
+
+class PublicOnly(httpcore.AsyncNetworkBackend):
+    """httpcore's network backend, resolving each name first and connecting only to a public address it checked."""
+
+    def __init__(self, network=None, resolve=None):
+        self.network = network or httpcore.AnyIOBackend()
+        self.resolve = resolve or _resolve
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        try:
+            addresses = await self.resolve(host, port)
+        except OSError as error:
+            raise httpcore.ConnectError(f"the name could not be resolved ({type(error).__name__})") from None
+        if not addresses or not all(public_address(a) for a in addresses):
+            raise httpcore.ConnectError(PRIVATE)
+        return await self.network.connect_tcp(addresses[0], port, timeout=timeout, local_address=local_address,
+                                              socket_options=socket_options)
+
+    async def connect_unix_socket(self, path, timeout=None, socket_options=None):
+        raise httpcore.ConnectError("Hunter reads websites only")
+
+    async def sleep(self, seconds):
+        await self.network.sleep(seconds)
+
+
+def client(resolve=None, network=None) -> httpx.AsyncClient:
+    """The site reader's own client: no proxy from the environment, and every connection through PublicOnly."""
+    transport = httpx.AsyncHTTPTransport(trust_env=False)
+    transport._pool = httpcore.AsyncConnectionPool(ssl_context=transport._pool._ssl_context,
+                                                   network_backend=PublicOnly(network, resolve))
+    return httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT, follow_redirects=True,
+                             trust_env=False, transport=transport)
+
+
+def _named_host(netloc: str) -> bool:
+    """True for a website's name on the default port: not an IP address, not a port, nothing but a name."""
+    parsed = urlparse(f"https://{netloc}/")
+    host = parsed.hostname or ""
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if port is not None or not host or "." not in host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        return not re.fullmatch(r"[\d.]+", host)
 
 
 def text_of(html: str) -> str:
@@ -91,8 +170,9 @@ class _Reader:
         self.started = False
 
     def in_family(self, url: str) -> bool:
+        """https only, on the default port, on the company's domain or its subdomains: never down to plain http."""
         parsed = urlparse(url)
-        return parsed.scheme in ("http", "https") and on_site(parsed.hostname or "", self.domain)
+        return parsed.scheme == "https" and _named_host(parsed.netloc) and on_site(parsed.hostname or "", self.domain)
 
     async def send(self, url: str, limit: int, html_only: bool) -> _Reply | None:
         """One request, spaced from the last, under an overall deadline. None when it fails, or is too big."""
@@ -112,6 +192,10 @@ class _Reader:
                             if len(body) > limit:
                                 return _Reply(url, status, location, None)
                     return _Reply(url, status, location, body.decode(response.encoding or "utf-8", errors="replace"))
+        except httpx.ConnectError as error:
+            if PRIVATE in str(error):
+                raise _Skip(PRIVATE) from None
+            return None
         except (httpx.HTTPError, TimeoutError):
             return None
 
@@ -135,7 +219,9 @@ class _Reader:
         if origin not in self.rules:
             try:
                 reply = await self.follow(origin + "/robots.txt", MAX_ROBOTS_BYTES, False, check=False)
-            except _Skip:
+            except _Skip as skip:
+                if skip.why == PRIVATE:
+                    raise Unreadable(PRIVATE) from None
                 reply = None
             if reply is None or reply.body is None or reply.status >= 500 or reply.status in REDIRECTS:
                 raise Unreadable("its robots.txt could not be read")
@@ -160,6 +246,8 @@ class _Reader:
 
 async def read_site(domain: str, client: httpx.AsyncClient, sleep=asyncio.sleep) -> list[dict]:
     """Up to six pages of one site as [{url, text, html}]. Raises Unreadable when not even the home page can be read."""
+    if not _named_host(domain):
+        raise Unreadable("it is not a website's name (an address or a port is never read)")
     reader = _Reader(domain, client, sleep)
     try:
         final, html = await reader.page(f"https://{domain}/")

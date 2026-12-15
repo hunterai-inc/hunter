@@ -26,6 +26,10 @@ still change behaviour.
 - Saving the outreach settings never empties or shrinks the do-not-contact list: entries given are
   added to the saved list. An entry leaves only when named in `remove_from_do_not_contact`, and
   the preview names each one removed.
+- The website reader never reaches the owner's own network. It resolves each name before
+  connecting and refuses private, loopback, link-local, shared and metadata addresses, connecting
+  to the address it checked; it reads https only on the default port, never follows a redirect to
+  plain http, ignores proxy settings, and refuses a site given as an address or with a port.
 
 ### Added
 
