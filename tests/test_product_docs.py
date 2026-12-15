@@ -40,6 +40,7 @@ def test_html_is_stored_as_text_without_script_style_or_navigation(con):
     assert "One plan per depot." in text and "Unlimited drivers" in text
     for gone in ("SCRIPT-SENTINEL-7f3a", "NAV-SENTINEL-2c9d", "<p>", "color: #222"):
         assert gone not in text
+    assert "A draft that is never imported." not in "".join(r["text"] or "" for r in con.execute("SELECT text FROM source_record"))
 
 
 def test_a_pdf_or_a_file_over_2_mb_is_listed_and_not_imported(con, tmp_path):
@@ -63,8 +64,11 @@ def test_docs_with_no_product_are_refused_and_nothing_is_stored(con):
 
 def test_importing_docs_twice_changes_nothing(con):
     ingest.import_path(con, DOCS, kind="product_doc", product="Route Planner")
+    count = lambda t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+    before = (count("object"), count("source_record"))
     again = ingest.import_path(con, DOCS, kind="product_doc", product="Route Planner")
     assert again["product_docs"]["new_or_changed"] == 0
+    assert (count("object"), count("source_record")) == before
 
 
 def test_a_product_doc_is_never_read_and_no_fact_is_stored_from_it(world):
@@ -94,3 +98,44 @@ def test_a_folder_import_without_a_kind_still_ignores_html(con):
     stored = [r["source_id"] for r in con.execute("SELECT source_id FROM source_record")]
     assert "product_docs/route-planner.md" in stored and not any(s.endswith(".html") for s in stored)
     assert not docs(con)
+
+
+LINK_REASON = "it is a link to a file outside the folder"
+SENTINEL = "OUTSIDE-SENTINEL-91b4"
+
+
+def stored_text(con):
+    return "".join(r["text"] or "" for r in con.execute("SELECT text FROM source_record"))
+
+
+def test_a_link_to_a_file_outside_the_folder_is_refused(con, tmp_path):
+    secret = tmp_path / "secret.md"
+    secret.write_text(f"product: Route Planner\n{SENTINEL}")
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "ok.md").write_text("Route Planner plans routes.")
+    (folder / "x.md").symlink_to(secret)
+    out = ingest.import_path(con, folder, kind="product_doc", product="Route Planner")
+    assert out["not_imported"] == [{"file": "x.md", "reason": LINK_REASON}]
+    assert out["product_docs"]["files"] == 1
+    assert SENTINEL not in stored_text(con)
+
+
+def test_a_single_file_that_is_a_link_outside_its_folder_is_refused(con, tmp_path):
+    secret = tmp_path / "secret.md"
+    secret.write_text(SENTINEL)
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "x.md").symlink_to(secret)
+    out = ingest.import_path(con, folder / "x.md", kind="product_doc", product="Route Planner")
+    assert out["not_imported"] == [{"file": "x.md", "reason": LINK_REASON}]
+    assert SENTINEL not in stored_text(con)
+
+
+def test_a_link_inside_the_folder_is_still_read(con, tmp_path):
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "real.md").write_text("Route Planner plans routes.")
+    (folder / "alias.md").symlink_to(folder / "real.md")
+    out = ingest.import_path(con, folder, kind="product_doc", product="Route Planner")
+    assert out["product_docs"]["files"] == 2 and out["not_imported"] == []

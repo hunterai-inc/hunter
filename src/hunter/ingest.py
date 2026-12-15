@@ -615,9 +615,12 @@ def add_product_doc(con, source: str, source_id: str, title: str, text: str, pro
     return changed
 
 
+LINK_OUT = "it is a link to a file outside the folder"
+
+
 def _files(path: Path) -> list[Path]:
     """One file, or every file under a folder, hidden folders and files left out."""
-    if path.is_file():
+    if path.is_file() or path.is_symlink():
         return [path]
     return sorted(p for p in path.rglob("*") if p.is_file() and not any(part.startswith(".") for part in p.relative_to(path).parts))
 
@@ -629,11 +632,18 @@ def import_product_docs(con, path: str | Path, product: str | None = None, sourc
     fact is stored from it. A file's own `product:` line wins over the product named for the import.
     """
     docs, not_imported = [], []
-    for file in _files(Path(path).expanduser()):
+    path = Path(path).expanduser()
+    root = (path.parent if path.is_file() or path.is_symlink() else path).resolve()
+    for file in _files(path):
         suffix = file.suffix.lower()
-        if suffix not in DOC_SUFFIXES:
+        real = file.resolve()
+        if file.is_symlink() and not real.is_relative_to(root):
+            not_imported.append({"file": file.name, "reason": LINK_OUT})
+        elif not real.is_file():
+            continue
+        elif suffix not in DOC_SUFFIXES:
             not_imported.append({"file": file.name, "reason": NO_PDF if suffix == ".pdf" else NOT_A_DOC})
-        elif file.stat().st_size > MAX_DOC_BYTES:
+        elif real.stat().st_size > MAX_DOC_BYTES:
             not_imported.append({"file": file.name, "reason": TOO_BIG})
         else:
             raw = file.read_text(encoding="utf-8-sig", errors="replace")
