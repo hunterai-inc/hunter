@@ -12,7 +12,8 @@ PAGES = {
     "/api/sequences/outgoing": {"groups", "total", "data_note"},
     "/api/sequences/replies": {"waiting", "sorted", "note", "data_note"},
     "/api/sequences/reports": {"contacted", "rates", "by_arm", "by_angle", "need_results", "caveat", "rate_note"},
-    "/api/accounts": {"leads", "counts", "tier_counts", "total", "offset", "limit", "need_set", "fits", "tiers"},
+    "/api/accounts": {"leads", "counts", "tier_counts", "total", "offset", "limit", "need_set", "need_signals", "fits",
+                      "tiers"},
     "/api/people": {"people", "total", "shown"},
     "/api/opportunities": {"deals", "label", "said", "words", "question"},
     "/api/setup": {"steps", "next", "checklist", "settings", "defaults", "max_daily", "gmail", "domain", "needs", "tiers",
@@ -139,6 +140,19 @@ async def test_accounts_are_the_ranked_leads_filtered_by_fit_tier_and_search(con
     refused = await dash.get("/api/accounts?tier=hot")
     assert refused.status_code == 400 and "not a need tier" in refused.json()["message"]
     assert (await dash.get("/api/accounts?offset=x")).status_code == 400
+
+
+async def test_accounts_carry_how_many_need_signals_the_active_set_has(con, dash):
+    from conftest import NEEDS
+
+    from hunter import needs
+
+    body = await get(dash, "/api/accounts")
+    assert body["need_set"] is False and body["need_signals"] == 0
+    needs.save_set(con, NEEDS, "AI receptionists for dental practices", "test")
+    con.commit()
+    body = await get(dash, "/api/accounts")
+    assert body["need_set"] is True and body["need_signals"] == len(NEEDS)
 
 
 async def test_a_page_past_the_end_is_empty_not_an_error(con, dash):

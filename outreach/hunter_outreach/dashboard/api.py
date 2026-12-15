@@ -285,9 +285,11 @@ def accounts(con, fit: str = "", tier: str = "", q: str = "", offset: int = 0, l
     if words:
         rows = [r for r in rows if words in (r["name"] or "").lower() or words in (r["domain"] or "").lower()]
     checked = _last_checked(con)
+    need_set = needs.active_set(con)
     return {"leads": [{**r, "last_checked": checked.get(r["account_id"])} for r in rows[offset:offset + limit]],
             "counts": ranked["counts"], "tier_counts": {t: counted.get(t, 0) for t in TIERS}, "total": len(rows),
-            "offset": offset, "limit": limit, "need_set": needs.active_set(con) is not None,
+            "offset": offset, "limit": limit, "need_set": need_set is not None,
+            "need_signals": len((need_set or {}).get("signals") or []),
             "fits": list(checks.FITS), "tiers": [{"key": t, "label": TIER_LABELS[t]} for t in TIERS]}
 
 

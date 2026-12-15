@@ -29,10 +29,7 @@ function pager(d) {
 PAGES.accounts = async function (parts) {
   if (parts.length && /^[0-9]+$/.test(parts[0])) return accountView(Number(parts[0]));
   const d = await api('/api/accounts' + query({ fit: STATE.fit, tier: STATE.tier, q: STATE.q, offset: STATE.offset }));
-  let signals = 0;
-  if (d.need_set) {
-    try { const s = await api('/api/setup'); signals = ((s.needs || {}).signals || []).length; } catch (err) { signals = 0; }
-  }
+  const signals = d.need_signals || 0;
   const everyone = Object.values(d.counts || {}).reduce((a, b) => a + b, 0);
   const fit = h('select', { 'aria-label': 'Fit', value: STATE.fit },
     h('option', { value: '', text: 'Every fit' }),
