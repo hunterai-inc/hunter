@@ -26,7 +26,9 @@ email-checking keys, if you saved any. Claude asks you first.
 Say "Set up outreach". Claude asks for the sender's name, your Gmail or Google Workspace
 address, a postal address for the footer, a daily limit, sending hours and your time zone. It
 saves them after you approve the preview. The daily limit ramps: 5 emails on the first day, then
-2 more each day, up to your limit. It then:
+2 more each day, up to your limit. Your do-not-contact list only grows when you save settings: the
+addresses and domains you give are added to it, and saving again never drops one. To take an entry
+off, name it in `remove_from_do_not_contact`; the preview names each entry it removes. It then:
 
 - walks you through the Gmail sign-in (see [Gmail and the keychain](#gmail-and-the-keychain));
 - checks your sending domain's MX, SPF, DKIM and DMARC records, its age and blocklists, and

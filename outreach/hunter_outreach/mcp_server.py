@@ -117,7 +117,7 @@ async def outreach_status() -> dict:
 async def outreach_preview(action: str, inputs: dict | None = None) -> dict:
     """Say what an outreach action will do and return its preview_id. Actions: save_outreach_settings (inputs:
     sender_name, address, postal_address, signature, daily_limit, hours_start, hours_end, timezone, opt_out_line,
-    do_not_contact, ramp_start), save_target (industries, cities, company_size, titles, offer), find_companies
+    do_not_contact (added to the saved list), remove_from_do_not_contact (entries to take off), ramp_start), save_target (industries, cities, company_size, titles, offer), find_companies
     (provider, count, max_spend; with a plan: segment, count, max_spend), approve_emails (item_ids; empty for every
     draft waiting; include: addresses the owner named to approve although they replied in another tool's results),
     resume_outreach, start_sender, save_plan (segments, check_set, offer, angles, arms, batch_size,

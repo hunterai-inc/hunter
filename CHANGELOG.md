@@ -23,6 +23,9 @@ still change behaviour.
   one sent from a shared inbox, a colleague or a forwarding address still stops that person's
   follow-ups. A plain "unsubscribe" from an unknown address opts out Hunter's people at its
   domain, and one that matches no one is listed in `outreach_status`.
+- Saving the outreach settings never empties or shrinks the do-not-contact list: entries given are
+  added to the saved list. An entry leaves only when named in `remove_from_do_not_contact`, and
+  the preview names each one removed.
 
 ### Added
 

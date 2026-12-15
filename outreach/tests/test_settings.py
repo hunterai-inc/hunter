@@ -59,10 +59,32 @@ def test_saving_again_without_the_list_or_signature_keeps_both(con):
     assert again["do_not_contact"] == ["rival.example"] and again["signature"] == "Owner"
 
 
-def test_an_explicit_empty_list_or_signature_clears_it(con):
-    save_settings(con, do_not_contact=["rival.example"], signature="Owner")
-    again = save_settings(con, do_not_contact=[], signature="")
-    assert again["do_not_contact"] == [] and again["signature"] == ""
+def test_an_explicit_empty_signature_clears_it_but_an_empty_list_never_empties_do_not_contact(con):
+    save_settings(con, do_not_contact=["rival.example", "a@b.example"], signature="Owner")
+    shown = actions.preview(con, "save_outreach_settings", 0, {**SETTINGS, "do_not_contact": [], "signature": ""})
+    assert "removes" not in shown["will_happen"] and "Never emailed: 2 addresses or domains" in shown["will_happen"]
+    again = actions.run(con, shown["preview_id"], "test")["settings"]
+    assert again["do_not_contact"] == ["rival.example", "a@b.example"] and again["signature"] == ""
+
+
+def test_a_shorter_list_from_memory_adds_new_entries_and_removes_none(con):
+    save_settings(con, do_not_contact=["rival.example", "a@b.example"])
+    again = save_settings(con, do_not_contact=["rival.example", "c@d.example"])
+    assert again["do_not_contact"] == ["rival.example", "a@b.example", "c@d.example"]
+
+
+def test_removing_from_do_not_contact_needs_an_explicit_list_and_the_preview_names_each_entry(con):
+    save_settings(con, do_not_contact=["rival.example", "a@b.example"])
+    shown = actions.preview(con, "save_outreach_settings", 0, {**SETTINGS, "remove_from_do_not_contact": ["A@B.example"]})
+    assert "removes 1 entry from your do-not-contact list: a@b.example" in shown["will_happen"]
+    again = actions.run(con, shown["preview_id"], "test")["settings"]
+    assert again["do_not_contact"] == ["rival.example"] and "remove_from_do_not_contact" not in again
+
+
+def test_removing_an_entry_that_is_not_on_the_list_is_refused(con):
+    save_settings(con, do_not_contact=["rival.example"])
+    with pytest.raises(ValueError, match="not on your do-not-contact list: other.example"):
+        actions.preview(con, "save_outreach_settings", 0, {**SETTINGS, "remove_from_do_not_contact": ["other.example"]})
 
 
 def test_the_preview_names_the_size_of_the_do_not_contact_list(con):
