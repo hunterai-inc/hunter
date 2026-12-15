@@ -182,6 +182,18 @@ def test_a_probability_column_is_not_listed_as_a_pattern(con):
     assert {"deal_probability", "weighted_amount", "forecast_category"} <= skipped
 
 
+@pytest.mark.parametrize("name", ["hs_projected_amount", "hs_date_entered_closedwon", "hs_date_exited_closedlost",
+                                  "projected_revenue"])
+def test_a_hubspot_column_that_restates_the_outcome_is_skipped(name):
+    """Audit minor 3: these passed the name rule."""
+    assert analyze.OUTCOME_LIKE.search(name)
+
+
+@pytest.mark.parametrize("name", ["industry", "lead_source", "projector_model", "company_size"])
+def test_ordinary_columns_still_pass_the_name_rule(name):
+    assert not analyze.OUTCOME_LIKE.search(name)
+
+
 def test_a_lifecycle_stage_column_is_named_as_skipped(con):
     rows = [{"_id": f"D{i}", "name": f"D{i}", "stage": "Closed Won" if i % 2 else "Closed Lost",
              "lifecycle_stage": "customer" if i % 2 else "lead", "industry": "alpha" if i < 10 else "beta"} for i in range(20)]

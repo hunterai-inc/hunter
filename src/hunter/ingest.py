@@ -1642,8 +1642,11 @@ def forget_target(con, inputs: dict) -> dict:
         on_list = {c["name"] for c in (approved_slack(con) or {}).get("channels", [])}
         channels = sorted(n for n in names if n and n in on_list)  # the listed channels these threads came from
     fact_ids = [r["id"] for r in con.execute(f"SELECT id FROM fact WHERE source_record_id IN {IN_LIST} ORDER BY id", (json.dumps(ids),))]
+    # what each record holds is bound too, so a message merged into a thread after the preview needs a new one
+    hashes = [r["content_hash"] for r in con.execute(
+        f"SELECT content_hash FROM source_record WHERE id IN {IN_LIST} ORDER BY id", (json.dumps(ids),))]
     # whether the channel is on the list changes the sentence and what the run does, so it is bound too
-    digest = hashlib.sha256(json.dumps([sorted(ids), fact_ids, channels, listed]).encode()).hexdigest()[:16]
+    digest = hashlib.sha256(json.dumps([sorted(ids), fact_ids, channels, listed, hashes]).encode()).hexdigest()[:16]
     return {**what, "ids": ids, "facts": len(fact_ids), "listed": listed, "channels": channels, "digest": digest}
 
 

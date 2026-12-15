@@ -114,7 +114,7 @@ Where an item says it is for the security review, that review has not been done 
 - **The calibration table counts predictions, not deals.** A deal scored in several months can
   appear in more than one of its rows. Cold email: no.
 - **The guard's name rule leaves out some ordinary fields.** Any field whose name says outcome,
-  won, lost, closed, probability, forecast, weighted or lifecycle is excluded, so a name such as
+  won, lost, closed, closedwon, closedlost, probability, forecast, weighted, projected or lifecycle is excluded, so a name such as
   `forecasting_tool_used` is left out of patterns and estimates too. For estimates, so is a field
   with a value such as customer, churned or won, even when it describes something else.
   Excluding is the safe side for a leakage guard, and each one is listed with its reason. Cold

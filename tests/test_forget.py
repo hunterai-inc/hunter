@@ -241,3 +241,15 @@ def test_forgetting_names_the_report_and_sellbird_files_it_does_not_change(loade
     assert "not changed" in words and str(Path(paths["html"]).parent) in words and str(sellbird_file) in words
     assert done["not_changed"] == {"reports": str(Path(paths["html"]).parent), "sellbird_knowledge": [str(sellbird_file)]}
     assert "not changed" in done["note_on_copies"]
+
+
+def test_a_preview_is_refused_when_a_thread_it_would_delete_has_grown(loaded):
+    """Audit minor 2: a message merged into a thread after the preview was deleted without a new preview."""
+    before = loaded.execute("SELECT content_hash FROM source_record WHERE source_id='C03/day/2026-01-05'").fetchone()[0]
+    shown = actions.preview(loaded, "forget_source", inputs={"channel": "deals"})
+    late = {"channel": "deals", "channel_id": "C03", "ts": "1767610000.000300", "text": "LATE-MESSAGE-9f9f", "author_email": "x@gmail.com"}
+    ingest.import_records(loaded, "slack_message", [late], "slack")
+    after = loaded.execute("SELECT content_hash FROM source_record WHERE source_id='C03/day/2026-01-05'").fetchone()[0]
+    assert before != after and loaded.execute("SELECT COUNT(*) FROM source_record WHERE source_id LIKE 'C03/%'").fetchone()[0] == 1
+    with pytest.raises(ValueError, match="changed since it was shown. Preview it again."):
+        actions.run(loaded, shown["preview_id"], "chat")

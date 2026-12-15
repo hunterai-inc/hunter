@@ -17,7 +17,7 @@ from .store import ontology
 
 MIN_N = 5
 MAX_VALUES = 30
-OUTCOME_LIKE = re.compile(r"(^|_)(outcome|won|lost|closed?|probab\w*|forecast\w*|weighted|lifecycle\w*)(_|$)")  # a column that restates the result is not a pattern
+OUTCOME_LIKE = re.compile(r"(^|_)(outcome|won|lost|closed?|closed_?(won|lost)|probab\w*|forecast\w*|weighted|projected|lifecycle\w*)(_|$)")  # a column that restates the result is not a pattern
 DEAL_SKIP = {"name", "stage", "outcome", "amount", "close_date", "create_date", "replied", "meeting",
              # an outreach result restated, kept on imported deals for the loop and the reports (platforms.py)
              "interested", "bounced", "unsubscribed", "reply_step", "steps_sent", "first_sent"}

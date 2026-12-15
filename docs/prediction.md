@@ -96,8 +96,9 @@ the deal opened, and every result that uses one says so (`record_snapshot`).
 A guard leaves out fields that give the answer away, and lists each with its reason:
 
 1. A field that names the outcome, such as the stage, the close date or a lost reason, and any
-   field whose name says probability, forecast or weighted, which a CRM works out from the stage,
-   or lifecycle, which a CRM moves to customer when a deal is won. Hunter keeps only a deal's
+   field whose name says probability, forecast, weighted or projected, which a CRM works out from
+   the stage, closedwon or closedlost, as in HubSpot's date a deal entered that stage, or
+   lifecycle, which a CRM moves to customer when a deal is won. Hunter keeps only a deal's
    final stage, so the stage restates the outcome. So does a field with any of the values
    customer, client, former customer, churned, won, lost, closed won or closed lost (in any
    case), such as an account's type, which a CRM sets when a deal is won.
