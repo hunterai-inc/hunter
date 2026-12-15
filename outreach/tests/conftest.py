@@ -46,11 +46,28 @@ def memory_keyring():
 
 @pytest.fixture
 def con(tmp_path, monkeypatch):
+    from hunter_outreach import registry
+
     monkeypatch.setenv("HUNTER_HOME", str(tmp_path / "hunter"))
     monkeypatch.delenv("HUNTER_WORKSPACE", raising=False)
+    registry.register()
     connection = store.connect()
     yield connection
     connection.close()
+
+
+SETTINGS = {
+    "sender_name": "Sam Rivera", "address": "sam@owner.example",
+    "postal_address": "12 Harbor Road, Springfield, IL 62701", "daily_limit": 20,
+    "hours_start": "09:00", "hours_end": "17:00", "timezone": "America/Chicago", "ramp_start": "2026-11-01",
+}
+
+
+def save_settings(con, **changes):
+    from hunter import actions
+
+    shown = actions.preview(con, "save_outreach_settings", 0, {**SETTINGS, **changes})
+    return actions.run(con, shown["preview_id"], "test")["settings"]
 
 
 class _Trickle(httpx.AsyncByteStream):

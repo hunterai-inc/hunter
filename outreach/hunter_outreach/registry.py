@@ -1,0 +1,16 @@
+"""Outreach's actions join the brain's preview-then-run list. Some have a step that runs after the yes."""
+
+from __future__ import annotations
+
+from hunter import actions
+
+from . import settings
+
+MODULES = [settings]
+HOOKS: dict = {}
+
+
+def register() -> None:
+    for module in MODULES:
+        actions.ACTIONS.update(module.ACTIONS)
+        HOOKS.update(getattr(module, "HOOKS", {}))
