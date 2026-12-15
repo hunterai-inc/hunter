@@ -65,5 +65,22 @@ async def test_an_email_cancelled_before_the_approval_landed_stays_cancelled(con
     done = actions.run(con, shown["preview_id"], "test")
     st = await sb.state()
     await st.update_outbox_item(ids[2], status="cancelled", error="replied")
-    await batch.after_run(con, done)
+    out = await batch.after_run(con, done)
     assert {r["id"]: r["status"] for r in sb.rows("SELECT id, status FROM outbox")}[ids[2]] == "cancelled"
+    assert out["approved"] == 2
+    assert out["skipped"] == [{"id": ids[2], "reason": "It was already cancelled"}]
+    assert "1 of the emails you approved were not marked approved" in out["next"]
+
+
+async def test_an_email_edited_between_the_approval_and_the_hook_is_skipped_and_named(con):
+    _, ids = await drafted(con)
+    shown = batch.preview(con, ids)
+    done = actions.run(con, shown["preview_id"], "test")
+    st = await sb.state()
+    await st.update_outbox_item(ids[1], body="Edited after the yes")
+    out = await batch.after_run(con, done)
+    states = {r["id"]: r["status"] for r in sb.rows("SELECT id, status FROM outbox")}
+    assert states[ids[1]] == "pending_review" and states[ids[0]] == states[ids[2]] == "approved"
+    assert out["approved"] == 2
+    assert out["skipped"] == [{"id": ids[1], "reason": "It changed after you approved it"}]
+    assert "preview them again with outreach_preview approve_emails" in out["next"]

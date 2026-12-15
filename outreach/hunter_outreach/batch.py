@@ -112,14 +112,26 @@ async def after_run(con, done: dict) -> dict:
     ids = list(done["approved"])
     now_rows = {r["id"]: r for r in sb.rows(f"SELECT * FROM outbox WHERE status='pending_review' AND id IN "
                                             f"({','.join('?' * len(ids))})", tuple(ids))}
-    count = 0
+    count, skipped = 0, []
     for item in ids:
         row = now_rows.get(item)
-        if row and fingerprint(row) == done["approved"][item]:
-            # Sellbird's own approval: it sets approved_by='you', which its sender requires, and only
-            # acts on an email still waiting for review.
-            count += await st.approve_outbox(item)
-    return {"approved": count, "next": "The sender sends these at their times. If it is not started, preview start_sender."}
+        if row and fingerprint(row) != done["approved"][item]:
+            skipped.append({"id": item, "reason": "It changed after you approved it"})
+            continue
+        # Sellbird's own approval: it sets approved_by='you', which its sender requires, and only
+        # acts on an email still waiting for review.
+        changed = await st.approve_outbox(item) if row else 0
+        if changed:
+            count += changed
+        else:
+            now = sb.rows("SELECT status FROM outbox WHERE id=?", (item,))
+            skipped.append({"id": item, "reason": f"It was already {now[0]['status'] if now else 'removed'}"})
+    if skipped:
+        nxt = (f"{len(skipped)} of the emails you approved were not marked approved; "
+               "preview them again with outreach_preview approve_emails.")
+    else:
+        nxt = "The sender sends these at their times. If it is not started, preview start_sender."
+    return {"approved": count, "skipped": skipped, "next": nxt}
 
 
 ACTIONS = {"approve_emails": (_describe, _apply)}
