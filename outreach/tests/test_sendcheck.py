@@ -424,3 +424,24 @@ async def test_check_2_reads_the_stops_once_and_again_only_after_a_new_stop_is_l
         reason="opted_out")
     con.commit()
     assert (await sendcheck.person(ctx, item(ids[0])))[0] == "cancel" and len(calls) == 2
+
+
+# --- tests that kill the audit's surviving mutations (ruling 10) ---------------------------------------
+
+
+async def test_check_1_holds_an_email_marked_approved_by_anything_but_the_owner_s_approval(con):
+    _, ids = await sendable(con)
+    raw = sqlite3.connect(sb.db_path())
+    raw.execute("UPDATE outbox SET approved_by='agent' WHERE id=?", (ids[0],))
+    raw.commit()
+    raw.close()
+    assert await sendcheck.approved(await ctx_for(con), item(ids[0])) == ("hold", "It is not approved in the outreach records")
+
+
+async def test_check_2_cancels_an_address_graded_invalid_by_itself(con):
+    _, ids = await sendable(con)
+    raw = sqlite3.connect(sb.db_path())
+    raw.execute("UPDATE prospects SET email_status='invalid' WHERE id=?", (item(ids[0])["prospect_id"],))
+    raw.commit()
+    raw.close()
+    assert await sendcheck.person(await ctx_for(con), item(ids[0])) == ("cancel", "The address bounced")

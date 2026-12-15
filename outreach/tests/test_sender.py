@@ -663,3 +663,62 @@ async def test_an_unmatched_unsubscribe_is_shown_in_the_status(con):
     await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
     shown = await report.status(con)
     assert shown["unsubscribes_unmatched"] == [{"from": "someone@stranger.example", "subject": "unsubscribe"}]
+
+
+# --- tests that kill the audit's surviving mutations (ruling 10) ---------------------------------------
+
+
+async def test_an_email_cancelled_by_another_process_after_the_cycle_read_its_list_is_never_sent(con, monkeypatch):
+    from hunter_outreach import plan
+
+    _, ids = await sendable(con)
+    real = plan.arm_is_live
+
+    def cancelled_meanwhile(con, target):  # right before the claim, another process cancels the email
+        raw = sqlite3.connect(sb.db_path())
+        raw.execute("UPDATE outbox SET status='cancelled', error='cancelled elsewhere' WHERE id=?", (ids[0],))
+        raw.commit()
+        raw.close()
+        return real(con, target)
+
+    monkeypatch.setattr(plan, "arm_is_live", cancelled_meanwhile)
+    gmail = StandInGmail()
+    out = await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert gmail.sent == [] and out["sent"] == 0 and statuses()[1] == "cancelled"
+
+
+async def test_one_cycle_sends_no_more_than_its_limit(con, monkeypatch):
+    await sendable(con)
+    await second_sendable(con)
+    monkeypatch.setattr(sender, "MAX_PER_CYCLE", 1)
+    gmail = StandInGmail()
+    out = await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert len(gmail.sent) == 1 and out["sent"] == 1
+
+
+async def test_each_send_counts_toward_the_daily_limit_within_one_cycle(con):
+    await sendable(con, daily_limit=1)
+    await second_sendable(con)
+    gmail = StandInGmail()
+    out = await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert len(gmail.sent) == 1 and out["sent"] == 1 and out["held"] >= 1
+
+
+async def test_a_bounce_puts_the_address_on_do_not_contact(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    gmail.inbox = [inbound("mailer-daemon@googlemail.com", "Address not found: ana@lakeview.example",
+                           subject="Delivery Status Notification (Failure)", in_reply_to="<m1@mail.example>", bounce=True)]
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    st = await sb.state()
+    assert await st.is_suppressed("ana@lakeview.example") == "bounced"
+
+
+async def test_a_reply_in_the_thread_from_someone_else_at_the_owner_s_own_domain_still_stops_the_follow_up(con):
+    _, ids = await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    gmail.threads["t1"].append("pat@owner.example")  # a prospect who shares the owner's mail domain
+    out = await sender.cycle(gmail=gmail, now=NOW + timedelta(days=3), sleep=no_sleep)
+    assert len(gmail.sent) == 1 and out["sent"] == 0 and statuses()[2] == "cancelled"

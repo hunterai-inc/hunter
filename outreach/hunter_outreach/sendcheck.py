@@ -167,7 +167,7 @@ def _own(con) -> dict:
         elif stage in TALKING_STAGES:
             entries.append((r["email"], f"The same address is at stage {stage} as another person"))
         elif r["email_status"] == "invalid":
-            entries.append((r["email"], "The address bounced"))
+            entries.append((r["email"], "The address bounced in the outreach records"))
     owner = (settings.current(con) or {}).get("do_not_contact") or []
     entries += [(value, "The address is on your do-not-contact list") for value in owner]
     return _table(entries)

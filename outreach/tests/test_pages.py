@@ -303,3 +303,7 @@ async def test_an_address_or_a_port_is_not_a_website_and_is_never_requested(doma
         with pytest.raises(pages.Unreadable, match="not a website's name"):
             await pages.read_site(domain, client, sleep=Sleeps())
     assert web.requests == []
+
+
+def test_the_user_agent_is_exactly_the_project_s_and_names_no_one_on_this_computer():
+    assert pages.USER_AGENT == "HunterBot/0.1 (+https://github.com/hunterai-inc/hunter/blob/main/docs/privacy-and-data.md)"

@@ -150,3 +150,14 @@ async def test_a_reply_imported_under_another_form_of_the_address_still_leaves_t
         batch.preview(con)
     shown = batch.preview(con, include=["ana+x@lakeview.example"])
     assert [e["id"] for e in shown["emails"]] == ids
+
+
+async def test_a_preview_over_emails_already_approved_cannot_be_run(con):
+    _, ids = await drafted(con)
+    shown = batch.preview(con, ids)
+    raw = sqlite3.connect(sb.db_path())
+    raw.execute("UPDATE outbox SET status='approved', approved_by='you' WHERE id=?", (ids[0],))  # decided meanwhile
+    raw.commit()
+    raw.close()
+    with pytest.raises(ValueError, match="already decided"):
+        actions.run(con, shown["preview_id"], "test")
