@@ -28,29 +28,30 @@ def test_the_options_list_free_and_ready_sources_first(con):
 def test_a_search_preview_shows_the_provider_and_sellbird_s_cost_estimate(con):
     save_settings(con)
     save_target(con)
-    shown = actions.preview(con, "find_companies", 0, {"provider": "osm", "count": 30, "max_spend": 0})
+    shown = find.preview(con, {"provider": "osm", "count": 30, "max_spend": 0})
     assert "OpenStreetMap" in shown["will_happen"] and "$0.00" in shown["will_happen"]
     assert "Nothing is sent" in shown["will_happen"]
+    assert "dentist" in shown["will_happen"] and "Denver, CO" in shown["will_happen"]
 
 
 def test_a_paid_source_without_its_key_or_over_the_allowed_spend_is_refused(con, tmp_path):
     save_settings(con)
     save_target(con)
     with pytest.raises(ValueError, match="SERPER_API_KEY"):
-        actions.preview(con, "find_companies", 0, {"provider": "serper", "count": 30, "max_spend": 5})
+        find.preview(con, {"provider": "serper", "count": 30, "max_spend": 5})
     key = tmp_path / "k.txt"
     key.write_text("abc")
     keychain.save_key("SERPER_API_KEY", str(key))
     with pytest.raises(ValueError, match="more than the \\$0.00 allowed"):
-        actions.preview(con, "find_companies", 0, {"provider": "serper", "count": 30, "max_spend": 0})
+        find.preview(con, {"provider": "serper", "count": 30, "max_spend": 0})
     with pytest.raises(ValueError, match="1 to 50"):
-        actions.preview(con, "find_companies", 0, {"provider": "osm", "count": 500, "max_spend": 0})
+        find.preview(con, {"provider": "osm", "count": 500, "max_spend": 0})
 
 
 def test_searching_needs_a_target(con):
     save_settings(con)
     with pytest.raises(ValueError, match="Save a target first"):
-        actions.preview(con, "find_companies", 0, {"provider": "osm", "count": 10, "max_spend": 0})
+        find.preview(con, {"provider": "osm", "count": 10, "max_spend": 0})
 
 
 async def test_an_approved_search_runs_sellbird_s_discovery_and_its_companies_become_leads(con, monkeypatch):
@@ -67,7 +68,7 @@ async def test_an_approved_search_runs_sellbird_s_discovery_and_its_companies_be
                                stopped="", errors=[])
 
     monkeypatch.setattr(sb, "run_discovery", fake_discovery)
-    shown = actions.preview(con, "find_companies", 0, {"provider": "osm", "count": 10, "max_spend": 0})
+    shown = find.preview(con, {"provider": "osm", "count": 10, "max_spend": 0})
     done = actions.run(con, shown["preview_id"], "test")
     out = await find.after_run(con, done)
     assert out["new_companies"] == 1 and calls[0]["provider"] == "osm" and calls[0]["spend"] == 0
@@ -84,7 +85,7 @@ async def test_a_failed_search_is_logged_and_changes_nothing_else(con, monkeypat
         raise RuntimeError("overpass down")
 
     monkeypatch.setattr(sb, "run_discovery", broken)
-    shown = actions.preview(con, "find_companies", 0, {"provider": "osm", "count": 10, "max_spend": 0})
+    shown = find.preview(con, {"provider": "osm", "count": 10, "max_spend": 0})
     out = await find.after_run(con, actions.run(con, shown["preview_id"], "test"))
     assert "overpass down" in out["error"] and checks.leads(con) == []
 
@@ -98,3 +99,38 @@ async def test_a_list_the_owner_hands_over_becomes_leads_and_skips_rows_without_
     assert [lead["domain"] for lead in checks.leads(con)] == ["lakeview.example"]
     again = await find.import_list(con, str(path))
     assert again["added"] == 0 and again["known"] == 1
+
+
+def test_a_target_saved_again_after_the_preview_stops_the_search(con):
+    save_settings(con)
+    save_target(con)
+    shown = find.preview(con, {"provider": "osm", "count": 10, "max_spend": 0})
+    save_target(con, cities=["Boulder, CO"])
+    with pytest.raises(ValueError, match="target changed"):
+        actions.run(con, shown["preview_id"], "test")
+
+
+def test_a_search_must_be_previewed_with_find_preview(con):
+    save_settings(con)
+    save_target(con)
+    with pytest.raises(ValueError, match="Preview the search with outreach_preview"):
+        actions.preview(con, "find_companies", 0, {"provider": "osm", "count": 10, "max_spend": 0})
+
+
+async def test_a_paid_search_runs_with_the_approved_spend(con, monkeypatch, tmp_path):
+    save_settings(con)
+    save_target(con)
+    key = tmp_path / "k.txt"
+    key.write_text("abc")
+    keychain.save_key("SERPER_API_KEY", str(key))
+    calls = []
+
+    async def fake_discovery(state, config, provider_key="osm", queries=None, max_spend=1.0, dry_run=False):
+        calls.append({"spend": max_spend, "queries": queries})
+        return SimpleNamespace(found=0, new_companies=0, known_companies=0, excluded=0, junk=0, actual_cost=0.0,
+                               stopped="", errors=[])
+
+    monkeypatch.setattr(sb, "run_discovery", fake_discovery)
+    shown = find.preview(con, {"provider": "serper", "count": 10, "max_spend": 5})
+    out = await find.after_run(con, actions.run(con, shown["preview_id"], "test"))
+    assert calls[0]["spend"] == 5 and "error" not in out

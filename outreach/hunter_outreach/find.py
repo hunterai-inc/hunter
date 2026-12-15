@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-from hunter import analyze, checks, ingest
+from hunter import actions, analyze, checks, ingest
 from hunter import sellbird as brain_sellbird
 from hunter.store import log
 
@@ -42,6 +42,19 @@ def options(con) -> dict:
                     "find_companies with a provider, a count and the most the owner allows to spend."}
 
 
+def _target_event(con) -> int | None:
+    row = con.execute("SELECT id FROM event WHERE type='outreach_target' ORDER BY id DESC LIMIT 1").fetchone()
+    return row["id"] if row else None
+
+
+def preview(con, inputs: dict) -> dict:
+    """Preview a search, bound to the target as it is now: saving the target again voids the preview."""
+    latest = _target_event(con)
+    if latest is None:
+        raise ValueError("Save a target first (outreach_preview with save_target).")
+    return actions.preview(con, "find_companies", 0, {**(inputs or {}), "target_event": latest})
+
+
 def _search(con, inputs: dict) -> dict:
     provider = str(inputs.get("provider") or "osm")
     try:
@@ -61,13 +74,18 @@ def _search(con, inputs: dict) -> dict:
     t = target.current(con)
     if not t:
         raise ValueError("Save a target first (outreach_preview with save_target).")
+    if inputs.get("target_event") is None:
+        raise ValueError("Preview the search with outreach_preview find_companies.")
+    if inputs["target_event"] != _target_event(con):
+        raise ValueError("The target changed after this search was shown. Preview it again.")
     queries = sb.build_queries(target.config(con), cities=t["cities"], limit=count)
     estimate = float(sb.estimate_cost(provider, queries))
     if estimate > spend:
         raise ValueError(f"The estimated cost is ${estimate:.2f}, more than the ${spend:.2f} allowed. "
                          "Allow more, or pick a free source.")
     return {"provider": provider, "label": menu[provider]["label"], "count": count, "max_spend": spend,
-            "estimate": estimate, "searches": len(queries)}
+            "estimate": estimate, "searches": len(queries),
+            "industries": t["industries"], "cities": t["cities"]}
 
 
 def _describe(con, target_id, inputs):
@@ -75,7 +93,8 @@ def _describe(con, target_id, inputs):
     place = (" Hunter also looks up where each place is, through OpenStreetMap's free place search."
              if s["provider"] == "osm" else "")
     return "outreach:find", (
-        f"Hunter will search {s['label']} for up to {s['count']} companies a search, in {s['searches']} searches, "
+        f"Hunter will search {s['label']} for {', '.join(s['industries'])} in {'; '.join(s['cities'])}, "
+        f"up to {s['count']} companies a search, in {s['searches']} searches, "
         f"at an estimated cost of ${s['estimate']:.2f}, stopping at ${s['max_spend']:.2f}.{place} The companies found "
         "are saved to be checked for fit. Nothing is sent."
     )
@@ -92,10 +111,9 @@ async def after_run(con, done: dict) -> dict:
     st = await sb.state()
     await sb.seed_signal_catalog(st)
     await st.set_signal_status("FOUND_IN_SERP", "confirmed")  # Sellbird's discovery records nothing until one is confirmed
-    t = target.current(con)
     try:
         report = await sb.run_discovery(st, target.config(con), search["provider"],
-                                        sb.build_queries(target.config(con), cities=t["cities"], limit=search["count"]),
+                                        sb.build_queries(target.config(con), cities=search["cities"], limit=search["count"]),
                                         max_spend=search["max_spend"])
     except Exception as error:  # a failed search changes nothing in the brain
         log(con, "companies_found", "hunter", provider=search["provider"], error=f"{type(error).__name__}: {error}")
