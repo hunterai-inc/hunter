@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hunter today</title>
+<!--
+  Hunter's today card for an agent's chat (the MCP Apps standard). The message bridge (ui/initialize, the tool
+  result, size changes, tools/call and ui/open-link) and the node-by-node rendering are adapted from Sellbird's
+  sellbird/web/card.html (AGPL-3.0-only; Copyright (C) 2026 Voyage Studios LLC, doing business as Sellbird, and the
+  Sellbird contributors), at commit b9787e43dd06f75fb000b42aab8cd611fd93abb4. The look and the contents are Hunter's.
+  The card shows and links. It never approves, sends or resumes. Everything shown is set as text.
+-->
+<style>
+/*FONT*/
+:root { color-scheme: light; --bg: #ffffff; --line: #e4e4e8; --text: #16161a; --muted: #6b6b74; --accent: #3b63e6;
+  --warn: #9a6b12; --sans: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+:root[data-theme="dark"] { color-scheme: dark; --bg: #151518; --line: #26262b; --text: #ececef; --muted: #8b8b93;
+  --accent: #4f7cff; --warn: #d9a441; }
+* { box-sizing: border-box; margin: 0; }
+html, body { background: transparent; }
+body { font: 400 13px/1.45 var(--sans); color: var(--text); }
+.card { width: 100%; min-width: 0; max-width: 720px; overflow: hidden; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.hd { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.hd h1 { font-size: 14px; font-weight: 600; }
+.hd .ws { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 10px 12px; }
+.tile { min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.tile .l { color: var(--muted); font-size: 12px; }
+.tile b { display: block; font-size: 18px; line-height: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile.wait b { color: var(--warn); }
+.paused { margin: 0 12px 10px; padding: 6px 10px; border: 1px solid var(--warn); border-radius: 6px; color: var(--warn); }
+.rows { border-top: 1px solid var(--line); }
+.row { padding: 8px 12px; }
+.row + .row { border-top: 1px solid var(--line); }
+.row .t { font-weight: 600; overflow-wrap: anywhere; }
+.row .q { color: var(--muted); overflow-wrap: anywhere; }
+.tag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 11px; font-weight: 500; }
+.empty { padding: 8px 12px; color: var(--muted); }
+.ft { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.note { flex: 1 1 160px; color: var(--muted); font-size: 12px; }
+button { height: 30px; padding: 0 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent); color: #fff; font: 500 13px var(--sans); cursor: pointer; }
+button:disabled { opacity: .55; cursor: default; }
+@media (max-width: 360px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>
+</head>
+<body>
+<div class="card" id="card"><p class="empty">Loading…</p></div>
+<script>
+(function () {
+  'use strict';
+  var card = document.getElementById('card');
+  var nextId = 0, pending = {};
+
+  function send(message) { window.parent.postMessage(message, '*'); }
+  function rpc(method, params, wait) {
+    var id = ++nextId;
+    send({jsonrpc: '2.0', id: id, method: method, params: params || {}});
+    return new Promise(function (resolve) {
+      pending[id] = resolve;
+      setTimeout(function () { if (pending[id]) { delete pending[id]; resolve({timedOut: true}); } }, wait || 8000);
+    });
+  }
+  function result(r) { return r && !r.error && !r.timedOut ? (r.result || null) : null; }
+  function notify(method, params) { send({jsonrpc: '2.0', method: method, params: params || {}}); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function num(n) { return Number(n || 0).toLocaleString(); }
+
+  function theme(ctx) {
+    var t = ctx && ctx.theme;
+    if (!t && window.matchMedia) t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
+  }
+  var lastH = 0;
+  function resized() {
+    var h = Math.ceil(card.getBoundingClientRect().height);
+    if (h === lastH) return;
+    lastH = h;
+    notify('ui/notifications/size-changed', {height: h});
+  }
+
+  // The link outreach_dashboard returned: from structured content, else from the text.
+  function linkFrom(res) {
+    var s = res && !res.isError && res.structuredContent;
+    if (s && typeof s.url === 'string') return s.url;
+    try { return JSON.parse(res.content[0].text).url; } catch (e) { return null; }
+  }
+  function open(button, line) {
+    button.disabled = true;
+    line.textContent = 'Opening the dashboard…';
+    rpc('tools/call', {name: 'outreach_dashboard', arguments: {page: 'home'}}, 15000).then(function (r) {
+      var url = linkFrom(result(r));
+      if (!(url && /^http:\/\/127\.0\.0\.1:\d+\/#code=[A-Za-z0-9_-]+$/.test(url))) throw new Error('no link');
+      return rpc('ui/open-link', {url: url}, 5000).then(function (o) {
+        var ok = result(o);
+        if (!ok || ok.isError) throw new Error('not opened');
+        line.textContent = 'Opened in your browser pane.';
+      });
+    }).catch(function () {
+      line.textContent = 'Ask Claude: “open the Hunter dashboard”.';
+    }).then(function () { button.disabled = false; resized(); });
+  }
+
+  function tile(value, label, waiting) {
+    var t = el('div', 'tile' + (waiting ? ' wait' : ''));
+    t.appendChild(el('div', 'l', label));
+    t.appendChild(el('b', '', value));
+    return t;
+  }
+
+  function render(data) {
+    if (!data || typeof data !== 'object' || !data.needs_you) return;
+    clear(card);
+    var hd = el('div', 'hd');
+    hd.appendChild(el('h1', '', data.title || 'Hunter today'));
+    hd.appendChild(el('span', 'ws', data.workspace_label || ''));
+    card.appendChild(hd);
+    var n = data.needs_you;
+    var sent = data.sent_today === null || data.sent_today === undefined ? '—'
+      : num(data.sent_today) + (data.limit ? ' of ' + num(data.limit) : '');
+    var tiles = el('div', 'tiles');
+    tiles.appendChild(tile(num(n.approve), 'Emails to approve', n.approve > 0));
+    tiles.appendChild(tile(num(n.replies), 'Replies to sort', n.replies > 0));
+    tiles.appendChild(tile(sent, 'Sent today', false));
+    card.appendChild(tiles);
+    if (data.paused) card.appendChild(el('p', 'paused', 'Sending is paused: ' + data.paused));
+    if (n.setup) card.appendChild(el('p', 'empty', 'Setup still to do: ' + n.setup));
+    var rows = el('div', 'rows');
+    (data.top_leads || []).forEach(function (lead) {
+      var r = el('div', 'row');
+      var t = el('div', 't', lead.name || lead.domain || '');
+      t.appendChild(el('span', 'tag', lead.tier_label || ''));
+      r.appendChild(t);
+      if (lead.quote) r.appendChild(el('div', 'q', '“' + lead.quote + '”'));
+      rows.appendChild(r);
+    });
+    if (!rows.childNodes.length) rows.appendChild(el('p', 'empty', 'No company fits yet.'));
+    card.appendChild(rows);
+    var ft = el('div', 'ft');
+    var line = el('span', 'note', data.note || '');
+    var button = el('button', '', 'Open dashboard');
+    button.type = 'button';
+    button.addEventListener('click', function () { open(button, line); });
+    ft.appendChild(line);
+    ft.appendChild(button);
+    card.appendChild(ft);
+    resized();
+  }
+
+  window.addEventListener('message', function (e) {
+    if (e.source !== window.parent) return;
+    var m = e.data;
+    if (!m || m.jsonrpc !== '2.0') return;
+    if (m.id !== undefined && pending[m.id]) {
+      var f = pending[m.id];
+      delete pending[m.id];
+      f(m.error ? {error: m.error} : {result: m.result || {}});
+      return;
+    }
+    if (m.method === 'ui/notifications/tool-result') render((m.params || {}).structuredContent);
+    else if (m.method === 'ui/notifications/host-context-changed') theme(m.params);
+  });
+
+  theme(null);
+  rpc('ui/initialize', {
+    protocolVersion: '2026-01-26',
+    appInfo: {name: 'hunter-card', version: '1'}, clientInfo: {name: 'hunter-card', version: '1'},
+    appCapabilities: {}, capabilities: {},
+  }).then(function (res) {
+    res = result(res);
+    theme(res && res.hostContext);
+    notify('ui/notifications/initialized');
+  });
+  window.hunterRender = render;   // a host or preview without the protocol can hand data in directly
+  if (window.ResizeObserver) new ResizeObserver(resized).observe(document.body);
+})();
+</script>
+</body>
+</html>
