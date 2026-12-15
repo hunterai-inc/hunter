@@ -166,7 +166,7 @@ def _wikidata_counts(con) -> dict:
     for row in sb.rows("SELECT id FROM companies WHERE source='wikidata'"):
         found += 1
         account = checks.account_for_company(con, row["id"])
-        if account and any(p["text"] for p in checks.pages(con, account)):
+        if account and checks.pages(con, account):  # a page record counts even after its text expired
             readable += 1
             fitting += bool(current) and checks.fit(current, checks.answers(con, account, current)) == "fits"
     return {"wikidata_companies_found": found, "wikidata_companies_readable": readable,

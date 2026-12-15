@@ -80,3 +80,57 @@ async def test_the_report_counts_plans_arms_and_re_runs_every_allocation(con):
 async def test_without_a_plan_the_view_says_how_to_make_one(con):
     out = await plan.view(con)
     assert out["plan"] is None and "outreach_read_own_site" in out["next"]
+
+
+async def test_the_view_still_reads_when_the_fit_checks_changed_and_says_a_new_version_is_needed(con):
+    from hunter import checks
+
+    await approved_plan(con)
+    checks.save_set(con, [{**c, "role": "must"} for c in checks.active_set(con)["checks"]], "x", "test")
+    con.commit()
+    out = await plan.view(con)
+    assert out["split"] == "next" and any("check set changed" in s and "new plan version" in s for s in out["suggestions"])
+
+
+def _fake(counted, interested):
+    return {"sent": counted, "counted": counted, "interested": interested, "failures": counted - interested,
+            "replied": interested, "opted_out": 0, "bounced": 0, "alpha": 1 + interested,
+            "beta": 1 + counted - interested}
+
+
+async def test_no_retire_suggestion_at_99_counted_or_at_5_percent_or_more(con, monkeypatch):
+    _, v = await approved_plan(con)
+    a, b = (arm["id"] for arm in v["arms"])
+    monkeypatch.setattr(plan, "counts", lambda con, version, now=None: {a: _fake(99, 0), b: _fake(99, 12)})
+    monkeypatch.setattr(plan, "next_split", lambda con, version, now=None: {
+        "chance": {a: 0.01, b: 0.99}, "shares": {a: 0.2, b: 0.8}, "slots": {a: 2, b: 8}})
+    assert (await plan.view(con))["suggestions"] == []  # 99 counted
+    monkeypatch.setattr(plan, "counts", lambda con, version, now=None: {a: _fake(100, 5), b: _fake(100, 6)})
+    monkeypatch.setattr(plan, "next_split", lambda con, version, now=None: {
+        "chance": {a: 0.05, b: 0.95}, "shares": {a: 0.2, b: 0.8}, "slots": {a: 2, b: 8}})
+    assert (await plan.view(con))["suggestions"] == []  # exactly 5%
+
+
+def test_under_5_counted_is_insufficient_data():
+    got = {"x": _fake(4, 4), "y": _fake(4, 0)}
+    assert plan.labels(got) == {"x": "insufficient data", "y": "insufficient data"}
+
+
+async def test_the_report_counts_a_wikidata_company_as_readable_when_its_page_record_exists(con):
+    from hunter import checks
+    from hunter_outreach import find, sb
+    from conftest import fit_company
+
+    st = await sb.state()
+    ids = {}
+    for name, domain in (("Fitting Ltd", "fitting.example"), ("Bare Ltd", "bare.example")):
+        ids[domain] = await st.add_company(sb.Company(name=name, domain=domain, website=f"https://{domain}",
+                                                      source="wikidata", external_id=f"wikidata:{domain}"))
+    find.sync(con)
+    account = checks.account_for_company(con, ids["fitting.example"])
+    fit_company(con, account, "fitting.example")
+    con.execute("UPDATE source_record SET text=NULL WHERE kind='web_page'")  # its text expired
+    con.commit()
+    trial = report.trial(con)
+    assert (trial["wikidata_companies_found"], trial["wikidata_companies_readable"],
+            trial["wikidata_companies_fitting"]) == (2, 1, 1)

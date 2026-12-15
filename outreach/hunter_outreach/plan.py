@@ -585,8 +585,15 @@ def segment(version: dict, given) -> dict:
 
 def split_view(con, version: dict, allocation: dict) -> list[dict]:
     """The batch's split, arm by arm: its share and slots, with the names the owner reads."""
-    return [{"arm": a["id"], "name": arm_name(version, a), "share": allocation["shares"].get(a["id"], 0.0),
-             "slots": allocation["slots"].get(a["id"], 0)} for a in arms(con, version) if a["id"] in allocation["slots"]]
+    out = []
+    for a in arms(con, version):
+        if a["id"] not in allocation["slots"]:
+            continue
+        stopped = a["status"] != "live"  # paused after the allocation opened: no slots, and not in the shares shown
+        out.append({"arm": a["id"], "name": arm_name(version, a), "status": a["status"],
+                    "share": 0.0 if stopped else allocation["shares"].get(a["id"], 0.0),
+                    "slots": 0 if stopped else allocation["slots"].get(a["id"], 0)})
+    return out
 
 
 def as_target(version: dict, seg: dict) -> dict:
@@ -627,10 +634,16 @@ async def view(con, *, now: datetime | None = None) -> dict:
                         "sell to, save them with outreach_read_own_site, then use outreach_find_options and preview "
                         "save_plan."}
     got = counts(con, v, now)
-    is_open = open_allocation(con, create=False)
+    notes = []
+    try:
+        is_open = open_allocation(con, create=False)
+    except ValueError:  # the fit checks changed: the view is read-only, so it falls back to the next split
+        is_open = None
+        notes.append("The check set changed after this plan was approved, so no batch opens until a new plan version "
+                     "names the new check set. Preview save_plan with it.")
     split = is_open or next_split(con, v, now)
     marks, paused = labels({a["id"]: got[a["id"]] for a in live(con, v)}), pauses(con, v)
-    rows, suggestions = [], []
+    rows, suggestions = [], notes
     for a in arms(con, v):
         c, chance = got[a["id"]], split["chance"].get(a["id"])
         rows.append({"arm": a["id"], "name": arm_name(v, a), "status": a["status"], **c,

@@ -72,3 +72,27 @@ async def test_a_plan_approved_after_a_batch_was_shown_stops_its_approval(con):
     await approved_plan(con)
     with pytest.raises(ValueError, match="The plan changed after this batch was shown"):
         actions.run(con, shown["preview_id"], "test")
+
+
+async def test_the_arm_shown_for_each_email_is_the_arm_bound_into_the_preview(con):
+    await approved_plan(con)
+    ids = await drafted_under_plan(con)
+    log(con, "outreach_draft", "agent", target=f"outbox:{ids[0]}", account=0, prospect="x", step=1, angle="later",
+        sources=[])  # a later draft event without an arm: the bound arm stays the one drafted_arms gives
+    con.commit()
+    shown = batch.preview(con)
+    import json
+    bound = json.loads(con.execute("SELECT payload FROM proposal WHERE id=?", (shown["preview_id"].split("-")[0],)).fetchone()["payload"])
+    assert {i["id"]: i["arm"] for i in bound["inputs"]["items"]} == {e["id"]: e["arm"] for e in shown["emails"]}
+
+
+async def test_an_arm_paused_after_the_allocation_opened_is_shown_paused_with_no_slots_and_no_share(con):
+    _, v = await approved_plan(con)
+    await drafted_under_plan(con, n=1)
+    paused = v["arms"][0]["id"]
+    log(con, "gtm_arm_paused", "hunter", plan=v["plan"], version=v["version"], arm=paused, rule="bounces: 1 of 10",
+        sent=10, opted_out=0, bounced=1, cancelled=0)
+    con.commit()
+    shown = plan.split_view(con, plan.current(con), plan.open_allocation(con, create=False))
+    row = next(r for r in shown if r["arm"] == paused)
+    assert row["status"] == "paused" and row["slots"] == 0 and row["share"] == 0.0

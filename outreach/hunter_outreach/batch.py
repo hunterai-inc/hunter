@@ -99,6 +99,7 @@ def _describe(con, target_id, inputs):
     split = ""
     if v:
         split = " It also approves this split: " + "; ".join(
+            f"{a['name']}: paused, 0 slots" if a["status"] != "live" else
             f"{a['name']}: {a['first_emails']} first emails ({a['slots']} planned, {a['share']:.0%})"
             for a in _split(con, v, inputs, rows)) + "."
     return "outreach:batch", (
@@ -155,6 +156,7 @@ def preview(con, item_ids=None) -> dict:
     for row in con.execute("SELECT payload FROM event WHERE type='outreach_draft'"):
         payload = json.loads(row["payload"])
         reasons[payload["target"]] = payload
+    bound = {i["id"]: i.get("arm") for i in inputs["items"]}  # what is shown is what is bound
     emails = []
     for r in rows:
         who, why = people.get(r["prospect_id"], {}), reasons.get(f"outbox:{r['id']}", {})
@@ -162,9 +164,9 @@ def preview(con, item_ids=None) -> dict:
                        "person": " ".join(filter(None, [who.get("first_name"), who.get("last_name")])) or None,
                        "company": who.get("company"), "subject": r["subject"], "body": r["body"],
                        "not_before": _local(r["send_at"], zone), "angle": why.get("angle"),
-                       "sources": why.get("sources", []), "arm": why.get("arm")})
+                       "sources": why.get("sources", []), "arm": bound.get(r["id"])})
     if v and rows:
-        emails.sort(key=lambda e: (e["arm"], e["id"]))
+        emails.sort(key=lambda e: (e["arm"] or "", e["id"]))
         return {**shown, "emails": emails, "split": _split(con, v, inputs, rows)}
     return {**shown, "emails": emails}
 
