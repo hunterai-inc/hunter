@@ -281,3 +281,28 @@ def test_feedback_is_buyer_evidence_but_stays_out_of_won_versus_lost(world):
     store.log(world, "interaction_read", "t", interaction_id=obj, saved=1, refused=0)
     assert _shot(world, tallies=False) == before  # the tallies do count feedback, under "not a deal"
     assert "feedback" in analyze.BUYER_EVIDENCE and obj not in analyze.evidence(world)[0]
+
+
+def inbound_file(tmp_path):
+    lines = ["Created At,Company,Website,Work Email,First Name,Last Name,Job Title,Lead Source,Status,Employees,UTM Campaign"]
+    for i in range(16):
+        won = i < 8
+        lines.append(f"2026-09-01,Co{i},co{i}.example,p{i}@co{i}.example,P,Q,Owner,{'Demo form' if won else 'Pricing page'},"
+                     f"{'Closed won' if won else 'Closed lost'},40,")
+    path = tmp_path / "inbound-many.csv"
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def test_excluding_a_source_leaves_its_deals_out_and_excluding_none_discloses_every_source(forty, tmp_path):
+    from hunter import platforms
+
+    platforms.import_inbound(forty, inbound_file(tmp_path))
+    everything = analyze.patterns(forty)
+    assert everything["counted_by_source"]["inbound"] == 16 and "t" in everything["counted_by_source"]
+    assert any(p["dimension"] == "channel" for p in everything["patterns"])
+    left = analyze.patterns(forty, exclude_sources=("inbound",))
+    assert "inbound" not in left["counted_by_source"] and left["counted_by_source"] == {"t": 40}
+    assert not any(p["dimension"] == "channel" for p in left["patterns"])
+    assert "inbound" not in analyze.win_loss(forty, exclude_sources=("inbound",))["counted_by_source"]
+    assert analyze.win_loss(forty)["counted_by_source"]["inbound"] == 16

@@ -118,3 +118,20 @@ async def test_the_draft_context_says_who_else_contacted_the_person(con, tmp_pat
     platforms.import_outbound(con, path, "generic")
     assert drafts.context(con, account)["also_contacted"] == [
         {"tool": "another tool", "campaign": "Spring", "first_sent": "2026-10-01", "replied": False}]
+
+
+async def test_imported_won_deals_never_change_the_draft_context_s_patterns(con, tmp_path):
+    from hunter import analyze, platforms
+
+    account, _ = await prepared(con)
+    before = drafts.context(con, account)["won_patterns"]
+    lines = ["Created At,Company,Website,Work Email,First Name,Last Name,Job Title,Lead Source,Status,Employees,UTM Campaign"]
+    for i in range(16):
+        won = i < 8
+        lines.append(f"2026-09-01,Co{i},co{i}.example,p{i}@co{i}.example,P,Q,Owner,{'Demo form' if won else 'Pricing page'},"
+                     f"{'Closed won' if won else 'Closed lost'},40,")
+    path = tmp_path / "inbound-many.csv"
+    path.write_text("\n".join(lines) + "\n")
+    platforms.import_inbound(con, path)
+    assert any(p["dimension"] == "channel" for p in analyze.patterns(con)["patterns"])  # the leak, were it counted
+    assert drafts.context(con, account)["won_patterns"] == before

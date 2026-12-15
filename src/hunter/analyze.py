@@ -181,8 +181,11 @@ def counted_by_source(all_deals: list[dict]) -> dict[str, int]:
     return dict(sorted(out.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
-def from_source(all_deals: list[dict], source: str | None) -> list[dict]:
-    """Only the deals from one source, when one is named. Imported history is never mixed in silently."""
+def from_source(all_deals: list[dict], source: str | None, exclude_sources=()) -> list[dict]:
+    """Only the deals from one source, when one is named, and never those from an excluded source. Imported
+    history is never mixed in silently."""
+    if exclude_sources:
+        all_deals = [d for d in all_deals if d["source"] not in set(exclude_sources)]
     if not source:
         return all_deals
     known = sorted({d["source"] for d in all_deals})
@@ -200,9 +203,10 @@ def describe(p: dict, positive: str = "won") -> str:
     )
 
 
-def win_loss(con, dimension: str | None = None, min_n: int = MIN_N, goal: str = "won", source: str | None = None) -> dict:
+def win_loss(con, dimension: str | None = None, min_n: int = MIN_N, goal: str = "won", source: str | None = None,
+             exclude_sources=()) -> dict:
     """Counts for a goal, overall or grouped by one dimension. 'won' counts deals where the goal happened."""
-    all_deals = from_source(deals(con, goal), source)
+    all_deals = from_source(deals(con, goal), source, exclude_sources)
     result = _overall(all_deals, goal)
     result["dimensions"] = sorted({k for d in all_deals for k in d["dims"]})
     if not dimension:
@@ -228,9 +232,9 @@ def win_loss(con, dimension: str | None = None, min_n: int = MIN_N, goal: str = 
     return result
 
 
-def patterns(con, min_n: int = MIN_N, goal: str = "won", source: str | None = None) -> dict:
+def patterns(con, min_n: int = MIN_N, goal: str = "won", source: str | None = None, exclude_sources=()) -> dict:
     """Every value that separates deals where the goal happened from deals where it did not."""
-    all_deals = from_source(deals(con, goal), source)
+    all_deals = from_source(deals(con, goal), source, exclude_sources)
     spec = GOALS[goal]
     result = _overall(all_deals, goal)
     result.update(tested=0, patterns=[], no_clear_difference=0, insufficient=[], one_sided=[], skipped=[])
