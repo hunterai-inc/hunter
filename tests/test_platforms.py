@@ -285,8 +285,14 @@ def test_a_file_with_a_row_per_step_and_one_with_a_row_per_person_give_the_same_
 def test_the_same_row_twice_in_one_file_is_merged_and_counted(con, tmp_path):
     doubled = tmp_path / "twice.csv"
     lines = (FIXTURES / "instantly.csv").read_text().splitlines()
-    doubled.write_text("\n".join([*lines, lines[2]]) + "\n")
+    later = lines[2].replace("Interested,1,0,0,0,", "Interested,1,0,0,1,")
+    assert later != lines[2]
+    doubled.write_text("\n".join([*lines, later]) + "\n")
     assert platforms.import_outbound(con, doubled)["merged_rows"] == 1
+    key = "instantly:spring_clinics:ben@northwind.example"
+    assert con.execute("SELECT COUNT(*) FROM source_record WHERE source_id LIKE 'spring_clinics:ben@northwind.example:%'").fetchone()[0] == 1
+    assert con.execute("SELECT COUNT(*) FROM object WHERE key=?", (key,)).fetchone()[0] == 1
+    assert deals(con, "instantly")[key]["meeting"] == "yes"
 
 
 def test_a_person_hunter_emailed_and_found_in_an_import_is_one_contact_with_two_deals(con):
@@ -612,3 +618,34 @@ def test_the_import_tool_takes_layout_and_outcomes():
     assert {"layout", "outcomes"} <= set(params)
     doc = " ".join(mcp_server.hunter_import.__doc__.split())
     assert "kind outbound" in doc and "kind inbound" in doc and "Opens are never read" in doc
+
+
+def test_reply_text_opens_and_clicks_are_never_stored(con, tmp_path):
+    text = (FIXTURES / "generic-outbound.csv").read_text().splitlines()
+    rows = [text[0] + ",Reply Text"] + [line + ",SECRETREPLY" for line in text[1:]]
+    rows[1] = rows[1].replace(",3,0,met at a fair", ",7771,8881,met at a fair")
+    path = tmp_path / "g.csv"
+    path.write_text("\n".join(rows) + "\n")
+    platforms.import_outbound(con, path, "generic")
+    stored = " ".join(r[0] for r in con.execute("SELECT payload FROM source_record"))
+    assert "SECRETREPLY" not in stored and "7771" not in stored and "8881" not in stored
+    assert "met at a fair" in stored  # an unknown column may stay
+    assert platforms.import_outbound(con, path, "generic")["new_or_changed"] == 0
+
+
+def test_a_bounce_seen_in_any_import_stays_a_stop_after_a_corrected_file(con, tmp_path):
+    platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    assert platforms.blocked(con)["dev@cedar.example"]["reason"] == "bounced"
+    fixed = tmp_path / "instantly.csv"
+    fixed.write_text((FIXTURES / "instantly.csv").read_text().replace("Spring clinics,1,A,2026-03-02,0,Bounced,0,1,", "Spring clinics,1,A,2026-03-02,0,Contacted,0,0,"))
+    out = platforms.import_outbound(con, fixed)
+    assert out["bounced"] == 0 and out["new_or_changed"] == 1
+    assert platforms.blocked(con)["dev@cedar.example"]["reason"] == "bounced"
+
+
+def test_an_existing_contact_keeps_hunter_s_name(con):
+    from hunter import ingest
+
+    ingest.import_rows(con, "contact", [{"_id": "k", "name": "Benjamin B", "email": "ben@northwind.example"}], "sellbird")
+    platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    assert con.execute("SELECT name FROM object WHERE type='contact' AND key='ben@northwind.example'").fetchone()[0] == "Benjamin B"

@@ -236,7 +236,9 @@ def read_outbound(cols: dict, raw: dict) -> dict:
     unsubscribe is never a reply, and interested and meeting count only for someone who replied. A status Hunter
     cannot read makes the row unreadable: it is stored and counted, and only its explicit bounce or unsubscribe is used.
     """
-    get = lambda field: _cell(cols, raw, field)
+    def get(field):
+        return _cell(cols, raw, field)
+
     unread: list[list[str]] = []
     step = re.search(r"\d+", get("step") or "")
     sent_text = get("sent_date") or ""
@@ -353,7 +355,7 @@ def _person(con, source: str, src_id: int, email: str, reads: list[dict]) -> tup
     account = ingest.resolve_account(con, src_id, source, _latest(reads, "company") or None, domain, props=account_props)
     name = " ".join(filter(None, [_latest(reads, "first_name"), _latest(reads, "last_name")]))
     known = con.execute("SELECT name FROM object WHERE type='contact' AND key=?", (email,)).fetchone()
-    contact = ingest.upsert_object(con, "contact", email, name or (known["name"] if known else email),
+    contact = ingest.upsert_object(con, "contact", email, (known["name"] if known and known["name"] != email else None) or name or email,
                                    {"email": email, "title": _latest(reads, "title")}, src_id)
     if account:
         ingest.add_link(con, "contact_account", contact, account, src_id)
@@ -436,11 +438,14 @@ def import_outbound(con, path: str | Path, layout: str | None = None) -> dict:
     people: dict[tuple, list[dict]] = {}
     for (campaign, email, _), (_, row) in merged.items():
         people.setdefault((campaign, email), []).append(row)
+    # Replies are counted, not read, and opens and clicks are not used: those columns are never stored.
+    unused = {i["column"] for i in cols["ignored"] if i["reason"] in (OPENS, CLICKS, *NOT_READ.values())}
     with ingest.all_or_nothing(con):
         changed = set()
         for (campaign, email, step), (raw, row) in merged.items():
+            kept = {k: v for k, v in raw.items() if k not in unused}
             _, new = ingest.put_source(con, name, "outbound", f"{campaign}:{email}:{'' if step is None else step}",
-                                       {"layout": name, "row": raw, "read": row}, source_ts=row["sent_date"])
+                                       {"layout": name, "row": kept, "read": row}, source_ts=row["sent_date"])
             if new:
                 counts["new_or_changed"] += 1
                 changed.add((campaign, email))
@@ -630,21 +635,26 @@ def _stops(con, source: str, reads: list[dict]) -> int:
                            (email,)).fetchone():
             log(con, "do_not_contact_added", "hunter", value=email, kind="address", source=source, reason="opted_out")
             added += 1
+    for email in sorted({r["email"] for r in reads if r["bounced"]}):  # a bounce stays a stop until the owner clears it
+        if not con.execute("SELECT 1 FROM event WHERE type='address_bounced' AND json_extract(payload, '$.value')=?",
+                           (email,)).fetchone():
+            log(con, "address_bounced", "hunter", value=email, kind="address", source=source)
     return added
 
 
 def blocked(con) -> dict[str, dict]:
     """Addresses other tools' exports stopped: {address: {"reason": "opted_out" or "bounced", "source": tool}}.
 
-    An opt-out comes from a do_not_contact_added event; a bounce from a stored row. An opt-out wins over a bounce.
+    An opt-out comes from a do_not_contact_added event; a bounce from an address_bounced event, logged the first
+    time any import shows it. Neither lifts when a later import no longer shows it. An opt-out wins over a bounce.
     """
     out: dict[str, dict] = {}
     for r in con.execute("SELECT payload FROM event WHERE type='do_not_contact_added' ORDER BY id"):
         p = json.loads(r["payload"])
         out.setdefault(p["value"], {"reason": "opted_out", "source": p["source"]})
-    for r in con.execute("SELECT source, payload FROM source_record WHERE kind='outbound' AND "
-                         "json_extract(payload, '$.read.bounced') ORDER BY id"):
-        out.setdefault(json.loads(r["payload"])["read"]["email"], {"reason": "bounced", "source": r["source"]})
+    for r in con.execute("SELECT payload FROM event WHERE type='address_bounced' ORDER BY id"):
+        p = json.loads(r["payload"])
+        out.setdefault(p["value"], {"reason": "bounced", "source": p["source"]})
     return out
 
 
