@@ -79,8 +79,9 @@ SYNONYMS = {
 }
 FEEDBACK_IDS = {"ticket id", "response id", "review id"}
 COMMENT_HEADERS = {"comment", "comments", "feedback", "response", "answer", "review"}
-# Columns only a deal export has. "Created" and the like are left out: a survey's submission date can be called that.
-DEAL_SIGNALS = {h for f in ("amount", "owner", "create_date", "close_date") for h in SYNONYMS["deal"][f]} - set(SYNONYMS["feedback"]["date"])
+# Strong deal signals: an amount, a stage or a close date. Owner, rep, value and a created date are weak: tickets,
+# surveys and lead lists have them too, so they never make a file deals on their own.
+DEAL_SIGNALS = {h for f in ("amount", "close_date") for h in SYNONYMS["deal"][f]} - {"value"}
 CRM_SIGNALS = {"first name", "firstname", "last name", "lastname", "account name", "industry", "number of employees",
                "annual revenue", "lead source", "lead status"}
 DATE_FORMATS = ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%m/%d/%Y", "%d/%m/%Y", "%m/%d/%y", "%b %d, %Y")
@@ -426,7 +427,8 @@ def detect_kind(headers: list[str], named=()) -> str | None:
     lowered = {h.strip().lower() for h in headers if h}
     has = lambda kind, field: bool(lowered & set(SYNONYMS[kind][field])) or field in named
     # A ticket export's Status column is not a deal stage, so only the other stage names rule feedback out.
-    # An amount, owner, create date or close date column says deals, unless the file has a ticket or response id.
+    # An amount or close date column says deals, unless the file has a ticket or response id. Owner, rep, value and
+    # create date are weak signals and never count here.
     deal_only = (has("deal", "close_date") or bool(lowered & (set(SYNONYMS["deal"]["stage"]) - {"status"}))
                  or bool(lowered & DEAL_SIGNALS and not lowered & FEEDBACK_IDS))
     # A lead or account export with a Rating and a Description is not feedback: people or account columns and no feedback id.
@@ -1577,11 +1579,15 @@ UNKNOWN_CSV = ("Could not tell what it holds. Import it alone with kind set to d
 MAX_RECORDS = 200
 
 
-def import_path(con, path: str | Path, kind: str | None = None, product: str | None = None, columns: dict | None = None) -> dict:
+def import_path(con, path: str | Path, kind: str | None = None, product: str | None = None, columns: dict | None = None,
+                layout: str | None = None, outcomes: dict | None = None) -> dict:
     """Import one CSV, a folder of CSV exports and conversation files, a Slack export, or product docs (kind product_doc).
 
-    columns names the header for each of Hunter's names in one CSV, and wins over the synonyms.
+    columns names the header for each of Hunter's names in one CSV, and wins over the synonyms. Another outbound
+    tool's export is recognised by its headers, or read with kind outbound (and layout); a file of inbound leads is
+    read with kind inbound (and outcomes). See platforms.py.
     """
+    from . import platforms  # here, not at the top: platforms imports this module
     refuse_in_demo(con)
     path = Path(path).expanduser()
     if not path.exists():
@@ -1596,6 +1602,8 @@ def import_path(con, path: str | Path, kind: str | None = None, product: str | N
             raise ValueError(NOT_SLACK_ZIP)
         slack = import_slack_export(con, path)
         return {"imported": [], "not_imported": slack.pop("not_imported"), "conversations": None, "slack": slack}
+    if kind in platforms.KINDS or layout or outcomes or (not kind and not columns and platforms.claims(path)):
+        return platforms.import_path(con, path, kind, layout, outcomes)
     if path.is_file():
         if path.suffix.lower() != ".csv":
             raise ValueError("Give a .csv export, or a folder holding exports and conversation files.")
@@ -1606,8 +1614,11 @@ def import_path(con, path: str | Path, kind: str | None = None, product: str | N
         return {"imported": [import_csv(con, path, kind, columns=columns)], "not_imported": [], "conversations": None}
     if columns:
         raise ValueError("Give columns with one CSV file, not a folder.")
-    found, not_imported = [], []
+    found, not_imported, later = [], [], []
     for file in sorted(p for p in path.rglob("*.csv") if not any(part.startswith(".") for part in p.relative_to(path).parts)):
+        if platforms.claims(file):  # another tool's export: read after the CRM's files, so its companies match theirs
+            later.append(file)
+            continue
         headers = csv_headers(file)
         detected = detect_kind(headers)
         if detected:
@@ -1615,6 +1626,11 @@ def import_path(con, path: str | Path, kind: str | None = None, product: str | N
         else:
             not_imported.append({"file": file.name, "reason": UNKNOWN_CSV, "headers": headers})
     imported = [import_csv(con, file, detected) for _, file, detected in sorted(found)]
+    for file in later:
+        try:
+            imported.append(platforms.import_outbound(con, file))
+        except ValueError as error:  # two layouts match: that file waits for the owner to name its tool
+            not_imported.append({"file": file.name, "reason": str(error)})
     has_text = any(p.suffix.lower() in (".md", ".txt") for p in path.rglob("*") if p.is_file() or p.is_symlink())
     conversations = import_conversations(con, path) if has_text else None
     if conversations:

@@ -538,3 +538,77 @@ def test_a_lead_whose_company_already_has_a_crm_deal_is_flagged_as_maybe_counted
     northwind = con.execute("SELECT COUNT(*) FROM link WHERE type='deal_account' AND to_id="
                             "(SELECT id FROM object WHERE type='account' AND key='northwind.example')").fetchone()[0]
     assert northwind == 2  # not merged: one deal in two sources is two deals
+
+# --- through hunter_import --------------------------------------------------------------
+
+
+def test_hunter_import_recognises_a_tool_s_export_on_its_own_and_names_the_layout(con, tmp_path):
+    from hunter import ingest
+
+    out = ingest.import_path(con, FIXTURES / "instantly.csv")
+    assert out["imported"][0]["layout"] == "instantly" and out["imported"][0]["kind"] == "outbound"
+    generic = ingest.import_path(con, FIXTURES / "generic-outbound.csv", "outbound")
+    assert generic["imported"][0]["layout"] == "generic"
+    inbound = ingest.import_path(con, FIXTURES / "inbound.csv", "inbound", outcomes={"pending review": "nothing decided"})
+    assert inbound["imported"][0]["leads"] == 8 and inbound["imported"][0]["unreadable"] == {}
+
+
+def test_without_a_kind_a_file_no_layout_recognises_is_read_as_today(con):
+    from hunter import ingest
+
+    out = ingest.import_path(con, FIXTURES / "generic-outbound.csv")
+    assert out["imported"][0]["kind"] != "outbound"
+
+
+def test_a_folder_holding_a_crm_export_and_two_tools_exports_reads_each_one(con, tmp_path):
+    from hunter import ingest
+
+    folder = tmp_path / "exports"
+    folder.mkdir()
+    write_csv(folder / "deals.csv", DEALS)
+    for name in ("instantly.csv", "smartlead.csv"):
+        (folder / name).write_bytes((FIXTURES / name).read_bytes())
+    write_csv(folder / "both.csv", [{"Email": "a@b.example", "Lead Status": "sent", "Campaign": "c",
+                                     "lead_category": "", "campaign_name": "c"}])
+    out = ingest.import_path(con, folder)
+    assert [(i["file"], i["kind"]) for i in out["imported"]] == [("deals.csv", "deal"), ("instantly.csv", "outbound"),
+                                                                  ("smartlead.csv", "outbound")]
+    assert out["not_imported"][0]["file"] == "both.csv" and "two layouts" in out["not_imported"][0]["reason"]
+
+
+@pytest.mark.parametrize("kwargs, message", [
+    ({"kind": "deal", "layout": "instantly"}, "go with kind outbound or inbound"),
+    ({"kind": "outbound", "outcomes": {"x": "won"}}, "outcomes go with kind inbound"),
+    ({"kind": "inbound", "layout": "instantly"}, "layout goes with kind outbound"),
+])
+def test_layout_and_outcomes_go_with_their_own_kind(con, kwargs, message):
+    from hunter import ingest
+
+    with pytest.raises(ValueError, match=message):
+        ingest.import_path(con, FIXTURES / "instantly.csv", **kwargs)
+
+
+def test_kind_outbound_needs_one_csv_file(con):
+    from hunter import ingest
+
+    with pytest.raises(ValueError, match="Give one .csv file with kind outbound or inbound"):
+        ingest.import_path(con, FIXTURES, "outbound")
+
+
+def test_the_demo_refuses_every_import_of_another_tool_s_results(con):
+    from hunter import ingest
+
+    ingest.import_rows(con, "account", [{"_id": "s1", "name": "Sample Co"}], "sample")
+    with pytest.raises(ValueError, match="The demo is on"):
+        ingest.import_path(con, FIXTURES / "instantly.csv")
+
+
+def test_the_import_tool_takes_layout_and_outcomes():
+    import inspect
+
+    from hunter import mcp_server
+
+    params = inspect.signature(mcp_server.hunter_import).parameters
+    assert {"layout", "outcomes"} <= set(params)
+    doc = " ".join(mcp_server.hunter_import.__doc__.split())
+    assert "kind outbound" in doc and "kind inbound" in doc and "Opens are never read" in doc

@@ -694,3 +694,24 @@ def contacted(con) -> dict[str, list[dict]]:
             out.setdefault(h["email"], []).append({"tool": TOOL_NAMES[h["source"]], "campaign": h["campaign"],
                                                    "first_sent": h["first_sent"], "replied": h["replied"]})
     return out
+
+
+def import_path(con, path: str | Path, kind: str | None = None, layout: str | None = None,
+                outcomes: dict | None = None) -> dict:
+    """One CSV of another tool's results (kind outbound, or recognised by its headers) or of inbound leads (kind
+    inbound), in the shape ingest.import_path returns."""
+    path = Path(path)
+    if kind not in (None, *KINDS):
+        raise ValueError("layout and outcomes go with kind outbound or inbound.")
+    if not path.is_file() or path.suffix.lower() != ".csv":
+        raise ValueError("Give one .csv file with kind outbound or inbound. In a folder, other tools' exports are "
+                         "recognised by their columns.")
+    if kind == "inbound" or (kind is None and outcomes):
+        if layout:
+            raise ValueError("layout goes with kind outbound. Inbound leads have one layout, Hunter's own.")
+        result = import_inbound(con, path, outcomes)
+    else:
+        if outcomes:
+            raise ValueError("outcomes go with kind inbound.")
+        result = import_outbound(con, path, layout)
+    return {"imported": [result], "not_imported": [], "conversations": None}

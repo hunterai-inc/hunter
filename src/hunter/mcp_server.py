@@ -72,17 +72,24 @@ def hunter_ontology() -> dict:
 
 
 @tool
-def hunter_import(path: str, kind: str = "", product: str = "", columns: dict | None = None) -> dict:
+def hunter_import(path: str, kind: str = "", product: str = "", columns: dict | None = None, layout: str = "",
+                  outcomes: dict | None = None) -> dict:
     """Import a CSV export; a folder of CSV exports and conversation files (.md, .txt); a Slack export (its .zip or
-    folder, after set_slack_channels); or the company's own product docs.
+    folder, after set_slack_channels); the company's own product docs; another outbound tool's results; or inbound leads.
 
     Safe to repeat: unchanged rows are skipped. Set kind to deal, account, contact or feedback only when a single
     CSV cannot be recognised on its own, or to product_doc for .md, .txt and .html docs, with product naming what
     they are about. columns maps Hunter's names to one CSV's headers when they cannot be told, for example
     {"score": "How likely are you to recommend us?", "text": "Why?"}.
+
+    kind outbound reads an export of past campaigns from another tool (Instantly, Smartlead, lemlist, Apollo or HubSpot
+    sequences are recognised by their columns; layout names the tool when two match, or generic). kind inbound reads
+    form fills, demo requests and signups; outcomes maps values Hunter could not read onto booked a meeting, nothing
+    decided, no meeting, won or lost, for example {"pending review": "nothing decided"}. The result names the layout
+    used and every column it did not read. Opens are never read.
     """
     with closing(store.connect()) as con:
-        return ingest.import_path(con, path, kind or None, product or None, columns or None)
+        return ingest.import_path(con, path, kind or None, product or None, columns or None, layout or None, outcomes or None)
 
 
 @tool

@@ -292,3 +292,21 @@ def test_a_link_in_a_transcript_folder_to_a_file_outside_it_is_refused_and_liste
     stored = " ".join(r["text"] or "" for r in con.execute("SELECT text FROM source_record"))
     assert "OUTSIDE-SENTINEL-77aa" not in stored
     assert "b.md" not in " ".join(r["payload"] for r in con.execute("SELECT payload FROM event"))
+
+
+@pytest.mark.parametrize("headers, expected", [
+    (["Comment", "Score", "Created Date"], "feedback"),
+    (["Subject", "Description", "Owner", "Created at"], "feedback"),
+    (["Title", "Description", "Rep", "Rating"], "feedback"),
+    (["Email", "Rating", "Comment", "Owner"], "feedback"),
+    (["Title", "Status", "Description", "Amount"], "deal"),
+    (["Title", "Description", "Value", "Rating", "Comment"], "feedback"),
+    (["Name", "Status", "Description", "Deal Amount"], "deal"),
+])
+def test_owner_created_date_rep_and_value_alone_never_make_a_file_deals(headers, expected):
+    assert ingest.detect_kind(headers) == expected
+
+
+def test_a_lead_export_with_a_rating_and_description_is_not_feedback_and_weak_words_do_not_make_it_deals():
+    assert ingest.detect_kind(["First Name", "Last Name", "Company", "Rating", "Description", "Owner"]) != "feedback"
+    assert ingest.detect_kind(["Subject", "Description", "Owner", "Created at"]) != "contact"
