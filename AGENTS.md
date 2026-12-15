@@ -1,6 +1,6 @@
 # Hunter: instructions for coding agents
 
-Hunter is the open-source Palantir for revenue: a local model of a company's accounts,
+Hunter is the open-source Revenue Engine: a local Revenue Ontology of a company's accounts,
 deals and conversations that an agent queries over MCP. Read `README.md` first, then
 `docs/superpowers/specs/2026-12-13-hunter-v1-design.md` for the design.
 

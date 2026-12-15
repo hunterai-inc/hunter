@@ -65,7 +65,7 @@ def _mcp(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="hunter", description="The open-source Palantir for revenue.")
+    parser = argparse.ArgumentParser(prog="hunter", description="The open-source Revenue Engine.")
     parser.add_argument("--workspace", help="which workspace under HUNTER_HOME to use (default: default)")
     commands = parser.add_subparsers(dest="command", required=True)
     try_ = commands.add_parser("try", help="build an invented sample company and open its win/loss report")
