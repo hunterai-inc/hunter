@@ -49,12 +49,16 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 ## Not built
 
 - The dashboard for the hunt (plan 2).
-- Outreach O2: learning that changes the next batch from the reply records.
+- Outreach O2: learning that changes the next batch from the reply records, so the GTM plan
+  adapts to your results.
 - Outreach O3: drafted answers to replies, and booking meetings.
 - Outreach O4: Outlook, SMTP and other mailboxes.
 - Starting the sender at login on Windows and Linux.
 - Live read-only connections to a CRM, Gmail, a calendar or Stripe.
 - A next-step suggestion for each open deal.
+- Predictions checked against your own history.
+- Slack, product docs and customer feedback as sources.
+- Working with outbound tools other than Sellbird.
 - Writing anything back to a CRM.
 - Shared team workspaces.
 - Matching one deal across two sources. A deal that is in both your CRM and Sellbird is
