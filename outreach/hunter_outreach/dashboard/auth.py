@@ -13,7 +13,9 @@ browser, and any DNS name pointed at 127.0.0.1 can reach the port. So every requ
 2. Browser provenance: a request carrying Origin must come from exactly this origin, and Sec-Fetch-Site must be
    same-origin or none. A top-level navigation to / is the one exception: the shell carries no data. No CORS
    header is ever sent, so another site's preflight always fails.
-3. Public: only GET or HEAD of /, /static/* and /api/instance skip the token.
+3. Public: only GET or HEAD of /, /static/* and /api/instance skip the token. /api/instance answers a caller's
+   nonce with HMAC-SHA256(owner token, nonce), so Hunter's own process can tell this dashboard from another program
+   that took the port before it sends the owner token anywhere.
 4. A sign-in code is swapped for a pane session at POST /api/pane/redeem, with a JSON body and no token.
 5. Bearer token: everything else needs Authorization: Bearer <token>, compared in constant time. Either the owner
    token (principal "owner"; read from its 0600 file by Hunter's own outreach process, which uses it only to mint
@@ -39,6 +41,7 @@ import time
 from pathlib import Path
 
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43,128}")
+NONCE_RE = re.compile(r"[0-9a-f]{32,128}")
 _PORT_RE = re.compile(r":[0-9]{1,5}")
 CODE_SECONDS = 120
 SESSION_SECONDS = 12 * 3600
@@ -175,6 +178,12 @@ class TokenStore:
             return self._token
 
 
+def instance_proof(token: str, nonce: str) -> str:
+    """HMAC-SHA256(owner token, nonce), hex: only a holder of the owner token can make it, and it reveals nothing of
+    the token."""
+    return hmac.new(token.encode("ascii"), nonce.encode("ascii"), hashlib.sha256).hexdigest()
+
+
 # ── Request checks ──
 
 
@@ -270,6 +279,12 @@ class PaneSessions:
             code = secrets.token_urlsafe(32)
             self._codes[_digest(code)] = now + CODE_SECONDS
             return code
+
+    def refusing(self) -> bool:
+        """True while too many redeems failed this minute, so every redeem is refused until the minute passes."""
+        with self._lock:
+            self._sweep(self._clock())
+            return len(self._failures) >= MAX_FAILED_REDEEMS
 
     def redeem(self, code) -> str | None:
         """A session token for a good code, once. None for a used, expired or unknown code, and for every attempt

@@ -1,12 +1,15 @@
 """Starting, finding and stopping Hunter's dashboard: one per workspace, on 127.0.0.1 only.
 
 The address file <workspace>/outreach/dashboard.json (0600) names the port, the process and a random instance id.
-A caller trusts an address only when the dashboard there answers /api/instance with that id, so the owner token is
-never sent to another program that took the port.
+The instance id is no secret: any local program can read it from a running dashboard and answer with it later from
+the same port. So a caller trusts an address only when the dashboard there answers a fresh random nonce with
+HMAC-SHA256(owner token, nonce) and the id the file names (is_ours). Only then is the owner token sent there, or the
+process signalled.
 """
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import re
@@ -93,15 +96,42 @@ def _client(timeout: float, transport=None) -> httpx.Client:
     return httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False, transport=transport)
 
 
-def instance_at(url: str, timeout: float = 1.0) -> str | None:
-    """The instance id the dashboard at `url` answers with, or None when nothing (or something else) answers."""
+def is_ours(url: str, instance: str, *, timeout: float = 1.0, transport=None) -> bool:
+    """True only when the dashboard at `url` answers with `instance` and proves it holds this workspace's owner token.
+    Nothing answering, another program, a wrong id or a wrong proof all mean no. The token itself is never sent."""
     try:
-        with _client(timeout) as client:
-            answer = client.get(url + auth.INSTANCE_PATH)
+        token = auth.load_or_create_token(token_file())
+    except auth.TokenError:
+        return False
+    nonce = secrets.token_hex(16)
+    try:
+        with _client(timeout, transport) as client:
+            answer = client.get(url + auth.INSTANCE_PATH, params={"nonce": nonce})
         got = answer.json() if answer.status_code == 200 else None
-        return str(got["instance"]) if isinstance(got, dict) and got.get("instance") else None
     except (httpx.HTTPError, ValueError):
-        return None
+        return False
+    if not isinstance(got, dict) or str(got.get("instance") or "") != str(instance):
+        return False
+    proof = got.get("proof")
+    return isinstance(proof, str) and hmac.compare_digest(proof.encode("utf-8", "replace"),
+                                                          auth.instance_proof(token, nonce).encode("ascii"))
+
+
+def forget_address(instance: str) -> None:
+    """Remove the address file, only while it still names this dashboard: a newer one may have replaced it."""
+    mine = read_address()
+    if mine and mine["instance"] == instance:
+        address_file().unlink(missing_ok=True)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # it runs, as another user
+    return True
 
 
 def _can_bind(port: int) -> bool:
@@ -136,16 +166,17 @@ def spawn(port: int) -> int:
     return child.pid
 
 
-def ensure(*, start=spawn, probe=instance_at, sleep=time.sleep, clock=time.monotonic, ports=PORTS) -> dict:
-    """This workspace's running dashboard: the one the address file names when it answers as itself, else a new one."""
+def ensure(*, start=spawn, probe=is_ours, sleep=time.sleep, clock=time.monotonic, ports=PORTS) -> dict:
+    """This workspace's running dashboard: the one the address file names when it proves it is ours, else a new one,
+    on the first free port (a port another program holds is skipped)."""
     found = read_address()
-    if found and probe(found["url"]) == found["instance"]:
+    if found and probe(found["url"], found["instance"]):
         return found
     pid = start(free_port(ports))
     deadline = clock() + WAIT_SECONDS
     while clock() < deadline:
         found = read_address()
-        if found and found["pid"] == pid and probe(found["url"]) == found["instance"]:
+        if found and found["pid"] == pid and probe(found["url"], found["instance"]):
             return found
         sleep(0.2)
     raise ValueError(f"Hunter's dashboard did not start within {WAIT_SECONDS:.0f} seconds. What it printed is in "
@@ -153,7 +184,11 @@ def ensure(*, start=spawn, probe=instance_at, sleep=time.sleep, clock=time.monot
 
 
 def mint(address: dict, *, transport=None) -> str:
-    """A one-use sign-in code from the dashboard at `address`, asked for with the owner token."""
+    """A one-use sign-in code from the dashboard at `address`, asked for with the owner token, which is sent only
+    after the dashboard there proved it holds the token already."""
+    if not is_ours(address["url"], address["instance"], transport=transport):
+        raise ValueError(f"The program at {address['url']} is not Hunter's dashboard, so Hunter did not ask it for a "
+                         "sign-in link. Ask again: Hunter will start its own dashboard on another port.")
     token = auth.load_or_create_token(token_file())
     try:
         with _client(5.0, transport) as client:
@@ -175,13 +210,22 @@ def link(address: dict, code: str, name: str = "home") -> str:
     return out + (f"&page={quote(where, safe='/')}" if where != "home" else "")
 
 
-def stop(*, probe=instance_at, kill=os.kill) -> bool:
-    """Stop this workspace's dashboard, only when the address file's dashboard answers as itself."""
+def stop(*, probe=is_ours, kill=os.kill, alive=_alive) -> bool:
+    """Stop this workspace's dashboard. Only a process whose dashboard proved it is ours is signalled. An address file
+    whose process is gone is removed."""
     found = read_address()
-    if not found or probe(found["url"]) != found["instance"]:
+    if not found:
         return False
-    kill(found["pid"], signal.SIGTERM)
-    address_file().unlink(missing_ok=True)
+    if not probe(found["url"], found["instance"]):
+        if not alive(found["pid"]):
+            forget_address(found["instance"])
+        return False
+    try:
+        kill(found["pid"], signal.SIGTERM)
+    except ProcessLookupError:  # it exited between its answer and the signal
+        forget_address(found["instance"])
+        return False
+    forget_address(found["instance"])
     return True
 
 
@@ -195,13 +239,20 @@ def serve(port: int) -> None:
         raise ValueError("The port is a whole number from 1024 to 65535.")
     auth.load_or_create_token(token_file())  # made before the address is published, so a caller can mint at once
     instance = secrets.token_hex(16)
+    server: list = []  # the uvicorn server, once made
+
+    def stop_serving() -> None:
+        # Not a SIGTERM to ourselves: uvicorn re-raises a signal it caught once it has shut down, which would end the
+        # process before anything after server.run() ran.
+        server[0].should_exit = True
+
+    served = create_app(token_path=token_file(), instance=instance, stop=stop_serving,
+                        on_exit=lambda: forget_address(instance))
+    config = uvicorn.Config(served, host=HOST, port=int(port), log_level="warning", access_log=False,
+                            proxy_headers=False, server_header=False, lifespan="on")
+    server.append(uvicorn.Server(config))
     write_address(port, instance)
-    served = create_app(token_path=token_file(), instance=instance,
-                        stop=lambda: os.kill(os.getpid(), signal.SIGTERM))
     try:
-        uvicorn.run(served, host=HOST, port=int(port), log_level="warning", access_log=False, proxy_headers=False,
-                    server_header=False, lifespan="on")
+        server[0].run()
     finally:
-        mine = read_address()
-        if mine and mine["instance"] == instance:
-            address_file().unlink(missing_ok=True)
+        forget_address(instance)  # the app's shutdown removed it already, unless it never started

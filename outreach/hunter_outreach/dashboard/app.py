@@ -22,6 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
+from .. import registry
 from . import api, auth
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -64,7 +65,8 @@ async def watch(idle: Idle, stop, *, limit: float = IDLE_SECONDS, every: float =
 
 
 class Touch:
-    """ASGI wrapper: every HTTP request counts as activity."""
+    """ASGI wrapper inside the Guard: every HTTP request the Guard let in counts as activity. A refused one does not,
+    so a page in another tab cannot keep the dashboard awake."""
 
     def __init__(self, app, idle: Idle):
         self.app, self.idle = app, idle
@@ -75,14 +77,20 @@ class Touch:
         await self.app(scope, receive, send)
 
 
+class TooLarge(ValueError):
+    """A request body over MAX_BODY: refused with 413 before the rest of it is read."""
+
+
 def answer(fn):
-    """A route's errors as sentences: a ValueError (raised on purpose, for the owner) is 400, an ordinary failure 500.
-    A dict becomes JSON."""
+    """A route's errors as sentences: a ValueError (raised on purpose, for the owner) is 400, a body too large 413, an
+    ordinary failure 500. A dict becomes JSON."""
 
     @functools.wraps(fn)
     async def endpoint(request: Request) -> Response:
         try:
             out = await fn(request)
+        except TooLarge as error:
+            return Json({"error": "too_large", "message": str(error)}, 413)
         except ValueError as error:
             return Json({"error": "refused", "message": str(error)}, 400)
         except ORDINARY as error:
@@ -94,10 +102,21 @@ def answer(fn):
 
 
 async def body(request: Request) -> dict:
-    """The request's JSON object, or {} when it has no body."""
-    raw = await request.body()
-    if len(raw) > MAX_BODY:
-        raise ValueError("That request is too large.")
+    """The request's JSON object, or {} when it has no body. A body over MAX_BODY is refused on its Content-Length
+    before any of it is read, and, without one, as soon as the bytes read pass the cap."""
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        if not declared.strip().isdigit():
+            raise ValueError("The request's Content-Length is not a number.")
+        if int(declared) > MAX_BODY:
+            raise TooLarge("That request is too large.")
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_BODY:
+            raise TooLarge("That request is too large.")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
     if not raw.strip():
         return {}
     try:
@@ -227,10 +246,16 @@ API_ROUTES: list[Route] = [
 
 
 def create_app(*, token_path: Path, instance: str, panes: auth.PaneSessions | None = None, idle: Idle | None = None,
-               stop=None):
-    """The whole dashboard as one ASGI app: Touch(Guard(Starlette)). `stop` is called after two idle hours."""
+               stop=None, on_exit=None):
+    """The whole dashboard as one ASGI app: Guard(Touch(Starlette)). `stop` is called after two idle hours;
+    `on_exit` when the app shuts down, however it was stopped (run.serve removes the address file there)."""
+    # This process never imports the MCP server, which registers outreach's actions and hooks for chat. Without this,
+    # approve_emails, save_outreach_settings and resume_outreach would be unknown here. register() only updates two
+    # dicts, so a second call changes nothing.
+    registry.register()
     panes = panes or auth.PaneSessions()
     idle = idle or Idle()
+    tokens = auth.TokenStore(token_path)
 
     async def index(request: Request) -> Response:
         return FileResponse(WEB / "index.html", media_type=TYPES[".html"])
@@ -242,10 +267,23 @@ def create_app(*, token_path: Path, instance: str, panes: auth.PaneSessions | No
         return FileResponse(file, media_type=TYPES[file.suffix])
 
     async def which(request: Request) -> Response:
-        return Json({"instance": instance})
+        """The instance id; with ?nonce=<hex>, also the proof that this dashboard holds the owner token."""
+        nonce = request.query_params.get("nonce")
+        if nonce is None:
+            return Json({"instance": instance})
+        if not auth.NONCE_RE.fullmatch(nonce):
+            return Json({"error": "bad_nonce", "message": "The nonce is 32 to 128 lower-case hex digits."}, 400)
+        try:
+            token = tokens.get()
+        except auth.TokenError as error:
+            return Json({"error": "token_unavailable", "message": str(error)}, 503)
+        return Json({"instance": instance, "proof": auth.instance_proof(token, nonce)})
 
     @answer
     async def redeem(request: Request):
+        if panes.refusing():
+            return Json({"error": "too_many_tries",
+                         "message": "Too many tries. Wait a minute and ask Claude for a new link."}, 429)
         token = panes.redeem((await body(request)).get("code"))
         if not token:
             return Json({"error": "bad_code", "message": "This sign-in link was used already or has expired. Ask "
@@ -271,9 +309,11 @@ def create_app(*, token_path: Path, instance: str, panes: auth.PaneSessions | No
         finally:
             if task:
                 task.cancel()
+            if on_exit:
+                on_exit()
 
     routes = [Route("/", index, methods=["GET"]), Route("/static/{path:path}", static, methods=["GET"]),
               Route(auth.INSTANCE_PATH, which, methods=["GET"]), Route(auth.REDEEM_PATH, redeem, methods=["POST"]),
               Route(auth.CODE_PATH, code, methods=["POST"]), *API_ROUTES]
     inner = Starlette(routes=routes, lifespan=lifespan)
-    return Touch(auth.Guard(inner, auth.TokenStore(token_path), panes), idle)
+    return auth.Guard(Touch(inner, idle), tokens, panes)

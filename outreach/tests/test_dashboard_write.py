@@ -57,7 +57,8 @@ async def test_need_signals_are_saved_through_the_same_preview_as_chat(con, dash
 
     shown = await preview(dash, "save_needs", NEEDS)
     assert shown["action"] == "save_needs"
-    await dash.post("/api/run", json={"preview_id": shown["preview_id"], "action": "save_needs"})
+    ran = await dash.post("/api/run", json={"preview_id": shown["preview_id"], "action": "save_needs"})
+    assert ran.status_code == 200, ran.text
     saved = needs.active_set(con)
     assert [s["slug"] for s in saved["signals"]] == ["voicemail_language", "phone_only_booking", "answering_service"]
     assert actor_of(con, "save_needs") == "owner-dashboard"
@@ -145,3 +146,40 @@ async def test_chat_runs_still_record_chat_as_the_actor(con):
     shown = actions.preview(con, "save_outreach_settings", 0, SETTINGS)
     await mcp_server.outreach_run(shown["preview_id"])
     assert actor_of(con, "save_outreach_settings") == "chat"
+
+
+def test_the_dashboard_process_knows_the_four_actions_and_the_outreach_hooks(tmp_path):
+    """The dashboard is served by its own process, which never imports the MCP server: making the app must register
+    outreach's actions and after-the-yes steps there too. Checked in a fresh interpreter, as `--port` starts it."""
+    import os
+    import subprocess
+    import sys
+
+    script = (
+        "from pathlib import Path\n"
+        "import sys\n"
+        "from hunter_outreach.dashboard import app, api\n"
+        "from hunter_outreach import registry\n"
+        "from hunter import actions\n"
+        "app.create_app(token_path=Path(sys.argv[1]), instance='x')\n"
+        "app.create_app(token_path=Path(sys.argv[1]), instance='y')  # twice is harmless\n"
+        "missing = [a for a in api.ALLOWED if a not in actions.ACTIONS]\n"
+        "hooks = {'approve_emails', 'resume_outreach'} - set(registry.HOOKS)\n"
+        "assert not missing and not hooks, (missing, sorted(hooks))\n"
+        "print('registered')\n"
+    )
+    env = {k: v for k, v in os.environ.items() if k not in ("HUNTER_WORKSPACE",)}
+    env.update(HUNTER_HOME=str(tmp_path / "home"), NO_PROXY="*", HTTPS_PROXY="", HTTP_PROXY="")
+    done = subprocess.run([sys.executable, "-c", script, str(tmp_path / "token")], env=env, capture_output=True,
+                          text=True, timeout=60, cwd=tmp_path)
+    assert done.returncode == 0 and done.stdout.strip() == "registered", done.stderr[-2000:]
+
+
+async def test_a_run_is_refused_while_the_sender_sends_from_another_workspace(con, dash):
+    shown = await preview(dash, "save_outreach_settings", SETTINGS)  # made before the demo started sending
+    login.record("elsewhere")
+    r = await dash.post("/api/run", json={"preview_id": shown["preview_id"], "action": "save_outreach_settings"})
+    assert r.status_code == 400 and "'elsewhere' workspace" in r.json()["message"]
+    pending = con.execute("SELECT status FROM proposal WHERE kind='action_preview' ORDER BY id DESC").fetchone()[0]
+    assert pending == "pending"
+    assert con.execute("SELECT COUNT(*) FROM event WHERE type='outreach_settings'").fetchone()[0] == 0
