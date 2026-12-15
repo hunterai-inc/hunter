@@ -1134,3 +1134,178 @@ def tier_and_label(fitted: Fitted, bt: dict) -> tuple[str, str, list[str]]:
             notes.append(f"{tier}: too few resolved predictions to check.")
         return tier, "backtested" if interval and interval[0] > 0 else "estimate", notes
     return (tier, "base rate", notes) if tier == "T0" else ("none", "insufficient data", notes)
+
+
+# --- the two tools -------------------------------------------------------------------------------
+
+QUESTION = {"deal": "estimated chance of being won", "prospect": "estimated chance of replying interested"}
+ESTIMATE_WORDS = "An estimated chance from this company's own history. It is not a forecast."
+SNAPSHOT_NOTE = "Fields marked record_snapshot have no date. Hunter treats them as known when the {kind} opened."
+
+
+def _check(kind: str, as_of: str) -> str:
+    if kind not in KINDS:
+        raise ValueError("kind must be deal or prospect.")
+    if not str(as_of or "").strip():
+        return today()
+    try:
+        day = date.fromisoformat(str(as_of).strip()).isoformat()
+    except ValueError:
+        raise ValueError("as_of must be a past date written YYYY-MM-DD.") from None
+    if day > today():
+        raise ValueError("as_of must be a past date written YYYY-MM-DD.")
+    return day
+
+
+def fingerprint(units: list[Unit], kind: str, as_of: str, origins: list[str], excluded: set[str]) -> str:
+    """SHA-256 of the method, the origins and every unit's dated data: the same data gives the same fingerprint."""
+    body = [METHOD, kind, as_of, origins, sorted(excluded), [
+        [u.id, u.outcome, u.start, u.decided_at, sorted(json.dumps([f.name, f.value, f.known_at, f.kind]) for f in u.features)]
+        for u in sorted(units, key=lambda u: u.id)]]
+    return hashlib.sha256(json.dumps(body, default=str).encode()).hexdigest()
+
+
+def stored_backtest(con, units: list[Unit], kind: str, as_of: str, excluded: set[str]) -> tuple[dict, int]:
+    """The latest stored backtest for exactly this data, or a new one, run and stored as a backtest event."""
+    fp = fingerprint(units, kind, as_of, origins_for(units, as_of), excluded)
+    row = con.execute("SELECT id, payload FROM event WHERE type='backtest' AND json_extract(payload, '$.fingerprint')=?"
+                      " ORDER BY id DESC LIMIT 1", (fp,)).fetchone()
+    if row:
+        return json.loads(row["payload"]), row["id"]
+    result = {**backtest_units(units, kind, as_of, excluded), "fingerprint": fp}
+    log(con, "backtest", "hunter", **result)
+    con.commit()
+    return result, con.execute("SELECT MAX(id) FROM event WHERE type='backtest'").fetchone()[0]
+
+
+def _features_used(fitted: Fitted, row: dict, names: list[str]) -> list[dict]:
+    return [{"name": n, "value": row.get(n, UNKNOWN), "known_from": fitted.known_from.get(n, "record_snapshot")} for n in names]
+
+
+def _one(fitted: Fitted, unit: Unit, preds: dict, tier: str, label: str, kind: str) -> dict:
+    """One open unit's estimate, in numbers and in words, with the counts behind it."""
+    segment = preds.get("segment")
+    why = {"T0": "T0: " + (fitted.notes[-1] if fitted.notes else "the overall rate.")}
+    used = tier
+    if tier == "T1" and segment and segment["of"] is None:
+        used, label = "T0", "base rate"
+        why["T0"] = (f"T0: no {segment['dimension']} is recorded for this {kind}, so Hunter gives your overall rate."
+                     if segment["value"] == UNKNOWN else
+                     f"T0: its {segment['dimension']} group has fewer than {MIN_SEGMENT} decided {kind}s, so Hunter "
+                     "gives your overall rate.")
+    why["T1"] = f"T1: {segment['dimension'] if segment else ''} predicted past {kind}s better than the overall rate."
+    if fitted.model:
+        why["T2"] = (f"T2: ridge logistic regression on {len(fitted.model.fields)} fields "
+                     f"({', '.join(fitted.model.fields)}), fitted on {fitted.model.decided} decided {kind}s.")
+    p, lo, hi = preds[used]
+    names = fitted.model.fields if used == "T2" else [segment["dimension"]] if used == "T1" else []
+    return {"id": unit.id, "name": unit.name, "estimate": round(p, 3), "interval": [round(lo, 3), round(hi, 3)],
+            "shown": shown(p, lo, hi, approximate=used == "T2"), "tier": used, "tier_name": TIER_NAMES[used],
+            "label": label if used != "T0" else "base rate",
+            "segment": segment if segment and segment["of"] is not None else None, "why_this_tier": why[used],
+            "features": _features_used(fitted, preds.get("row", {}), names)}
+
+
+def _summary(bt: dict, event_id: int, tier: str) -> dict:
+    keep = ("brier", "brier_interval", "log_loss", "log_loss_interval", "skill", "skill_interval", "verdict", "resolved")
+    return {"origins": len(bt["origins"]), "scored_units": bt["scored_units"], "resolved": bt["resolved"],
+            "unresolved": bt["unresolved"], "undated": bt["undated"],
+            "tiers": {t: {k: v for k, v in e.items() if k in keep} for t, e in bt["tiers"].items()},
+            "calibration": bt["tiers"].get(tier, {}).get("calibration"), "notes": bt["notes"], "stored_as_event": event_id}
+
+
+def _start(con, kind: str, as_of: str) -> tuple[list[Unit], dict, dict | None]:
+    """Units as of a day, and a finished result when there is nothing to estimate from."""
+    found, info = units(con, kind, as_of)
+    empty = None
+    if kind == "deal" and not con.execute("SELECT 1 FROM object WHERE type='deal' AND COALESCE(json_extract(props,"
+                                          " '$.outcome'), 'open') != 'none' LIMIT 1").fetchone():
+        empty = {"said": "No deals are loaded.", "next": query.status(con)["next"]}
+    if kind == "prospect" and not con.execute("SELECT 1 FROM event WHERE type='outreach_sent' LIMIT 1").fetchone():
+        empty = {"said": "No outreach has been sent from Hunter yet, so there is nothing to estimate from."}
+    if empty:
+        empty = {"kind": kind, "as_of": as_of, "question": QUESTION[kind], "label": "insufficient data", **empty,
+                 "words": ESTIMATE_WORDS}
+    return found, info, empty
+
+
+def _decided(found: list[Unit], kind: str) -> dict:
+    yes_word, no_word = WORDS[kind]
+    decided = [u for u in found if u.outcome is not None]
+    k = sum(u.outcome for u in decided)
+    return {"yes": k, "no": len(decided) - k, "total": len(decided), "yes_word": yes_word, "no_word": no_word}
+
+
+def predict(con, kind: str = "deal", ids: list[str] | None = None, as_of: str = "", limit: int = 50, offset: int = 0) -> dict:
+    """The estimated chance for each open deal or prospect, with its interval, tier, label and counts."""
+    as_of = _check(kind, as_of)
+    found, info, empty = _start(con, kind, as_of)
+    if empty:
+        return empty
+    yes_word, no_word = WORDS[kind]
+    excluded, guard_notes = guard(found, kind)
+    names = {e["dimension"] for e in excluded}
+    bt, event_id = stored_backtest(con, found, kind, as_of, names)
+    by_id = {u.id: u for u in found}
+    wanted = [str(i).strip() for i in ids or [] if str(i).strip()]
+    for i in wanted:
+        if i not in by_id:
+            raise ValueError(f"No {kind} has id {i}.")
+    already = [{"id": u.id, "name": u.name, "outcome": yes_word if u.outcome else no_word,
+                "said": f"Already decided: {yes_word if u.outcome else no_word}"
+                        + (f" on {u.decided_at}." if u.decided_at else ".")}
+               for u in (by_id[i] for i in wanted) if u.outcome is not None]
+    targets = [by_id[i] for i in wanted if by_id[i].outcome is None] if wanted else [u for u in found if u.outcome is None]
+    train = [u for u in found if u.outcome is not None]
+    fitted, preds = estimate(train, targets, next_day(as_of), kind, names)
+    tier, label, tier_notes = tier_and_label(fitted, bt)
+    decided = _decided(found, kind)
+    result: dict = {
+        "kind": kind, "as_of": as_of, "question": QUESTION[kind], "decided": decided,
+        "open": sum(u.outcome is None for u in found), "tier_allowed": fitted.allowed, "tier_used": tier, "label": label,
+        "excluded": excluded, "skipped": fitted.skipped, "notes": guard_notes + fitted.notes + tier_notes,
+        "left_out": info, "already_decided": already, "words": ESTIMATE_WORDS,
+    }
+    if tier == "none":
+        result["said"] = (f"Not enough data yet. {decided['total']} {kind}s have a decided answer: {decided['yes']} "
+                          f"{yes_word} and {decided['no']} {no_word}. Hunter needs {MIN_DECIDED} decided before it gives "
+                          "an estimated chance.")
+        if info.get("waiting"):
+            result["said"] += (f" {info['waiting']} more were emailed too recently to count as no reply, so their answer "
+                               "is still open.")
+        result["estimates"] = []
+        result["backtest"] = _summary(bt, event_id, tier)
+        return result
+    p, lo, hi = fitted.base
+    result["base_rate"] = {"estimate": round(p, 3), "interval": [round(lo, 3), round(hi, 3)], "yes": fitted.yes,
+                           "of": fitted.decided, "shown": shown(p, lo, hi)}
+    if fitted.segments:
+        seg = fitted.segments
+        result["segment_field"] = {"dimension": seg.dimension, "alpha": round(seg.alpha, 3), "beta": round(seg.beta, 3),
+                                   "segments": len(seg.counts), "decided": sum(n for _, n in seg.counts.values()),
+                                   "yes": sum(k for k, _ in seg.counts.values())}
+    if fitted.model:
+        result["model"] = {"fields": fitted.model.fields, "columns": len(fitted.model.columns),
+                           "penalty": fitted.model.lam, "decided": fitted.model.decided}
+    rows = sorted((_one(fitted, u, pr, tier, label, kind) for u, pr in preds), key=lambda e: (-e["estimate"], e["id"]))
+    result["total"] = len(rows)
+    result["estimates"] = rows[max(offset, 0):max(offset, 0) + max(limit, 1)]
+    if not targets and not wanted:
+        result["said"] = f"No open {kind}s to estimate."
+    if any(f["known_from"] == "record_snapshot" for e in result["estimates"] for f in e["features"]):
+        result["snapshot_note"] = SNAPSHOT_NOTE.format(kind=kind)
+    result["backtest"] = _summary(bt, event_id, tier)
+    return result
+
+
+def backtest(con, kind: str = "deal", as_of: str = "") -> dict:
+    """The full replay of the history: every tier's scores with intervals, per origin, and the calibration table."""
+    as_of = _check(kind, as_of)
+    found, info, empty = _start(con, kind, as_of)
+    if empty:
+        return empty
+    excluded, guard_notes = guard(found, kind)
+    bt, event_id = stored_backtest(con, found, kind, as_of, {e["dimension"] for e in excluded})
+    return {**{k: v for k, v in bt.items() if k != "fingerprint"}, "question": QUESTION[kind],
+            "decided": _decided(found, kind), "excluded": excluded, "notes": guard_notes + bt["notes"], "left_out": info,
+            "stored_as_event": event_id, "words": ESTIMATE_WORDS}

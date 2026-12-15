@@ -554,3 +554,180 @@ def test_a_deal_closed_before_it_was_created_is_never_scored():
     found.append(predict.Unit("odd", "Odd deal", "2025-06-01", "2025-03-01", 1))
     bt = predict.backtest_units(found, "deal", as_of)
     assert bt["undated"] >= 1 and bt["resolved"] == predict.backtest_units(found[:-1], "deal", as_of)["resolved"]
+
+
+# --- the two tools -------------------------------------------------------------------------------
+
+AS_OF = "2026-01-01"
+WILL = re.compile(r"\bwill\b|going to close|going to reply", re.I)
+
+
+def crm(con, decided=60, open_=6, seed=1, extra=None):
+    """A company's deals over 20 months: logistics wins more. extra(i, won) adds fields to decided deal i."""
+    rng = random.Random(seed)
+    rows = []
+    for i in range(decided + open_):
+        industry = rng.choice(INDUSTRIES)
+        created = date(2024, 1, 1) + timedelta(days=rng.randrange(600))
+        row = deal(i, "Proposal", created.isoformat(), industry=industry)
+        if i < decided:
+            won = rng.random() < (0.6 if industry == "logistics" else 0.2)
+            row.update(stage="Closed Won" if won else "Closed Lost",
+                       close_date=(created + timedelta(days=rng.randrange(10, 60))).isoformat(), **(extra(i, won) if extra else {}))
+        rows.append(row)
+    add_deals(con, rows)
+    return con
+
+
+def strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield str(k)
+            yield from strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from strings(v)
+
+
+def test_every_open_deal_gets_an_estimate_with_its_counts(con):
+    result = predict.predict(crm(con), "deal", as_of=AS_OF)
+    assert result["open"] == 6 and result["total"] == 6 and len(result["estimates"]) == 6
+    assert result["decided"]["total"] == 60 and result["tier_allowed"] in ("T0", "T1")
+    for e in result["estimates"]:
+        assert e["shown"].startswith("estimated chance") and e["label"] in ("estimate", "backtested", "base rate")
+        assert e["tier"] in ("T0", "T1") and len(e["interval"]) == 2
+    assert [e["estimate"] for e in result["estimates"]] == sorted((e["estimate"] for e in result["estimates"]), reverse=True)
+    assert result["base_rate"]["of"] == 60 and result["backtest"]["stored_as_event"]
+
+
+def test_the_demo_company_gets_estimates_and_its_lost_reason_is_excluded(con, tmp_path):
+    from hunter import sample
+
+    sample.generate(tmp_path / "s")
+    sample.load(con, tmp_path / "s")
+    result = predict.predict(con, "deal", as_of="2026-12-15", limit=500)
+    assert len(result["estimates"]) == result["open"] > 0
+    assert "lost_reason" in {e["dimension"] for e in result["excluded"]}
+    assert all(e["tier"] and e["label"] and e["interval"] for e in result["estimates"])
+
+
+def test_a_second_call_reuses_the_stored_backtest_until_the_data_changes(con):
+    crm(con)
+    first = predict.predict(con, "deal", as_of=AS_OF)["backtest"]["stored_as_event"]
+    assert predict.predict(con, "deal", as_of=AS_OF)["backtest"]["stored_as_event"] == first
+    assert predict.backtest(con, "deal", as_of=AS_OF)["stored_as_event"] == first
+    add_deals(con, [deal(500, "Closed Won", "2025-03-01", "2025-04-01", industry="retail")])
+    assert predict.predict(con, "deal", as_of=AS_OF)["backtest"]["stored_as_event"] > first
+
+
+def test_a_backtest_event_holds_counts_and_no_names_or_quotes(con, tmp_path):
+    crm(con)
+    add_call(con, tmp_path, "Deal 1", "2025-01-15", OBJECTION)
+    predict.backtest(con, "deal", as_of=AS_OF)
+    payload = con.execute("SELECT payload FROM event WHERE type='backtest'").fetchone()["payload"]
+    assert "Deal " not in payload and "@" not in payload and "complex" not in payload and "logistics" not in payload
+
+
+def test_a_planted_leak_changes_no_estimate():
+    plain, leaky = store.connect("plain"), store.connect("leaky")
+    crm(plain)
+    crm(leaky, extra=lambda i, won: {"final_value": "1" if won else "0"})  # equal to the outcome, filled in only at close
+    a, b = predict.predict(plain, "deal", as_of=AS_OF), predict.predict(leaky, "deal", as_of=AS_OF)
+    assert "final_value" in {e["dimension"] for e in b["excluded"]}
+    assert [(e["id"], e["estimate"]) for e in a["estimates"]] == [(e["id"], e["estimate"]) for e in b["estimates"]]
+    assert a["backtest"]["tiers"] == b["backtest"]["tiers"]
+    plain.close(), leaky.close()
+
+
+def test_a_conversation_after_the_as_of_day_changes_no_estimate(con, tmp_path):
+    crm(con)
+    before = predict.predict(con, "deal", as_of=AS_OF)
+    open_deal = before["estimates"][0]["name"]
+    add_call(con, tmp_path, open_deal, "2026-01-05", OBJECTION)
+    after = predict.predict(con, "deal", as_of=AS_OF)
+    assert [(e["id"], e["estimate"]) for e in before["estimates"]] == [(e["id"], e["estimate"]) for e in after["estimates"]]
+
+
+def test_a_deal_with_no_value_in_the_segment_field_gets_the_base_rate(con):
+    crm(con)
+    add_deals(con, [deal(900, "Proposal", "2025-10-01")])  # no industry
+    result = predict.predict(con, "deal", as_of=AS_OF, limit=100)
+    lone = next(e for e in result["estimates"] if e["name"] == "Deal 900")
+    assert result["tier_used"] == "T1" and result["segment_field"]["dimension"] == "industry"
+    assert lone["tier"] == "T0" and lone["label"] == "base rate" and "no industry is recorded" in lone["why_this_tier"]
+    assert lone["estimate"] == result["base_rate"]["estimate"]
+
+
+def test_errors_are_one_plain_sentence(con):
+    with pytest.raises(ValueError, match="kind must be deal or prospect."):
+        predict.predict(con, "lead")
+    with pytest.raises(ValueError, match="as_of must be a past date written YYYY-MM-DD."):
+        predict.predict(con, "deal", as_of="yesterday")
+    with pytest.raises(ValueError, match="as_of must be a past date written YYYY-MM-DD."):
+        predict.predict(con, "deal", as_of="2999-01-01")
+    empty = predict.predict(con, "deal")
+    assert empty["label"] == "insufficient data" and empty["said"] == "No deals are loaded." and "hunter_import" in empty["next"]
+    assert predict.predict(con, "prospect")["said"].startswith("No outreach has been sent from Hunter yet")
+    crm(con)
+    with pytest.raises(ValueError, match="No deal has id 999999."):
+        predict.predict(con, "deal", ids=["999999"], as_of=AS_OF)
+
+
+def test_an_id_already_decided_comes_back_with_its_outcome(con):
+    crm(con)
+    decided = next(u for u in predict.deal_units(con, AS_OF)[0] if u.outcome is not None)
+    result = predict.predict(con, "deal", ids=[decided.id], as_of=AS_OF)
+    word = "won" if decided.outcome else "lost"
+    assert result["already_decided"] == [{"id": decided.id, "name": decided.name, "outcome": word,
+                                          "said": f"Already decided: {word} on {decided.decided_at}."}]
+    assert result["estimates"] == []
+
+
+def test_no_open_deals_still_gives_the_counts_and_the_backtest(con):
+    crm(con, open_=0)
+    result = predict.predict(con, "deal", as_of=AS_OF)
+    assert result["said"] == "No open deals to estimate." and result["decided"]["total"] == 60 and "backtest" in result
+
+
+def test_too_few_decided_prospects_is_not_enough_data(outreach):
+    result = predict.predict(outreach, "prospect", as_of="2026-03-31")
+    assert result["label"] == "insufficient data" and result["said"].startswith("Not enough data yet. 4 prospects")
+    assert "1 more were emailed too recently" in result["said"]
+
+
+def test_no_tool_result_says_will(con, tmp_path, outreach):
+    from hunter import sample
+
+    results = [predict.predict(outreach, "prospect", as_of="2026-03-31"), predict.backtest(outreach, "prospect", as_of="2026-03-31")]
+    results.append(predict.predict(con, "deal"))
+    crm(con)
+    add_deals(con, [deal(900, "Proposal", "2025-10-01")])
+    decided = next(u.id for u in predict.deal_units(con, AS_OF)[0] if u.outcome is not None)
+    results += [predict.predict(con, "deal", as_of=AS_OF, limit=100), predict.backtest(con, "deal", as_of=AS_OF),
+                predict.predict(con, "deal", ids=[decided], as_of=AS_OF)]
+    sample.generate(tmp_path / "s")
+    demo = store.connect("demo-words")
+    sample.load(demo, tmp_path / "s")
+    results += [predict.predict(demo, "deal", as_of="2026-12-15", limit=500), predict.backtest(demo, "deal", as_of="2026-12-15")]
+    for kind, as_of in (("lead", ""), ("deal", "2999-01-01"), ("deal", "soon")):
+        with pytest.raises(ValueError) as error:
+            predict.predict(con, kind, as_of=as_of)
+        results.append({"error": str(error.value)})
+    demo.close()
+    for result in results:
+        for text in strings(result):
+            assert not WILL.search(text), text
+    for result in results:
+        for e in result.get("estimates", []):
+            assert e["label"] and e["shown"].startswith("estimated chance")
+        if not result.get("estimates") and "error" not in result and "origins" not in result:
+            assert result["label"] in ("insufficient data", "base rate", "estimate", "backtested")
+
+
+def test_ids_may_carry_spaces(con):
+    crm(con)
+    open_id = next(u.id for u in predict.deal_units(con, AS_OF)[0] if u.outcome is None)
+    result = predict.predict(con, "deal", ids=[f" {open_id} "], as_of=AS_OF)
+    assert [e["id"] for e in result["estimates"]] == [open_id]
