@@ -45,8 +45,8 @@ Execution acts on it.
 
 | Layer | | What happens | More |
 |---|---|---|---|
-| Revenue Ontology | **Plug in what you have** | CSV exports, call and email transcripts, records from a connector you already added to Claude, or Sellbird on the same computer. Importing the same file twice changes nothing. | [Connecting your data](docs/connecting-your-data.md) |
-| Revenue Ontology | **Read the conversations** | Claude reads each call or thread and records what the buyer said: objections, buying reasons, pains, competitors, decision criteria and buyer roles. Hunter refuses any fact whose quote is not in the source, word for word. | [Facts and quotes](docs/facts-and-quotes.md) |
+| Revenue Ontology | **Plug in what you have** | CSV exports, call and email transcripts, the Slack channels you name (never direct messages), your product docs, customer feedback, records from a connector you already added to Claude, or Sellbird on the same computer. Importing the same file twice changes nothing. | [Connecting your data](docs/connecting-your-data.md) |
+| Revenue Ontology | **Read the conversations** | Claude reads each call, email thread, Slack thread and piece of feedback and records what the buyer said: objections, buying reasons, pains, competitors, decision criteria, buyer roles, buying signals and feature requests, and the seller's moves the buyer responded to. Hunter refuses any fact whose quote is not in the source, word for word. Your product docs are kept apart and never count as what a buyer said. | [Facts and quotes](docs/facts-and-quotes.md) |
 | Intelligence | **Count what separates won from lost** | Hunter compares closed deals with Fisher's exact test, corrects for the number of comparisons it made, and labels each pattern strong, preliminary, no clear difference or insufficient data. | [Patterns and statistics](docs/patterns-and-statistics.md) |
 | Intelligence | **Answer in chat** | "Why are we losing deals?" gets counts with their denominators and the quotes behind them. Three goals: who buys, who books a meeting, who replies. | [Tools](docs/tools.md) |
 | Intelligence | **Write the report** | One HTML page and a text file with the same numbers, saved on your computer. | [The report](docs/how-it-works.md#the-report) |
@@ -126,6 +126,7 @@ Set up Hunter with the exports in the Sales exports folder on my Desktop.
 |---|---|---|
 | Export files (CSV) and call or email transcripts | Tell Claude where they are | Large exports. 20,000 deals imported in about 2 seconds and were analysed in under 1 second on a laptop; nothing larger has been measured. |
 | A connector you already added to Claude, such as HubSpot | Claude pulls the records and passes them to Hunter. The brain holds no keys. | Hundreds of records |
+| Slack, product docs and customer feedback | You name the Slack channels first. Then Claude imports the export, the docs folder or the feedback file, or passes records from your Slack or help desk connector | What buyers say outside calls and email, and what you sell. See [Slack](docs/connecting-your-data.md#slack) |
 | [Sellbird](https://github.com/ethanplusai/sellbird) on the same computer | Hunter reads Sellbird's database, read-only | Everything Sellbird has done |
 
 HubSpot and Salesforce column names are recognised. Other columns are kept and become
@@ -166,16 +167,16 @@ Claude talks to the brain through twenty-three tools.
 
 | Tool | What it does |
 |---|---|
-| `hunter_import` | Imports a CSV export (deals, accounts, contacts or feedback), a folder of exports and conversation files, a Slack export or product docs. Safe to repeat. |
-| `hunter_add_records` | Takes records Claude pulled from a connector, at most 200 per call. |
+| `hunter_import` | Imports a CSV export, a folder of exports and conversation files, a Slack export, product docs or a feedback file. Safe to repeat. |
+| `hunter_add_records` | Takes records Claude pulled from a connector (a CRM, Slack, a help desk) or doc text it read, at most 200 per call. |
 | `hunter_connect_sellbird` | Reads Sellbird's companies, people, replies and signals. Read-only. |
 
 ### Read conversations
 
 | Tool | What it does |
 |---|---|
-| `hunter_next_conversation` | Hands Claude the next unread conversation, the fact types and the vocabulary already in use. |
-| `hunter_record_facts` | Stores what the buyer said. A fact whose quote is not in the text is refused. |
+| `hunter_next_conversation` | Hands Claude the next unread conversation, Slack thread or piece of feedback, the fact types and the vocabulary already in use. Never a product doc. |
+| `hunter_record_facts` | Stores what the buyer said. A fact whose quote is not in the text is refused, and in Slack a buyer fact must quote a buyer's own message. |
 | `hunter_review_fact` | Marks one fact confirmed or rejected when you say it is right or wrong. |
 
 ### Ask
@@ -356,7 +357,6 @@ invented. Full output: [bench/predict/RESULTS.md](bench/predict/RESULTS.md).
 - Writing anything back to a CRM.
 - Drafted answers to replies, booking meetings, and mailboxes other than Gmail. See
   [Roadmap](docs/roadmap.md).
-- Slack, product docs and customer feedback as sources.
 - Working with outbound tools other than Sellbird.
 - Shared team workspaces.
 - Matching one deal across two sources. A deal that is in both your CRM and Sellbird is
@@ -376,8 +376,8 @@ The full list, including what has never been tried: [Roadmap](docs/roadmap.md).
 | Guide | What's in it |
 |---|---|
 | [How Hunter works](docs/how-it-works.md) | Who does what, the four data layers, the report, the demo, and what is in the repository |
-| [Connecting your data](docs/connecting-your-data.md) | Export files, transcripts and connector records; every column name Hunter recognises |
-| [Facts and quotes](docs/facts-and-quotes.md) | The six fact types, the quote check, the vocabulary, and correcting a fact |
+| [Connecting your data](docs/connecting-your-data.md) | Export files, transcripts, Slack, product docs, feedback and connector records; every column name Hunter recognises |
+| [Facts and quotes](docs/facts-and-quotes.md) | The nine fact types, the quote check, the Slack rule, and correcting a fact |
 | [Patterns and statistics](docs/patterns-and-statistics.md) | What is compared, the test, the four labels, and how to read a result |
 | [Estimated chances](docs/prediction.md) | What the estimates answer, the three tiers, the guard, the replay, and how to read a label |
 | [Outreach](docs/outreach.md) | Finding, fit checks, drafts, approval, the sender and its six checks, Gmail, and connecting an existing Sellbird |
