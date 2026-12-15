@@ -184,7 +184,7 @@ def sequence_text(layout: str, v: dict, leads: list[dict], day: str) -> str:
     the text approved for it; the generic layout writes each lead's steps out."""
     days = dict(zip(v["sequence"]["steps"], v["sequence"]["days"]))
     tool = NAMES[layout]
-    lines = [f"Hunter plan {v['plan']}.{v['version']}: {len(leads)} leads for {tool}, exported {day}.", ""]
+    lines = [f"Hunter plan {v['plan']}.{v['version']}: {len(leads)} lead{'' if len(leads) == 1 else 's'} for {tool}, exported {day}.", ""]
     if layout != "generic":
         lines += ["Make one campaign with three email steps. In each step put only the two variables shown, so every",
                   "lead gets the subject and text approved for them. Each text already ends with your postal address",
@@ -292,7 +292,7 @@ def bind(con, inputs: dict) -> tuple[dict, list[dict], list[dict], dict]:
 def _sentence(bound: dict, names: dict[str, Path]) -> str:
     n, tool = len(bound["leads"]), TOOL[bound["layout"]]
     where = "Hunter's generic layout" if bound["layout"] == "generic" else f"{tool}'s upload layout"
-    return (f"This writes {n} leads from plan {bound['plan_id']} version {bound['version']} in {where} to "
+    return (f"This writes {n} lead{'' if n == 1 else 's'} from plan {bound['plan_id']} version {bound['version']} in {where} to "
             f"{bound['folder']}: {names['csv'].name}, {names['sequence'].name}, which shows how to set up the three "
             f"steps, and {names['do_not_contact'].name}, your do-not-contact list for {tool}'s own blocklist. Then it "
             f"cancels their {3 * n} drafts in Hunter's own outbox, so Hunter's sender never sends them. Hunter sends "

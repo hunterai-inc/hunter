@@ -30,7 +30,7 @@ TOO_LONG = "Hunter could not finish checking this company in time"
 CANNOT_READ = "couldn't read the website"
 CANNOT_CHECK = "Hunter could not check this company"
 NO_ANSWER = "Claude found no answer on the website"
-FIXED = {NO_TEXT, TOO_LONG, "quote not found on page", "no usable answer"}
+FIXED = {NO_TEXT, TOO_LONG, checks.QUOTE_NOT_FOUND, checks.QUOTE_TOO_SHORT, checks.PAGE_NOT_SAVED, "no usable answer"}
 
 
 def bucket(reason: str) -> str:

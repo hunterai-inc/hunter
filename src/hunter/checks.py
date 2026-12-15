@@ -267,6 +267,20 @@ def _answer(got: dict | None, slug: str) -> str:
     return ((got or {}).get(slug) or {}).get("answer") or "unclear"
 
 
+QUOTE_NOT_FOUND = "quote not found on page"
+QUOTE_TOO_SHORT = f"quote too short (minimum {facts.MIN_QUOTE} characters)"
+PAGE_NOT_SAVED = "page not saved for this company"
+
+
+def _refusal(problem: str) -> str:
+    """facts.record_check's refusal as one of a few fixed reasons, so the agent fixes the right thing."""
+    if problem.startswith("The quote must be at least"):
+        return QUOTE_TOO_SHORT
+    if problem.startswith("That page was not saved"):
+        return PAGE_NOT_SAVED
+    return QUOTE_NOT_FOUND
+
+
 def record_answers(con, account_id: int, answers: list[dict], actor: str) -> dict[str, dict]:
     """Store one full reading of a company against the active check set, and commit.
 
@@ -291,10 +305,11 @@ def record_answers(con, account_id: int, answers: list[dict], actor: str) -> dic
             reason = "no usable answer"
         elif answer == "unclear":
             reason = " ".join(str(item.get("reason") or "not enough on the website").split())[:200]
-        elif _url_key(url) not in by_url or facts.record_check(con, account_id, slug, answer, quote, by_url[_url_key(url)]["page_id"], actor):
-            reason = "quote not found on page"
+        elif _url_key(url) not in by_url:
+            reason = PAGE_NOT_SAVED
         else:
-            reason = None
+            problem = facts.record_check(con, account_id, slug, answer, quote, by_url[_url_key(url)]["page_id"], actor)
+            reason = _refusal(problem) if problem else None
         if reason:
             log(con, "check_unclear", actor, target=target, check_set=current["id"], slug=slug, reason=reason)
             out[slug] = {"answer": "unclear", "reason": reason}

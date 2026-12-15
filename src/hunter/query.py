@@ -45,12 +45,15 @@ def status(con) -> dict:
         "SELECT COUNT(*) n FROM object WHERE type='deal' AND id NOT IN (SELECT from_id FROM link WHERE type='deal_account')"
     ).fetchone()["n"]
     events = [(r["type"], json.loads(r["payload"])) for r in con.execute(
-        "SELECT type, payload FROM event WHERE type IN ('possible_duplicate', 'import') ORDER BY id"
+        "SELECT type, payload FROM event WHERE type IN ('possible_duplicate', 'import', 'platform_import') ORDER BY id"
     )]
-    skipped = {}
+    skipped = {}  # the latest import of each source counts, so importing a file again adds nothing
     for kind, payload in events:
         if kind == "import":
             skipped[(payload.get("source"), payload.get("kind"))] = payload.get("skipped_no_identity", 0)
+        elif kind == "platform_import":  # outbound rows with no email, inbound rows with no date or name
+            skipped[("platform", payload.get("kind"), payload.get("layout"))] = (
+                payload.get("skipped_no_email", 0) + payload.get("skipped", 0))
     gaps = {
         "conversations_not_read": len(facts.unread(con)),
         "conversations_not_linked": unlinked,
@@ -161,7 +164,8 @@ def sql(statement: str, limit: int = 200, workspace: str | None = None, seconds:
     except (sqlite3.Error, sqlite3.Warning) as error:
         if time.monotonic() > deadline:
             raise ValueError(f"The query took too long (over {seconds:g} seconds) and was stopped. Narrow it down.") from error
-        if "not authorized" in str(error) and any(t in statement.lower() for t in PRIVATE_TABLES):
+        denied = "not authorized" in str(error) or "prohibited" in str(error)  # SQLite words a denial both ways
+        if denied and any(t in statement.lower() for t in PRIVATE_TABLES):
             raise ValueError("Query refused: that table holds the workspace's private settings and is not readable. "
                              "Only a single SELECT on Hunter's data tables is allowed.") from error
         raise ValueError(f"Query refused: {error}. Only a single SELECT is allowed.") from error

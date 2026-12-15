@@ -236,7 +236,7 @@ async def test_the_preview_shows_every_lead_and_word_and_says_hunter_s_checks_st
     body = sb.rows("SELECT body FROM outbox WHERE step=1")[0]["body"]
     assert lead["emails"][0]["body"] == body
     said = shown["will_happen"]
-    assert "This writes 1 leads from plan 1 version 1 in Instantly's upload layout" in said
+    assert "This writes 1 lead from plan 1 version 1 in Instantly's upload layout" in said
     assert "cancels their 3 drafts in Hunter's own outbox" in said and "not Hunter's six send checks" in said
     assert "personal data" in said and shown["files"]["csv"].endswith("instantly-plan1-" + export.today() + ".csv")
     assert statuses() == ["pending_review"] * 3 and not list(out_folder(tmp_path).iterdir())

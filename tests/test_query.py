@@ -116,3 +116,5 @@ def test_sql_cannot_read_the_workspace_secret(world, statement):
     with pytest.raises(ValueError, match="Query refused") as refused:
         query.sql(statement)
     assert secret not in str(refused.value)
+    if "setting" in statement:  # a single SELECT that reads the settings is told so, not that it was not one SELECT
+        assert "private settings" in str(refused.value) and "Only a single SELECT is allowed" not in str(refused.value)

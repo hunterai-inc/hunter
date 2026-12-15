@@ -63,7 +63,8 @@ def test_answers_with_quotes_on_the_page_are_kept(con, ready):
 
 @pytest.mark.parametrize("answer, reason", [
     ({**PHONE, "quote": "Book online any time you like."}, "quote not found on page"),
-    ({**PHONE, "url": "https://lakeview.example/nowhere"}, "quote not found on page"),
+    ({**PHONE, "url": "https://lakeview.example/nowhere"}, "page not saved for this company"),
+    ({**PHONE, "quote": "phone only"}, "quote too short (minimum 12 characters)"),
     ({**PHONE, "answer": "probably"}, "no usable answer"),
     ({"slug": "phone_only_booking", "answer": "unclear", "reason": "the booking page did not load"}, "the booking page did not load"),
 ])

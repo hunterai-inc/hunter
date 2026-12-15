@@ -969,3 +969,15 @@ def test_a_re_imported_lead_whose_outcome_is_now_unreadable_loses_its_old_outcom
     platforms.import_inbound(con, write_csv(tmp_path / "b.csv", [{**first, "outcome": "Pending review", "meeting": ""}]))
     got = deals(con, "inbound")["inbound:ana@aspen.example:2026-09-01"]
     assert "outcome" not in got and "meeting" not in got
+
+
+def test_status_counts_rows_an_outbound_or_inbound_import_skipped_once_each(con):
+    from hunter import query
+
+    out = platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    inb = platforms.import_inbound(con, FIXTURES / "inbound.csv")
+    skipped = out["skipped_no_email"] + inb["skipped"]
+    assert skipped == 3
+    assert query.status(con)["gaps"]["rows_skipped_on_import"] == skipped
+    platforms.import_outbound(con, FIXTURES / "instantly.csv")  # the same file again is not counted twice
+    assert query.status(con)["gaps"]["rows_skipped_on_import"] == skipped

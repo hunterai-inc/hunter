@@ -206,3 +206,11 @@ async def test_outreach_run_is_marked_destructive_and_the_read_tools_read_only()
     assert tools["outreach_run"].destructive_hint is True and tools["outreach_run"].read_only_hint is False
     for name in ("outreach_status", "outreach_replies", "outreach_report"):
         assert tools[name].read_only_hint is True, name
+
+
+async def test_find_options_is_marked_read_only_and_open_world_because_it_can_ask_wikidata():
+    from hunter_outreach import mcp_server
+
+    tools = {t.name: t.annotations for t in await mcp_server.server.list_tools()}
+    marks = tools["outreach_find_options"]
+    assert marks is not None and marks.read_only_hint is True and marks.open_world_hint is True

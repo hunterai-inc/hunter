@@ -87,6 +87,7 @@ def same_workspace(fn):
 
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
+LOOKUP = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True)  # reads, and may ask Wikidata
 # outreach_run carries out what a preview showed: emails approved, settings saved, a sender started. A host should
 # ask the person every time; never always-allow it.
 CONSEQUENTIAL = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False,
@@ -210,7 +211,7 @@ async def outreach_save_key(name: str, key_file: str) -> dict:
     return keychain.save_key(name, key_file)
 
 
-@tool(noted=True)
+@tool(annotations=LOOKUP, noted=True)
 async def outreach_find_options(wikidata_search: str = "") -> dict:
     """What to plan from: the search sources (free and ready first, Wikidata among the free ones), what the owner's
     wins have in common, patterns for won, meeting and replied, buyer quotes with fact ids, the owner's own pages and

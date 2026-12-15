@@ -67,6 +67,8 @@ def test_reasons_are_bucketed_so_free_text_never_reaches_a_count(tmp_path):
     assert trial.bucket("couldn't read the website: the site answered status 404") == "couldn't read the website: the site answered status N"
     assert trial.bucket("Hunter could not check this company (KeyError)") == "Hunter could not check this company"
     assert trial.bucket("quote not found on page") == "quote not found on page"
+    assert trial.bucket(checks.QUOTE_TOO_SHORT) == checks.QUOTE_TOO_SHORT
+    assert trial.bucket(checks.PAGE_NOT_SAVED) == checks.PAGE_NOT_SAVED
     assert trial.bucket("They only mention acme-dental.example in passing") == "Claude found no answer on the website"
     path = tmp_path / "sheet.csv"
     with path.open("w", newline="") as handle:
