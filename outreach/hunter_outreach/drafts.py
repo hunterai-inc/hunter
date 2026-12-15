@@ -89,8 +89,21 @@ def _ready(con, account_id: int) -> tuple[dict, dict, dict]:
     person = _person(con, account_id)
     if not person:
         raise ValueError(f"{detail['name']} has no person with an address that can be emailed. "
-                         "Use outreach_find_person first.")
+                         + _why_no_person(con, account_id))
     return s, detail, person
+
+
+def _why_no_person(con, account_id: int) -> str:
+    """The reason from Hunter's latest find, and what would unblock it; or, when nobody was looked for, the step."""
+    from . import people
+
+    row = con.execute("SELECT payload FROM event WHERE type='person_found' AND json_extract(payload, '$.target')=?"
+                      " ORDER BY id DESC LIMIT 1", (f"account:{account_id}",)).fetchone()
+    if not row:
+        return "Use outreach_find_person first."
+    found = json.loads(row["payload"])
+    reason = (found.get("reason") or "Hunter's last search found no address it may email").rstrip(".")
+    return f"{reason}. {people.unblock(con)}"
 
 
 def _arm_out(arm: dict) -> dict:

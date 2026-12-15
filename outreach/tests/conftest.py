@@ -59,6 +59,23 @@ def private_hunter_home(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_dns(monkeypatch):
+    """No test asks real DNS: a test that needs an MX or TXT answer patches in its own stand-in."""
+    import dns.resolver
+
+    asked = []
+
+    def refuse(*args, **kwargs):
+        asked.append(args[:2])
+        raise dns.resolver.NoNameservers("tests never use real DNS")
+
+    monkeypatch.setattr(dns.resolver, "resolve", refuse)
+    monkeypatch.setattr(dns.resolver.Resolver, "resolve", lambda self, *a, **k: refuse(*a, **k))
+    yield
+    assert not asked, f"A test asked real DNS: {asked}"
+
+
+@pytest.fixture(autouse=True)
 def memory_keyring():
     ring = MemoryKeyring()
     keyring.set_keyring(ring)
@@ -462,7 +479,9 @@ async def owner_material(con):
 class WikidataStandIn:
     """Wikidata's SPARQL endpoint, answered from memory through httpx.MockTransport. No network.
 
-    `items` are {qid, label, websites, employees}. `refusals` is a list of (status, Retry-After) answered
+    `items` are {qid, label, websites, employees}; `label` is the English label, and an item may give `labels`, a
+    {language: label} dict, instead. Like Wikidata's label service, the answer carries the label in the first language
+    of the query's list that the item has, else the bare Q-id. `refusals` is a list of (status, Retry-After) answered
     first, one per request; from request number `refuse_from` on, every answer is a 503 asking for 600
     seconds. `delay` makes every answer that slow; `huge` sends an answer over 5 MB.
     """
@@ -501,9 +520,12 @@ class WikidataStandIn:
         if "COUNT(" in query:
             return [{"count": text(self.count)}]
         rows = []
+        languages = re.search(r'wikibase:language "([^"]*)"', query).group(1).split(",")
         for item in sorted(self.items, key=lambda i: f"http://www.wikidata.org/entity/{i['qid']}"):
+            labels = item.get("labels") or ({"en": item["label"]} if item.get("label") else {})
+            label = next((labels[lang] for lang in languages if lang in labels), item["qid"])
             for site in item["websites"]:
-                row = {"item": uri(item["qid"]), "itemLabel": text(item["label"]), "website": text(site)}
+                row = {"item": uri(item["qid"]), "itemLabel": text(label), "website": text(site)}
                 if item.get("employees") is not None:
                     row["employees"] = text(item["employees"])
                 rows.append(row)

@@ -14,8 +14,8 @@ TEAM_PAGE = ('<html><body><script type="application/ld+json">{"@context": "https
 CONTACT = '<html><body><p>Write to <a href="mailto:hello@lakeview.example">hello@lakeview.example</a>.</p></body></html>'
 
 
-def site(team=True):
-    found = {"/": HOME, "/contact": CONTACT}
+def site(team=True, contact=True):
+    found = {"/": HOME, "/contact": CONTACT} if contact else {"/": HOME.replace('<a href="/contact">Contact</a>', "")}
     if team:
         found["/team"] = TEAM_PAGE
     return {"lakeview.example": {"robots": "", "pages": found}}
@@ -62,7 +62,7 @@ async def test_the_best_person_on_the_site_is_found_and_their_verified_address_i
 
 async def test_an_address_that_cannot_be_confirmed_is_kept_but_held_with_its_reason(con):
     _, account = await ready(con)
-    out = await people.find_person(con, account, http=Web(site()).client(), sleep=Sleeps(),
+    out = await people.find_person(con, account, http=Web(site(contact=False)).client(), sleep=Sleeps(),
                                    finder=finder("ana.avery@lakeview.example", "guess", []))
     assert not out["sendable"] and "could not be confirmed" in out["reason"] and "waits" in out["next"]
 
@@ -86,7 +86,7 @@ async def test_a_company_that_does_not_fit_gets_no_person_search(con):
 
 async def test_finding_the_same_address_again_replaces_its_stored_grade(con):
     _, account = await ready(con)
-    web = lambda: Web(site()).client()
+    web = lambda: Web(site(contact=False)).client()
     first = await people.find_person(con, account, http=web(), sleep=Sleeps(),
                                      finder=finder("ana.avery@lakeview.example", "verified", []))
     assert first["sendable"]
@@ -165,3 +165,79 @@ def test_the_smtp_check_setting_must_be_yes_or_no(con):
 
     with pytest.raises(ValueError, match="smtp_check"):
         actions.preview(con, "save_outreach_settings", 0, {**SETTINGS, "smtp_check": "maybe"})
+
+
+# --- the company's own published address, and names with accents (live run, 2026-12-15) ---------------
+
+
+def graded(status):
+    async def grade(email, env):
+        return status
+
+    return grade
+
+
+async def test_a_published_inbox_is_used_when_the_named_person_can_only_be_guessed(con):
+    _, account = await ready(con)
+    out = await people.find_person(con, account, http=Web(site()).client(), sleep=Sleeps(),
+                                   finder=finder("ana.avery@lakeview.example", "guess", []), grade=graded("guess"))
+    assert out["email"] == "hello@lakeview.example" and out["sendable"] and out["source"] == "own site"
+    assert out["graded"] == "guess" and out["title"] == "General inbox"
+    assert "ana.avery@lakeview.example" in out["chosen_because"] and "own site" in out["chosen_because"]
+    latest = con.execute("SELECT payload FROM event WHERE type='person_found' ORDER BY id DESC").fetchone()["payload"]
+    assert '"source": "company_inbox"' in latest and '"sendable": true' in latest
+    assert people.address_ok(out["email"], out["graded"], "company_inbox") == (True, "")  # the rule check 2 applies
+
+
+async def test_a_verified_named_person_still_wins_over_the_published_inbox(con):
+    _, account = await ready(con)
+    out = await people.find_person(con, account, http=Web(site()).client(), sleep=Sleeps(),
+                                   finder=finder("ana.avery@lakeview.example", "verified", []),
+                                   grade=graded("risky"))
+    assert out["email"] == "ana.avery@lakeview.example" and out["person"] == "Ana Avery" and out["source"] != "own site"
+
+
+async def test_a_published_inbox_graded_invalid_is_not_chosen_over_the_guess(con):
+    _, account = await ready(con)
+    out = await people.find_person(con, account, http=Web(site()).client(), sleep=Sleeps(),
+                                   finder=finder("ana.avery@lakeview.example", "guess", []),
+                                   grade=graded("invalid"))
+    assert out["email"] == "ana.avery@lakeview.example" and not out["sendable"]
+
+
+@pytest.mark.parametrize("published, chosen", [
+    (["finance@trembit.example", "sr@trembit.example", "welcome@trembit.example"], "welcome@trembit.example"),
+    (["billing@x.example", "careers@x.example", "info@x.example"], "info@x.example"),
+    (["accounts@x.example", "contact@x.example", "hello@x.example"], "hello@x.example"),
+    (["finance@x.example", "sr@x.example"], "sr@x.example"),
+    (["noreply@x.example", "finance@x.example"], "finance@x.example"),
+])
+async def test_the_company_inbox_prefers_a_general_contact_address_over_a_role_one(published, chosen):
+    got = await people._grade([], published, published[0].split("@")[1], None, None, finder("", "", []),
+                              graded("guess"))
+    assert got[5] == chosen
+
+
+async def test_a_no_reply_address_is_never_the_company_inbox():
+    got = await people._grade([], ["noreply@x.example", "no-reply@x.example"], "x.example", None, None,
+                              finder("", "", []), graded("guess"))
+    assert got[5] == ""
+
+
+@pytest.mark.parametrize("name, folded", [
+    ("Ünlü", "Unlu"), ("Strauß", "Strauss"), ("Ærø", "AEro"), ("Łukasz", "Lukasz"), ("Søren", "Soren"),
+    ("José", "Jose"), ("Đorđe", "Dorde"), ("Œuvre", "OEuvre"), ("Þór", "Thor"), ("Smith-Jones", "Smith-Jones"),
+])
+def test_names_are_folded_to_ascii(name, folded):
+    assert people.ascii_name(name) == folded
+
+
+async def test_a_name_with_accents_is_folded_before_an_address_is_guessed():
+    calls = []
+    found = [{"first_name": "Bora", "last_name": "Ünlü", "title": "CEO", "evidence_url": ""}]
+    got = await people._grade(found, [], "teamflect.example", None, None, finder("", "guess", calls),
+                              graded("guess"))
+    assert calls[0]["name"] == ("Bora", "Unlu")
+    assert sb._email_finder.build_email(sb.DEFAULT_PATTERN, *calls[0]["name"], "teamflect.example") \
+        == "bora.unlu@teamflect.example"
+    assert got[1] == "Ünlü"  # the greeting keeps the name as the site writes it

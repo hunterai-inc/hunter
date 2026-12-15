@@ -95,6 +95,33 @@ async def test_a_company_without_a_sendable_person_cannot_be_drafted(con):
         drafts.context(con, account)
 
 
+async def test_a_company_never_searched_is_told_to_find_a_person_first(con):
+    save_settings(con)
+    _, account = await add_company(con)
+    fit_company(con, account)
+    with pytest.raises(ValueError, match="Use outreach_find_person first"):
+        drafts.context(con, account)
+
+
+async def test_after_a_find_the_refusal_repeats_its_reason_and_says_what_would_unblock_it(con, memory_keyring):
+    save_settings(con, smtp_check=False)
+    company, account = await add_company(con)
+    fit_company(con, account)
+    await add_person(con, company, account, status="guess")
+    with pytest.raises(ValueError) as error:
+        drafts.context(con, account)
+    said = str(error.value)
+    assert "outreach_find_person first" not in said
+    assert "could not be confirmed (graded guess)" in said
+    assert "outreach_save_key" in said and "smtp_check" in said and "outreach_next_company" in said
+    memory_keyring.set_password("hunter-outreach", "key:REOON_API_KEY", "k")
+    save_settings(con, smtp_check=True)
+    with pytest.raises(ValueError) as error:
+        drafts.context(con, account)
+    assert "outreach_save_key" not in str(error.value) and "smtp_check" not in str(error.value)
+    assert "outreach_next_company" in str(error.value)
+
+
 async def test_a_buyer_source_must_be_a_quote_from_a_won_deal(con, tmp_path):
     account, url = await prepared(con)
     won = buyer_fact(con, tmp_path)

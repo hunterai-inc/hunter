@@ -32,6 +32,8 @@ MAX_LABEL_TEXT = 80      # a label from Wikidata is outside text: one line, capp
 MAX_DESCRIPTION = 200
 MAX_EMPLOYEES = 10_000_000
 QID = re.compile(r"^Q[1-9][0-9]*$")
+# The label service gives the first of these an item has, else the bare Q-id, which is never shown as a name.
+LABEL_LANGUAGES = "en,mul,de,fr,es,it,nl,pt,sv,da,nb,fi,pl,cs,tr,ru,uk,ja,zh,ko,ar,he"
 CODE = re.compile(r"^[A-Z]{2}$")
 LABEL_TEXT = re.compile(r"^[^\W_](?:[^\W_]| |-){0,59}$")
 SKEW = ("Wikidata lists mostly larger, well-known companies. Small firms are often missing. Your own list and the "
@@ -118,7 +120,7 @@ def _body(f: dict) -> str:
 def company_query(filters: dict, offset: int = 0) -> str:
     f = validate_filters(filters)
     return (f"SELECT ?item ?itemLabel ?website ?employees WHERE {{\n  {_body(f)}\n"
-            '  SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }\n'
+            f'  SERVICE wikibase:label {{ bd:serviceParam wikibase:language "{LABEL_LANGUAGES}". }}\n'
             f"}} ORDER BY ?item LIMIT {PAGE} OFFSET {int(offset)}")
 
 
@@ -137,7 +139,7 @@ def label_query(text: str) -> str:
             f'      mwapi:search "{words}"; mwapi:language "en"; mwapi:limit "{MAX_LABELS}".\n'
             "    ?item wikibase:apiOutputItem mwapi:item.\n"
             "  }\n"
-            '  SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }\n'
+            f'  SERVICE wikibase:label {{ bd:serviceParam wikibase:language "{LABEL_LANGUAGES}". }}\n'
             "}")
 
 
@@ -247,7 +249,9 @@ def _companies(items: dict[str, dict]) -> tuple[list[dict], int]:
         if not domain:
             skipped += 1
             continue
-        out.append({"qid": qid, "name": item["label"] or domain, "domain": domain, "employees": item["employees"]})
+        label = _capped(item["label"], 120)
+        name = "" if QID.match(label) else label  # no label in any language asked for: the label service gives the id
+        out.append({"qid": qid, "name": name or domain, "domain": domain, "employees": item["employees"]})
     return out, skipped
 
 

@@ -171,3 +171,18 @@ async def test_an_unexpected_error_part_way_keeps_the_pages_already_read(monkeyp
     out = await wikidata.search(WIKIDATA_FILTERS, 200, http=wd.client())
     assert len(out["companies"]) == 100 and out["pages"] == 1
     assert "RuntimeError: something unexpected" in out["stopped"]
+
+
+async def test_a_company_with_no_english_label_is_named_in_another_language():
+    wd = WikidataStandIn(items=[{"qid": "Q141740028", "labels": {"de": "Schneeglöckchen GmbH"}, "employees": 40,
+                                 "websites": ["https://www.snowdrop.example"]}])
+    out = await wikidata.search(WIKIDATA_FILTERS, 10, http=wd.client())
+    assert out["companies"][0]["name"] == "Schneeglöckchen GmbH"
+    assert 'wikibase:language "en,mul,' in wd.queries[0]
+
+
+async def test_a_company_with_no_label_in_any_language_is_named_by_its_domain_never_its_q_id():
+    wd = WikidataStandIn(items=[{"qid": "Q141740028", "labels": {"xx": "unlisted"}, "employees": 40,
+                                 "websites": ["https://www.snowdrop.example"]}])
+    out = await wikidata.search(WIKIDATA_FILTERS, 10, http=wd.client())
+    assert out["companies"][0]["name"] == "snowdrop.example"

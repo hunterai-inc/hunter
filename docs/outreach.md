@@ -94,6 +94,16 @@ Hunter finds a contact on the company's site and grades the address. Only an add
 deliverable, or one the company publishes on its own site, can be emailed. Anything else waits,
 with its reason. Without a paid email-checking key, few addresses grade as verified.
 
+When no named person has a verified address or one the site publishes as theirs, Hunter uses an
+address the company publishes on its own site, graded like any other. A general contact address
+(`hello@`, `welcome@`, `contact@`, `info@` and the like) comes first, then any other address the site
+shows, and a role address such as `finance@`, `careers@` or `privacy@` only when there is nothing
+else. A no-reply address is never used, and a published address graded invalid is not used. The
+result's `source` says `own site` or `guessed from the name`, and `chosen_because` says why a
+published address was used. Send check 2 applies the same rule. Names are written in plain letters
+before an address is guessed, so Bora Ünlü is guessed as `bora.unlu@`, and the email still greets
+them as written.
+
 **The SMTP check.** For a company with its own small mail server (not Google, Microsoft or a mail
 gateway), grading asks that server directly, over SMTP on port 25 from your computer's internet
 address, whether the address exists, and then tries a made-up address to spot a server that
@@ -184,6 +194,9 @@ Wikidata is a free source that needs no key. A segment can use it with these fil
 - industries, by Wikidata Q-id, found by searching a label and picked by you;
 - countries, as two-letter codes;
 - optionally, a band of employee numbers.
+
+A company is named by its English label, else its label in another language, else its website's
+domain; never by its bare Q-id.
 
 It costs $0. The preview shows the filters, the estimated number of matching companies, and this
 sentence: "Wikidata lists mostly larger, well-known companies. Small firms are often missing. Your
