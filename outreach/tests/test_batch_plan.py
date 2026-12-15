@@ -1,0 +1,74 @@
+import pytest
+from conftest import DRAFTED_AT, approved_plan, arm_emails, batch_approved, plan_inputs, planned_company, run_plan
+
+from hunter import actions
+from hunter.store import log
+from hunter_outreach import batch, drafts, plan
+
+
+async def drafted_under_plan(con, n=2):
+    ids = []
+    for i in range(1, n + 1):
+        account, url = await planned_company(con, name=f"Haulier {i} Ltd", domain=f"haulier{i}.example",
+                                             email=f"ana@haulier{i}.example")
+        arm = drafts.context(con, account)["arm"]
+        out = await drafts.save(con, account, arm_emails(url, arm), now=DRAFTED_AT)
+        assert out["saved"], out
+        ids += [item["id"] for item in out["items"]]
+    return ids
+
+
+async def test_the_batch_preview_groups_emails_by_arm_and_shows_the_split_it_approves(con):
+    _, v = await approved_plan(con)
+    ids = await drafted_under_plan(con)
+    shown = batch.preview(con)
+    assert sum(a["first_emails"] for a in shown["split"]) == 2 and [a["slots"] for a in shown["split"]] == [10, 10]
+    assert all(e["arm"] for e in shown["emails"]) and sorted(e["id"] for e in shown["emails"]) == sorted(ids)
+    assert "It also approves this split" in shown["will_happen"] and "planned" in shown["will_happen"]
+    assert {"sent", "counted", "interested"} <= set(shown["split"][0]["counts"])
+    allocation = plan.open_allocation(con, create=False)["allocation"]
+    actions.run(con, shown["preview_id"], "test")
+    assert plan.open_allocation(con)["allocation"] != allocation  # approving the batch closed its allocation
+
+
+async def test_changing_an_email_s_arm_after_the_preview_makes_approval_fail(con):
+    _, v = await approved_plan(con)
+    ids = await drafted_under_plan(con, n=1)
+    shown = batch.preview(con)
+    other = next(a["id"] for a in v["arms"] if a["id"] != shown["emails"][0]["arm"])
+    log(con, "outreach_draft", "agent", target=f"outbox:{ids[0]}", account=0, prospect="x", step=1, arm=other,
+        plan_version="1.1", angle="", sources=[])
+    con.commit()
+    with pytest.raises(ValueError, match="arm changed after it was shown"):
+        actions.run(con, shown["preview_id"], "test")
+
+
+async def test_changing_the_allocation_after_the_preview_makes_approval_fail(con):
+    await approved_plan(con)
+    await drafted_under_plan(con, n=1)
+    shown = batch.preview(con)
+    batch_approved(con, plan.open_allocation(con, create=False)["allocation"])
+    plan.open_allocation(con)
+    with pytest.raises(ValueError, match="split changed after it was shown"):
+        actions.run(con, shown["preview_id"], "test")
+
+
+async def test_drafts_on_an_arm_no_longer_live_are_refused_in_the_preview(con):
+    sources, v = await approved_plan(con)
+    await drafted_under_plan(con)
+    inputs = plan_inputs(sources, v["check_set"])
+    inputs["angles"], inputs["arms"] = inputs["angles"][:1], inputs["arms"][:1]
+    run_plan(con, inputs)
+    plan.open_allocation(con)
+    with pytest.raises(ValueError, match="no longer live"):
+        batch.preview(con)
+
+
+async def test_a_plan_approved_after_a_batch_was_shown_stops_its_approval(con):
+    from conftest import drafted
+
+    await drafted(con)
+    shown = batch.preview(con)
+    await approved_plan(con)
+    with pytest.raises(ValueError, match="The plan changed after this batch was shown"):
+        actions.run(con, shown["preview_id"], "test")

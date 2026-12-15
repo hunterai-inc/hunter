@@ -76,6 +76,7 @@ async def outreach_preview(action: str, inputs: dict | None = None) -> dict:
         raise ValueError(f"'{action}' is not an outreach action. Use one of: {', '.join(OUTREACH_ACTIONS)}.")
     with closing(store.connect()) as con:
         if action == "approve_emails":
+            await plan.guard(con)  # a guardrail that fires now pauses its arm before the batch is shown
             return batch.preview(con, (inputs or {}).get("item_ids") or None)
         if action == "find_companies":
             if plan.current(con):

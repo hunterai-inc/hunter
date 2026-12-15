@@ -57,17 +57,54 @@ def _check(inputs: dict) -> list[dict]:
     return [found[i] for i in ids]
 
 
+def _check_split(con, inputs: dict) -> dict | None:
+    """Under a plan: the allocation and every email's arm are still what the preview showed. Returns the version."""
+    from . import plan
+
+    v = plan.current(con)
+    if not v and "allocation" not in inputs:
+        return None
+    if not v or "allocation" not in inputs:
+        raise ValueError("The plan changed after this batch was shown. Preview it again.")
+    still = plan.open_allocation(con, create=False)
+    if not still or still["allocation"] != inputs["allocation"]:
+        raise ValueError("The batch's split changed after it was shown. Preview it again.")
+    drafted, live = plan.drafted_arms(con), {a["id"] for a in plan.live(con, v)}
+    for shown in inputs["items"]:
+        arm = (drafted.get(f"outbox:{shown['id']}") or {}).get("arm")
+        if arm != shown.get("arm") or arm not in live:
+            raise ValueError("An email's arm changed after it was shown, or is no longer live. Preview the batch again.")
+    return v
+
+
+def _split(con, v: dict, inputs: dict, rows: list[dict]) -> list[dict]:
+    from . import plan
+
+    allocation = plan.open_allocation(con, create=False)
+    arm_of = {i["id"]: i["arm"] for i in inputs["items"]}
+    got = plan.counts(con, v)
+    return [{**a, "first_emails": sum(r["step"] == 1 and arm_of[r["id"]] == a["arm"] for r in rows),
+             "counts": {k: got[a["arm"]][k] for k in ("sent", "counted", "interested", "replied", "opted_out", "bounced")}}
+            for a in plan.split_view(con, v, allocation)]
+
+
 def _describe(con, target_id, inputs):
     if not inputs.get("items"):
         raise ValueError("There are no drafts to approve.")
     if inputs.get("from") != (settings.current(con) or {}).get("address"):
         raise ValueError("The sending address changed after this batch was shown. Preview it again.")
+    v = _check_split(con, inputs)
     rows = _check(inputs)
     people, firsts = len({r["prospect_id"] for r in rows}), sum(r["step"] == 1 for r in rows)
+    split = ""
+    if v:
+        split = " It also approves this split: " + "; ".join(
+            f"{a['name']}: {a['first_emails']} first emails ({a['slots']} planned, {a['share']:.0%})"
+            for a in _split(con, v, inputs, rows)) + "."
     return "outreach:batch", (
         f"This approves {len(rows)} emails to {people} people: {firsts} first emails and {len(rows) - firsts} "
-        f"follow-ups, exactly as shown. Hunter's sender sends each one from {inputs['from']}, no earlier than its "
-        "time and only in the recipient's working hours on weekdays, after its six send checks pass. A reply, "
+        f"follow-ups, exactly as shown.{split} Hunter's sender sends each one from {inputs['from']}, no earlier than "
+        "its time and only in the recipient's working hours on weekdays, after its six send checks pass. A reply, "
         "bounce or opt-out cancels that person's remaining follow-ups. Nothing else is sent."
     )
 
@@ -81,12 +118,35 @@ def _local(send_at: str, zone: ZoneInfo) -> str:
     return when.strftime("%a %d %b %Y, %H:%M %Z") + ", or the recipient's next working hours after it"
 
 
+def _plan_inputs(con, v: dict, rows: list[dict], inputs: dict) -> None:
+    """Bind the open allocation and each email's arm into the preview. Drafts on arms no longer live are refused."""
+    from . import plan
+
+    allocation = plan.open_allocation(con, create=False)
+    if not allocation:
+        raise ValueError("No batch is open under the plan. Draft from outreach_draft_context, which opens it.")
+    drafted, live = plan.drafted_arms(con), {a["id"] for a in plan.live(con, v)}
+    stale = [r for r in rows if (drafted.get(f"outbox:{r['id']}") or {}).get("arm") not in live]
+    if stale:
+        raise ValueError(f"{len({r['prospect_id'] for r in stale})} people's drafts are on arms that are no longer "
+                         "live, or were drafted without the plan. Draft them again (outreach_draft_context, then "
+                         "outreach_save_drafts).")
+    inputs["allocation"] = allocation["allocation"]
+    for item in inputs["items"]:
+        item["arm"] = drafted[f"outbox:{item['id']}"]["arm"]
+
+
 def preview(con, item_ids=None) -> dict:
+    from . import plan
+
     s = settings.current(con)
     if not s:
         raise ValueError("Save the outreach settings first.")
     rows = drafts(item_ids)
     inputs = {"items": [{"id": r["id"], "fingerprint": fingerprint(r)} for r in rows], "from": s["address"]}
+    v = plan.current(con)
+    if v and rows:
+        _plan_inputs(con, v, rows, inputs)
     shown = actions.preview(con, "approve_emails", 0, inputs)
     zone = ZoneInfo(s["timezone"])
     people = {p["id"]: p for p in sb.rows(
@@ -102,7 +162,10 @@ def preview(con, item_ids=None) -> dict:
                        "person": " ".join(filter(None, [who.get("first_name"), who.get("last_name")])) or None,
                        "company": who.get("company"), "subject": r["subject"], "body": r["body"],
                        "not_before": _local(r["send_at"], zone), "angle": why.get("angle"),
-                       "sources": why.get("sources", [])})
+                       "sources": why.get("sources", []), "arm": why.get("arm")})
+    if v and rows:
+        emails.sort(key=lambda e: (e["arm"], e["id"]))
+        return {**shown, "emails": emails, "split": _split(con, v, inputs, rows)}
     return {**shown, "emails": emails}
 
 
