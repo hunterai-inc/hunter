@@ -146,6 +146,7 @@ def claims(path: Path) -> bool:
 # --- columns and values ------------------------------------------------------------------
 
 FLAGS = ("replied", "interested", "bounced", "unsubscribed", "meeting")
+STOPS = ("bounced", "unsubscribed")  # whenever Hunter is not sure, cold email waits: any column showing one counts
 YES, NO = "yes", "no"
 # UNVERIFIED for every vendor: a status value -> what it says about the person.
 STATUS: dict[str, dict] = {}
@@ -184,6 +185,12 @@ def flag(value) -> str | None:
     if re.fullmatch(r"\d+(\.\d+)?", text):
         return YES if float(text) > 0 else NO
     return YES if ingest.parse_date(text) else None
+
+
+def stop_flag(value) -> str:
+    """A bounce or unsubscribe cell: no only when it is empty or says no, false or 0; any other value is yes."""
+    got = flag(value)
+    return NO if got == NO else YES
 
 
 def columns_of(fields: dict[str, list[str]], ignored: dict[str, str], headers: list[str]) -> dict:
@@ -232,9 +239,11 @@ def _extra(cols: dict, raw: dict) -> tuple[dict, str]:
 def read_outbound(cols: dict, raw: dict) -> dict:
     """One row of an outbound export, read.
 
-    An explicit flag column wins over the status column, and each disagreement is counted. An auto-reply or an
-    unsubscribe is never a reply, and interested and meeting count only for someone who replied. A status Hunter
-    cannot read makes the row unreadable: it is stored and counted, and only its explicit bounce or unsubscribe is used.
+    An explicit flag column wins over the status column, and each disagreement is counted, except for a stop: a
+    bounce or unsubscribe shown in either the flag or the status counts, and a stop cell holding anything but an
+    empty value, no, false or 0 is a stop, as written ("Y", a date). An auto-reply or an unsubscribe is never a reply,
+    and interested and meeting count only for someone who replied. A status Hunter cannot read makes the row
+    unreadable: it is stored and counted, and only its bounce or unsubscribe is used.
     """
     def get(field):
         return _cell(cols, raw, field)
@@ -257,14 +266,18 @@ def read_outbound(cols: dict, raw: dict) -> dict:
             continue
         got = flag(text)
         if got is None:
-            unread.append([name, text])
-            continue
+            unread.append([name, text])  # reported as written; a stop column's value still counts as a stop below
+            if name not in STOPS:
+                continue
+            got = stop_flag(text)
         values[name] = got == YES
         if name in meaning and meaning[name] != values[name]:
             disagree += 1
     for name in FLAGS:
         if name not in values and name in meaning:
             values[name] = meaning[name]
+        elif name in STOPS and meaning.get(name):  # a stop is the flag OR the status: never lost to an empty cell
+            values[name] = True
     auto = bool(meaning.get("auto_reply"))
     replied = values.get("replied", False) and not auto and not values.get("unsubscribed", False)
     bounced, unsubscribed = values.get("bounced", False), values.get("unsubscribed", False)

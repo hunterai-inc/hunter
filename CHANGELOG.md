@@ -117,6 +117,9 @@ still change behaviour.
 
 ### Fixed
 
+- An import's bounce or unsubscribe is taken from any column that shows it: a status of
+  Unsubscribed, Bounced or Do Not Contact stops the address even when its own column is empty, and
+  a stop cell holding anything but empty, no, false or 0 (such as `Y` or a date and time) stops it.
 - A Slack message's text keeps no Slack user id or email address: a mention becomes the author's
   speaker label in the thread or "@someone", an address becomes its domain, and a channel reference
   becomes `#name`.

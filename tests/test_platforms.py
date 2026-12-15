@@ -733,3 +733,57 @@ def test_an_exported_address_is_found_whatever_its_capitals_or_spaces(con):
         leads=[{"email": " Ana@LakeView.example ", "arm": "arm-1"}])
     con.commit()
     assert list(platforms.exported(con)) == ["ana@lakeview.example"]
+
+
+# --- a stop shown in any column is a stop ---------------------------------------------------
+
+INSTANTLY = platforms.LAYOUTS["instantly"]
+
+
+def read_instantly(**cells):
+    """One row of Instantly's layout with every stop column present: an empty cell means the file left it blank."""
+    headers = ["Email", "Campaign", "Lead Status", "Bounced", "Unsubscribed"]
+    cols = platforms.columns_of(INSTANTLY["columns"], INSTANTLY["ignored"], headers)
+    return platforms.read_outbound(cols, {"Email": "ana@aspen.example", "Campaign": "c", "Bounced": "",
+                                          "Unsubscribed": "", **cells})
+
+
+@pytest.mark.parametrize("status, stop", [("Unsubscribed", "unsubscribed"), ("Do Not Contact", "unsubscribed"),
+                                          ("Bounced", "bounced")])
+def test_a_stop_shown_only_in_the_status_column_is_a_stop_when_its_flag_cell_is_empty(con, tmp_path, status, stop):
+    row = read_instantly(**{"Lead Status": status})
+    assert row[stop] and not row["replied"]
+    path = write_csv(tmp_path / "instantly.csv", [{"Email": "ana@aspen.example", "Campaign": "c", "Lead Status": status,
+                                                   "Bounced": "", "Unsubscribed": ""}])
+    platforms.import_outbound(con, path)
+    assert platforms.blocked(con)["ana@aspen.example"]["reason"] == ("opted_out" if stop == "unsubscribed" else "bounced")
+
+
+def test_a_stop_flag_that_says_no_while_the_status_says_stop_is_still_a_stop_and_counted_as_a_disagreement():
+    row = read_instantly(**{"Lead Status": "Unsubscribed", "Unsubscribed": "0"})
+    assert row["unsubscribed"] and row["disagree"] == 1
+    row = read_instantly(**{"Lead Status": "Bounced", "Bounced": "false"})
+    assert row["bounced"] and row["disagree"] == 1
+
+
+@pytest.mark.parametrize("value", ["3/2/2026 9:15 AM", "Y", "y", "x", "-1"])
+@pytest.mark.parametrize("stop", ["Bounced", "Unsubscribed"])
+def test_any_stop_value_but_an_explicit_no_is_a_stop(value, stop):
+    row = read_instantly(**{"Lead Status": "Contacted", stop: value})
+    assert row[stop.lower()]
+
+
+@pytest.mark.parametrize("value", ["", "no", "No", "FALSE", "0", "0.0"])
+def test_an_explicit_no_or_an_empty_stop_cell_with_no_stop_status_is_no_stop(value):
+    row = read_instantly(**{"Lead Status": "Contacted", "Bounced": value, "Unsubscribed": value})
+    assert not row["bounced"] and not row["unsubscribed"]
+
+
+def test_a_date_valued_unsubscribe_in_an_import_puts_the_address_on_do_not_contact(con, tmp_path):
+    path = write_csv(tmp_path / "instantly.csv", [
+        {"Email": "kim@kite.example", "Campaign": "c", "Lead Status": "Contacted", "Bounced": "", "Unsubscribed": "3/2/2026 9:15 AM"},
+        {"Email": "lee@lark.example", "Campaign": "c", "Lead Status": "Contacted", "Bounced": "Y", "Unsubscribed": ""}])
+    out = platforms.import_outbound(con, path)
+    assert out["unsubscribed"] == 1 and out["bounced"] == 1
+    assert platforms.blocked(con) == {"kim@kite.example": {"reason": "opted_out", "source": "instantly"},
+                                      "lee@lark.example": {"reason": "bounced", "source": "instantly"}}

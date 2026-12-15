@@ -170,6 +170,7 @@ approved by you. Before every send, all six checks must hold:
 2. The person is still someone to email. Hunter sends only to people whose status is new, queued or contacted, at stage new. A reply, an opt-out,
    accepted_offer or a later stage cancels the email. Any status Hunter does not know holds it. The address is judged from Hunter's latest record of finding that person.
    An address that opted out or bounced in another tool's results you imported, or that Hunter exported to another tool, cancels the email too.
+   A stop is taken from any column of the import that shows it, the status or the bounce or unsubscribe column, so an empty cell never hides one.
 3. It is inside the recipient's working hours on a weekday, and under the day's limit and ramp.
 4. The company still fits, from a reading less than 30 days old, and Sellbird's own pre-send check passes. This is the send rule.
 5. The email carries the opt-out line and your postal address.

@@ -401,7 +401,12 @@ enrollments; a file without a reply or status column counts its rows as sends on
 A flag (replied, interested, bounced, unsubscribed, meeting) is yes for `yes`, `true`, a number
 above zero or a date; no for `no`, `false`, `0` or an empty cell. Anything else is reported with
 how many rows held it. A flag column wins over the status column, and each disagreement is
-counted. A status is read through this table (the values are UNVERIFIED for every tool):
+counted, except for a stop. **A bounce or an unsubscribe is taken from any column that shows it:**
+the flag column or the status, so `Lead Status` Unsubscribed with an empty Unsubscribed cell is an
+unsubscribe. A bounce or unsubscribe cell holding anything but empty, `no`, `false` or `0`, such as
+`Y` or a date and time, is a stop too; it is reported as written, and still stops the address.
+Whenever Hunter is not sure, the email waits. A status is read through this table (the values are
+UNVERIFIED for every tool):
 
 | Status | Means |
 |---|---|
@@ -414,7 +419,7 @@ counted. A status is read through this table (the values are UNVERIFIED for ever
 | bounced, invalid, bounce | bounced |
 | contacted, active, in progress, completed, finished, sent | sent, no reply yet |
 | not yet contacted, paused, draft, not started | not sent |
-| anything else | unreadable: the row is stored and counted, and only its own bounce or unsubscribe column is used |
+| anything else | unreadable: the row is stored and counted, and only its bounce or unsubscribe is used |
 
 Interested and a meeting count only for someone who replied. A row with no status and no send
 date is not counted as sent.
