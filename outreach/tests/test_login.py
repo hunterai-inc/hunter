@@ -31,3 +31,9 @@ def test_starting_at_login_is_macos_only_in_this_version(con, tmp_path):
 def test_starting_the_sender_is_a_previewed_action(con):
     shown = actions.preview(con, "start_sender", 0, {})
     assert "only approved emails" in shown["will_happen"] and "pause outreach" in shown["will_happen"]
+
+
+def test_installing_records_the_workspace_the_sender_is_pinned_to(con, tmp_path):
+    assert login.sender_workspace() is None
+    login.install(home=tmp_path, runner=lambda args, **kw: None, platform="darwin")
+    assert login.sender_workspace() == "default"

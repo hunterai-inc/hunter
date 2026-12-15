@@ -9,6 +9,7 @@ import csv
 import functools
 import sqlite3
 import subprocess
+from collections import Counter
 from contextlib import closing
 
 from mcp.server.mcpserver import MCPServer
@@ -16,7 +17,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from hunter import actions, store
 
-from . import batch, drafts, export, find, fit, keychain, owner, people, plan, registry, replies, report, sb, sender, setup
+from . import (
+    batch, drafts, export, find, fit, keychain, login, owner, people, plan, registry, replies, report, sb, sender, setup,
+)
 
 server = MCPServer(
     "hunter-outreach",
@@ -54,16 +57,60 @@ def plain_errors(fn):
     return run
 
 
+def elsewhere() -> str | None:
+    """The workspace the background sender sends from, when it is not the active one (the demo switches it)."""
+    pinned = login.sender_workspace()
+    return pinned if pinned and pinned != store.active_workspace() else None
+
+
+def _refusal(pinned: str) -> str:
+    active = store.active_workspace()
+    demo = " (the demo is on)" if active == "demo" else ""
+    return (f"Hunter's sender sends from the '{pinned}' workspace, but the '{active}' workspace is active{demo}. "
+            "Outreach works only on the sender's own workspace, so nothing was done. Stop the demo first "
+            "(hunter_demo with action stop). \"Pause outreach\" still pauses the sender at once.")
+
+
+def same_workspace(fn):
+    """Refuse to act on another workspace's records as if they were the ones the sender sends from."""
+
+    @functools.wraps(fn)
+    async def run(*args, **kwargs):
+        pinned = elsewhere()
+        if pinned:
+            raise ValueError(_refusal(pinned))
+        return await fn(*args, **kwargs)
+
+    return run
+
+
 def tool(fn):
+    return server.tool()(plain_errors(same_workspace(fn)))
+
+
+def control(fn):
+    """A sender control: it acts on the sender's own workspace, whichever workspace is active."""
     return server.tool()(plain_errors(fn))
 
 
-@tool
+@control
 async def outreach_status() -> dict:
     """Where outreach stands: setup, emails drafted, waiting, sent and held (with reasons), replies, opt-outs and
-    bounces, whether sending is paused, and the next step. Start here, and use it for "how's outreach going?"."""
+    bounces, whether sending is paused, and the next step. Start here, and use it for "how's outreach going?".
+    It names the workspace it reports on: the sender's own, even while the demo is active."""
+    pinned = elsewhere()
+    if pinned:
+        st = await sb.state(pinned)
+        counts = Counter(r["status"] for r in sb.rows("SELECT status FROM outbox WHERE campaign_id LIKE 'hunter:%'",
+                                                      workspace=pinned))
+        return {"workspace": pinned, "active_workspace": store.active_workspace(),
+                "paused": await st.get_setting(sender.PAUSED) or None,
+                "emails": {"drafted": counts["pending_review"], "approved_waiting": counts["approved"],
+                           "sent": counts["sent"], "cancelled": counts["cancelled"], "failed": counts["failed"],
+                           "outcome_unknown": counts["sending"]},
+                "next": _refusal(pinned)}
     with closing(store.connect()) as con:
-        return await report.status(con)
+        return {**await report.status(con), "workspace": store.active_workspace()}
 
 
 @tool
@@ -203,13 +250,16 @@ async def outreach_sort_reply(conversation_id: str, sort: str, quote: str) -> di
         return await replies.sort(con, conversation_id, sort, quote)
 
 
-@tool
+@control
 async def outreach_pause(reason: str = "") -> dict:
-    """Stop every send at once. Use it whenever the owner says "pause outreach". Resuming needs a preview."""
-    with closing(store.connect()) as con:
-        st = await sb.state()
+    """Stop every send at once. Use it whenever the owner says "pause outreach". Resuming needs a preview. It pauses
+    the workspace the background sender sends from, even while the demo is active, and names it."""
+    workspace = login.sender_workspace() or store.active_workspace()
+    with closing(store.connect(workspace)) as con:
+        st = await sb.state(workspace)
         await sender.pause(con, st, reason.strip() or "Paused by you", actor="chat")
-        return {"paused": True, "next": "Nothing is sent until the owner resumes: preview resume_outreach."}
+    return {"paused": True, "workspace": workspace,
+            "next": f"Nothing is sent from the '{workspace}' workspace until the owner resumes: preview resume_outreach."}
 
 
 @tool

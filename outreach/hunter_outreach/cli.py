@@ -51,12 +51,13 @@ def _gmail(kept, address):
 
 
 def send(once: bool = False) -> int:
-    from . import sender
+    from . import login, sender
 
     held = lock()
     if held is None:
         print("Another sender is already running.", file=sys.stderr)
         return 0
+    login.record(store.active_workspace())  # so the chat's pause reaches this sender whatever workspace is active
     gmail, address = None, None
     with held:
         while True:

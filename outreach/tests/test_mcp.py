@@ -107,3 +107,56 @@ async def test_reading_the_owner_s_site_needs_a_site_or_a_description(con):
 
     with pytest.raises(ToolError, match="website, their description"):
         await mcp_server.outreach_read_own_site()
+
+
+async def test_pausing_while_the_demo_is_active_stops_the_real_senders_next_cycle(con, monkeypatch):
+    from conftest import NOW, StandInGmail, no_sleep, sendable
+    from hunter import store
+    from hunter_outreach import login, mcp_server, sb, sender
+
+    await sendable(con)
+    login.record("default")  # the sender was installed while the owner's own workspace was active
+    store.set_active("demo")
+    out = await mcp_server.outreach_pause()
+    assert out["paused"] and out["workspace"] == "default"
+    monkeypatch.setenv("HUNTER_WORKSPACE", "default")  # the LaunchAgent's pinned workspace
+    gmail = StandInGmail()
+    got = await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert gmail.sent == [] and got.get("paused")
+    assert {r["status"] for r in sb.rows("SELECT status FROM outbox")} == {"approved"}
+
+
+async def test_while_the_demo_is_active_outreach_tools_refuse_and_status_names_the_senders_workspace(con):
+    import pytest
+    from conftest import sendable
+    from hunter import store
+    from hunter_outreach import login, mcp_server
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    await sendable(con)
+    login.record("default")
+    store.set_active("demo")
+    status = await mcp_server.outreach_status()
+    assert status["workspace"] == "default" and status["active_workspace"] == "demo"
+    assert status["emails"]["approved_waiting"] == 3 and "demo" in status["next"]
+    for call in (mcp_server.outreach_preview("resume_outreach"), mcp_server.outreach_run("1-abc"),
+                 mcp_server.outreach_replies(), mcp_server.outreach_plan()):
+        with pytest.raises(ToolError, match="'default' workspace"):
+            await call
+    store.set_active("default")
+    status = await mcp_server.outreach_status()
+    assert status["workspace"] == "default" and "active_workspace" not in status
+
+
+def test_the_sender_records_the_workspace_it_sends_from(con, monkeypatch):
+    from hunter_outreach import cli, login
+
+    monkeypatch.setenv("HUNTER_WORKSPACE", "default")
+
+    async def cycle(**kwargs):
+        return {}
+
+    monkeypatch.setattr("hunter_outreach.sender.cycle", cycle)
+    assert login.sender_workspace() is None
+    cli.send(once=True)
+    assert login.sender_workspace() == "default"

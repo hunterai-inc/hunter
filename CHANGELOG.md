@@ -7,6 +7,13 @@ still change behaviour.
 
 ## [Unreleased]
 
+### Fixed (outreach send safety, from the outreach audit)
+
+- "Pause outreach" pauses the workspace the background sender sends from, which the sender and its
+  login item record, even while the demo is active; it names that workspace. `outreach_status`
+  reports on the sender's workspace, and every other outreach tool refuses while another
+  workspace is active. Starting the demo says the sender keeps its own workspace.
+
 ### Added
 
 - Working with other outbound tools, as CSV import and export (sub-project 5). `hunter_import`

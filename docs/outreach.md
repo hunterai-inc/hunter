@@ -87,6 +87,12 @@ office, with a quote. Counts of reply rates by angle, source, fit check and plan
 
 "Pause outreach" stops every send at once, with no preview. Resuming needs a preview.
 
+The sender sends from the workspace that was active when it started, and stays on it. The pause,
+and "how's outreach going?", act on that workspace whichever one is active, and name it. While
+another workspace is active (the demo switches to its own), every other outreach tool refuses,
+so nothing is drafted, approved or resumed in the demo as if it were your own. Stop the demo
+first. Starting the demo says the sender keeps sending from your own workspace.
+
 ## The GTM plan
 
 Hunter keeps a written plan for who to look for and what to say. You approve every version in a preview.
