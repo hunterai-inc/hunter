@@ -121,4 +121,14 @@ uv run python bench/predict/run.py           # also part 2, downloaded once and 
 
 ### Results
 
-Not run yet, so there is no result to report.
+Run once, on 2026-12-15. In the world with no signal, the runs labelled `backtested` (false
+alarms), of 20 at each size, were 0 at 15, 0 at 30, 0 at 60, 1 at 120, 0 at 300 and 0 at 600
+decided deals. In the world with a planted signal, at 600 decided deals, 20 of 20 runs were
+labelled `backtested`, and the mean gap between Hunter's estimate and the true chance was 0.0508.
+2,000 decided deals ran through `hunter_backtest` in 4.1 seconds. The planted leak was excluded
+by the guard; let through, it raised the model's Brier skill from 0.1545 to 0.9997. On the whole
+UCI Bank Marketing file (45,211 calls, of which the 24-month replay scored 17,495), the tier used
+was T2, the model, with a Brier skill of 0.2623 against the overall rate (90% interval 0.2514 to
+0.2733), verdict "better than your overall rate".
+
+Full output: [bench/predict/RESULTS.md](../bench/predict/RESULTS.md).

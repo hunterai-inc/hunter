@@ -20,7 +20,7 @@ from hunter import predict
 
 BANK_URL = "https://archive.ics.uci.edu/static/public/222/bank+marketing.zip"
 BANK_FILE = "bank+marketing.zip"
-BANK_SHA256 = ""  # pinned by hand from the first download: see README.md
+BANK_SHA256 = "e0bf5f5de5b846e2f18e9d90606637267d46dfa260e0f17bb12e605db5efbeb4"  # pinned by hand from the first download: see README.md
 USER_AGENT = "hunter-bench/0.1 (+https://github.com/hunterai-inc/hunter/tree/main/bench/predict)"
 CATEGORIES = ("job", "marital", "education", "default", "housing", "loan", "contact", "poutcome")
 NUMBERS = ("age", "balance", "campaign", "pdays", "previous")
