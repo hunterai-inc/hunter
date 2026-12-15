@@ -1,0 +1,60 @@
+import json
+from datetime import timedelta
+
+from conftest import NOW, StandInGmail, inbound, no_sleep, save_settings, sendable
+
+from hunter_outreach import replies, report, sb, sender
+
+
+async def test_with_nothing_set_up_the_next_step_is_the_settings_and_the_checklist_is_shown(con):
+    out = await report.status(con)
+    assert "save_outreach_settings" in out["next"] and out["checklist"] and out["emails"]["sent"] == 0
+
+
+async def test_the_check_in_counts_sent_waiting_and_held_with_reasons(con):
+    await sendable(con)
+    await sender.cycle(gmail=StandInGmail(), now=NOW, sleep=no_sleep)
+    out = await report.status(con)
+    assert out["emails"]["sent"] == 1 and out["emails"]["approved_waiting"] == 2
+    # step 2 waits for its gap after step 1, sent this cycle; step 3 waits for step 2
+    assert {h["reason"] for h in out["held"]} == {"A follow-up waits 3 days after the email before it",
+                                                  "The email before it has not been sent"}
+    assert out["setup"]["gmail"] and out["setup"]["domain"]
+
+
+async def test_an_email_claimed_but_never_confirmed_shows_as_outcome_unknown(con):
+    _, ids = await sendable(con)
+    st = await sb.state()
+    await st.update_outbox_item(ids[0], status="sending")
+    out = await report.status(con)
+    assert out["emails"]["outcome_unknown"] == 1
+    await sender.cycle(gmail=(gmail := StandInGmail()), now=NOW, sleep=no_sleep)
+    assert gmail.sent == []  # never sent again
+
+
+async def test_the_trial_measures_are_counts_and_timings_with_no_name_address_or_quote(con):
+    account, _ = await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    gmail.inbox = [inbound("ana@lakeview.example", "Thanks Sam, tell me more about the evening cover.")]
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    await replies.sort(con, replies.pending(con)[0]["conversation_id"], "interested", "tell me more about the evening cover")
+    report.mark_fit(con, account, True)
+    out = report.trial(con)
+    assert out["people_emailed"] == 1 and out["replied"] == 1 and out["positive_replies"] == 1
+    assert out["marked_real_fit"] == 1 and out["fit_share"] == 1.0
+    assert out["reply_rate"] is None  # fewer than five people: no rate
+    assert len(out["minutes_per_reply"]) == 1
+    text = json.dumps(out)
+    for private in ("Lakeview", "Ana", "lakeview.example", "evening cover", "Harbor Road"):
+        assert private not in text
+    assert not [v for v in out.values() if isinstance(v, str)]  # no text at all, so no name, address, domain or quote
+    assert "@" not in text and ".example" not in text
+
+
+async def test_reply_rates_by_angle_and_source_carry_hunter_s_labels(con):
+    await sendable(con)
+    await sender.cycle(gmail=StandInGmail(), now=NOW, sleep=no_sleep)
+    out = report.measures(con)
+    assert out["contacted"] == 1 and out["by_angle"] == [] and out["by_source"] == []  # one group: nothing to compare
+    assert "by_check" in out

@@ -1,0 +1,174 @@
+"""What outreach has done: the check-in, reply rates by angle, source and check, and the trial's measures.
+
+Every number is counted here, from the outreach records and the brain's event log.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter, defaultdict
+from datetime import datetime
+
+from hunter import analyze, checks
+from hunter.store import log
+
+from . import login, sb, settings, setup, target
+
+
+def _count(con, type_: str) -> int:
+    return con.execute("SELECT COUNT(*) FROM event WHERE type=?", (type_,)).fetchone()[0]
+
+
+def _latest_decisions(con) -> dict[str, dict]:
+    out = {}
+    for row in con.execute("SELECT payload FROM event WHERE type='action' AND json_extract(payload, '$.target') LIKE "
+                           "'outbox:%' AND json_extract(payload, '$.action') IN ('hold_email', 'cancel_email') ORDER BY id"):
+        payload = json.loads(row["payload"])
+        out[payload["target"]] = payload
+    return out
+
+
+def _next(con, s, ready: dict, counts: Counter) -> str:
+    steps = [
+        (ready["settings"], "Set up outreach: ask for the sender's name, Gmail address, postal address, daily limit, "
+                            "sending hours and time zone, then preview save_outreach_settings."),
+        (ready["gmail"], "Connect Gmail: walk the owner through making a Desktop app sign-in client in Google Cloud, "
+                         "then outreach_connect_gmail with the downloaded file."),
+        (ready["domain"], "Check the sending domain with outreach_check_domain."),
+        (ready["target"], "Propose a target from the wins (outreach_find_options), then preview save_target."),
+        (ready["checks"], "Propose 3 to 8 fit checks and save them with hunter_preview_action save_checks."),
+        (bool(checks.leads(con)), "Find companies: preview find_companies, or import the owner's list."),
+        (counts["pending_review"] + counts["approved"] + counts["sent"] > 0,
+         "Check fit with outreach_next_company, find people, then draft with outreach_save_drafts."),
+        (counts["approved"] + counts["sent"] > 0, "Show the batch with outreach_preview approve_emails."),
+        (ready["sender_started"], "Start the sender: preview start_sender."),
+    ]
+    return next((text for done, text in steps if not done), "Outreach is running. Read new replies with outreach_replies.")
+
+
+async def status(con) -> dict:
+    s = settings.current(con)
+    st = await sb.state()
+    items = sb.rows("SELECT id, status FROM outbox WHERE campaign_id LIKE 'hunter:%'")
+    counts = Counter(i["status"] for i in items)
+    decisions = _latest_decisions(con)
+    held = Counter(decisions[f"outbox:{i['id']}"]["details"]["reason"] for i in items
+                   if i["status"] == "approved" and decisions.get(f"outbox:{i['id']}", {}).get("action") == "hold_email")
+    ready = {"settings": bool(s), "gmail": setup.connected(s), "domain": bool(s) and setup.domain_ready(con, s)[0],
+             "target": target.current(con) is not None, "checks": checks.active_set(con) is not None,
+             "sender_started": login.installed()}
+    return {
+        "setup": ready, "paused": await st.get_setting("sending_paused") or None,
+        "emails": {"drafted": counts["pending_review"], "approved_waiting": counts["approved"], "sent": counts["sent"],
+                   "cancelled": counts["cancelled"], "failed": counts["failed"], "outcome_unknown": counts["sending"]},
+        "held": [{"reason": reason, "emails": n} for reason, n in held.most_common()],
+        "people": {"replied": _count(con, "outreach_reply"), "opted_out": _count(con, "outreach_opt_out"),
+                   "bounced": _count(con, "outreach_bounce")},
+        "checklist": None if s else {"items": list(setup.CHECKLIST), "note": setup.NOT_ADVICE},
+        "next": _next(con, s, ready, counts),
+    }
+
+
+def _drafts(con) -> dict[str, dict]:
+    out = {}
+    for row in con.execute("SELECT payload FROM event WHERE type='outreach_draft'"):
+        payload = json.loads(row["payload"])
+        out[payload["target"]] = payload
+    return out
+
+
+def _firsts(con) -> list[dict]:
+    drafts = _drafts(con)
+    out = []
+    for row in con.execute("SELECT payload FROM event WHERE type='outreach_sent' AND json_extract(payload, '$.step')=1 ORDER BY id"):
+        payload = json.loads(row["payload"])
+        out.append({**payload, **{k: drafts.get(payload["target"], {}).get(k) for k in ("account", "angle")}})
+    return out
+
+
+def _people(con, type_: str, **where) -> set[str]:
+    out = set()
+    for row in con.execute("SELECT payload FROM event WHERE type=?", (type_,)):
+        payload = json.loads(row["payload"])
+        if all(payload.get(k) == v for k, v in where.items()):
+            out.add(payload["target"].split(":", 1)[1])
+    return out
+
+
+def _by(groups: dict[str, list[bool]]) -> list[dict]:
+    if len(groups) < 2:
+        return []
+    tests = [checks._compare(key, key, ("this", group, ""),
+                             ("the rest", [r for other, g in groups.items() if other != key for r in g], ""))
+             for key, group in groups.items()]
+    checks._label(tests)
+    return tests
+
+
+def measures(con) -> dict:
+    firsts = _firsts(con)
+    replied = _people(con, "outreach_reply") | _people(con, "outreach_opt_out")
+    positive = _people(con, "reply_sorted", sort="interested")
+    sources = {r["id"]: r["source"] or "unknown" for r in
+               sb.rows("SELECT p.id, c.source FROM prospects p LEFT JOIN companies c ON c.id=p.company_id")}
+    by_angle, by_source = defaultdict(list), defaultdict(list)
+    for f in firsts:
+        by_angle[f.get("angle") or "unknown"].append(f["prospect"] in replied)
+        by_source[sources.get(f["prospect"], "unknown")].append(f["prospect"] in replied)
+    return {"contacted": len(firsts), "replied": sum(f["prospect"] in replied for f in firsts),
+            "positive": sum(f["prospect"] in positive for f in firsts),
+            "by_angle": _by(by_angle), "by_source": _by(by_source), "by_check": checks.results(con)["checks"]}
+
+
+def _ts(text: str) -> datetime:
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
+
+
+def _rate(part: int, whole: int) -> float | None:
+    return round(part / whole, 3) if whole >= analyze.MIN_N else None
+
+
+def trial(con) -> dict:
+    """The trial's measures: counts and timings only. Nothing here names a person, address, company or quote."""
+    firsts = _firsts(con)
+    people = {f["prospect"] for f in firsts}
+    companies = {f["account"] for f in firsts if f.get("account") is not None}
+    replied = (_people(con, "outreach_reply") | _people(con, "outreach_opt_out")) & people
+    positive = _people(con, "reply_sorted", sort="interested") & people
+    marks = {}
+    for row in con.execute("SELECT payload FROM event WHERE type='outreach_fit_marked' ORDER BY id"):
+        payload = json.loads(row["payload"])
+        marks[payload["target"]] = payload["real_fit"]
+    marked = {t: v for t, v in marks.items() if int(t.split(":")[1]) in companies}
+    real = sum(marked.values())
+    starts = [r["ts"] for r in con.execute("SELECT ts FROM event WHERE type IN ('companies_found', 'list_imported') ORDER BY id")]
+    approvals = [r["ts"] for r in con.execute("SELECT ts FROM event WHERE type='action' AND "
+                                              "json_extract(payload, '$.action')='approve_emails' AND "
+                                              "json_extract(payload, '$.error') IS NULL ORDER BY id")]
+    batches, before = [], ""
+    for approved in approvals:
+        began = [s for s in starts if before < s <= approved]
+        if began:
+            batches.append(round((_ts(approved) - _ts(began[0])).total_seconds() / 60, 1))
+        before = approved
+    received = {json.loads(r["payload"])["conversation"]: r["ts"]
+                for r in con.execute("SELECT ts, payload FROM event WHERE type='outreach_reply'")}
+    handled = [round((_ts(r["ts"]) - _ts(received[json.loads(r["payload"])["conversation"]])).total_seconds() / 60, 1)
+               for r in con.execute("SELECT ts, payload FROM event WHERE type='reply_sorted'")
+               if json.loads(r["payload"])["conversation"] in received]
+    return {
+        "companies_contacted": len(companies), "marked_real_fit": real, "marked_not_fit": len(marked) - real,
+        "fit_share": round(real / len(marked), 3) if marked else None,
+        "people_emailed": len(people), "replied": len(replied), "reply_rate": _rate(len(replied), len(people)),
+        "positive_replies": len(positive), "positive_rate": _rate(len(positive), len(people)),
+        "minutes_per_batch": batches, "minutes_per_reply": handled,
+    }
+
+
+def mark_fit(con, account_id: int, real_fit: bool) -> dict:
+    """The owner's own judgment of whether a contacted company was a real fit, for the trial's fit share."""
+    if not any(lead["account_id"] == account_id for lead in checks.leads(con)):
+        raise ValueError(f"No company found by outreach has id {account_id}.")
+    log(con, "outreach_fit_marked", "chat", target=f"account:{account_id}", real_fit=bool(real_fit))
+    con.commit()
+    return {"account_id": account_id, "real_fit": bool(real_fit)}
