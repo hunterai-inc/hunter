@@ -783,6 +783,133 @@ def slack_change(con, inputs: dict) -> tuple[dict, list[str], str]:
     return clean, dropped, sentence + " Direct messages and group messages are never imported."
 
 
+# --- Slack: threads -------------------------------------------------------------------
+
+MAX_THREAD_MESSAGES = 300
+MAX_THREAD_CHARS = 30_000
+SLACK_TS = re.compile(r"^\d{9,11}(\.\d+)?$")
+PERSON = re.compile(r"^person (\d+)$")
+SLACK_FIELDS = ("channel", "channel_id", "ts", "thread_ts", "text", "author_email", "channel_type")
+
+
+def slack_day(ts: str) -> str:
+    """The UTC day of a Slack timestamp."""
+    return datetime.fromtimestamp(float(ts), timezone.utc).strftime("%Y-%m-%d")
+
+
+def slack_counts() -> dict:
+    return {"messages": 0, "threads": 0, "new_or_changed": 0, "threads_cut": 0, "buyer_messages": 0,
+            "skipped_no_ts": 0, "skipped_other": 0, "before_since": 0, "refused_channel": {}}
+
+
+def _speaker(con, email: str | None, team: set[str], numbers: dict, key: str, offset: int) -> tuple[str, str]:
+    """(label, side) for one author, decided from the email address, which is then forgotten.
+
+    A contact Hunter holds is named with their account's domain; someone at a known account's domain is
+    "someone at <domain>"; anyone else, and anyone at the owner's own domains, is "person N" within the thread.
+    """
+    email = (email or "").strip().lower()
+    domain = email.rpartition("@")[2] if "@" in email else ""
+    if domain and domain not in team:
+        contact = con.execute("SELECT id, name FROM object WHERE type='contact' AND key=?", (email,)).fetchone()
+        if contact:
+            account = con.execute(
+                "SELECT o.props FROM link l JOIN object o ON o.id=l.to_id WHERE l.type='contact_account' AND l.from_id=?",
+                (contact["id"],)).fetchone()
+            where = (json.loads(account["props"]).get("domain") if account else None) or domain
+            named = contact["name"] and "@" not in contact["name"]
+            return (f"{contact['name']}, {where}" if named else f"someone at {where}"), "buyer"
+        if norm_domain(domain) and find_alias(con, "account", f"d:{norm_domain(domain)}"):
+            return f"someone at {domain}", "buyer"
+    number = numbers.setdefault(key, offset + len(numbers) + 1)
+    return f"person {number}", "unknown"
+
+
+def _put_thread(con, channel: dict, team: set[str], thread_id: str, batch: list[dict]) -> dict:
+    """Merge a batch of messages into one stored thread: by ts, a newer text replaces an older one (an edit)."""
+    row = con.execute("SELECT payload FROM source_record WHERE source='slack' AND kind='slack_thread' AND source_id=?",
+                      (thread_id,)).fetchone()
+    incoming = {m["ts"]: m for m in sorted(batch, key=lambda m: float(m["ts"]))}
+    kept = {m["ts"]: m for m in (json.loads(row["payload"])["messages"] if row else []) if m["ts"] not in incoming}
+    offset = max((int(PERSON.match(m["speaker"]).group(1)) for m in kept.values() if PERSON.match(m["speaker"])), default=0)
+    numbers: dict = {}
+    for ts, m in incoming.items():
+        speaker, side = _speaker(con, m.get("author_email"), team, numbers, m.get("author_key") or f"ts:{ts}", offset)
+        kept[ts] = {"ts": ts, "speaker": speaker, "side": side, "text": m["text"]}
+    messages, total, cut = [], 0, False
+    for ts in sorted(kept, key=float):
+        text = kept[ts]["text"]
+        text = text if len(text) <= MAX_THREAD_CHARS else f"{text[:MAX_THREAD_CHARS]} [cut]"
+        if len(messages) == MAX_THREAD_MESSAGES or (messages and total + len(text) > MAX_THREAD_CHARS):
+            cut = True
+            break
+        messages.append({**kept[ts], "text": text})
+        total += len(text)
+    date = slack_day(messages[0]["ts"])
+    payload = {"channel": channel["name"], "channel_id": thread_id.split("/")[0], "messages": messages}
+    props = {"date": date, "channel": channel["name"], "cut_at": len(messages) if cut else None}
+    text = "\n".join(f"[{m['speaker']}] {m['text']}" for m in messages)
+    interaction, src_id, changed = put_interaction(con, "slack_thread", "slack", thread_id, f"#{channel['name']}, {date}",
+                                                   text, payload, props)
+    return {"interaction": interaction, "src_id": src_id, "changed": changed, "cut": cut, "messages": messages}
+
+
+def store_slack(con, approved: dict, messages: list[dict], counts: dict) -> None:
+    """Group checked messages into threads (a thread with its replies; else one channel's day) and store them."""
+    channels = {c["name"]: c for c in approved["channels"]}
+    threads: dict[str, list] = {}
+    for m in messages:
+        since = channels[m["channel"]].get("since")
+        if since and slack_day(m["ts"]) < since:
+            counts["before_since"] += 1
+            continue
+        thread = m.get("thread_ts") if SLACK_TS.match(m.get("thread_ts") or "") else None
+        threads.setdefault(f"{m['channel_id']}/{thread}" if thread else f"{m['channel_id']}/day/{slack_day(m['ts'])}", []).append(m)
+    for thread_id, batch in threads.items():
+        stored = _put_thread(con, channels[batch[0]["channel"]], set(approved["team_domains"]), thread_id, batch)
+        counts["messages"] += len(batch)
+        counts["threads"] += 1
+        counts["new_or_changed"] += stored["changed"]
+        counts["threads_cut"] += stored["cut"]
+        counts["buyer_messages"] += sum(m["side"] == "buyer" for m in stored["messages"])
+
+
+def _log_slack(con, counts: dict) -> None:
+    """The import event holds counts only: never a message's text or a person's name."""
+    log(con, "import", "hunter", source="slack", kind="slack_thread", **{k: v for k, v in counts.items() if isinstance(v, int)})
+
+
+def import_slack_records(con, records: list[dict]) -> dict:
+    """Slack messages Claude pulled with the owner's own Slack connector, from approved channels only.
+
+    Every field but those in SLACK_FIELDS is dropped before anything is stored. A direct message, a group
+    direct message, or a channel not on the approved list is refused and counted.
+    """
+    approved = approved_slack(con)
+    if not approved or not approved["channels"]:
+        raise ValueError(NAME_CHANNELS_FIRST)
+    names = {c["name"] for c in approved["channels"]}
+    counts, messages = slack_counts(), []
+    for record in records:
+        r = {k: str(record[k]).strip() for k in SLACK_FIELDS if record.get(k) not in (None, "")}
+        channel = r.get("channel", "").lstrip("#")
+        direct = r.get("channel_type") in ("im", "mpim") or r.get("channel_id", "").startswith("D") or channel.startswith("mpdm-")
+        if direct or channel not in names:
+            where = "direct messages" if direct else channel or "no channel"
+            counts["refused_channel"][where] = counts["refused_channel"].get(where, 0) + 1
+        elif not SLACK_TS.match(r.get("ts", "")) or not r.get("channel_id"):
+            counts["skipped_no_ts"] += 1
+        elif not r.get("text"):
+            counts["skipped_other"] += 1
+        else:
+            messages.append({"channel": channel, "channel_id": r["channel_id"], "ts": r["ts"], "thread_ts": r.get("thread_ts"),
+                             "text": r["text"], "author_email": r.get("author_email"), "author_key": r.get("author_email")})
+    with all_or_nothing(con):
+        store_slack(con, approved, messages, counts)
+        _log_slack(con, counts)
+    return counts
+
+
 # --- folders and records from an agent ---------------------------------------------
 
 KIND_ORDER = {"account": 0, "deal": 1, "contact": 2}
@@ -823,7 +950,8 @@ def import_path(con, path: str | Path, kind: str | None = None, product: str | N
     }
 
 
-RECORD_KINDS = ("deal", "account", "contact", "product_doc")
+RECORD_KINDS = ("deal", "account", "contact", "slack_message", "product_doc")
+STORED_AS = {"slack_message": "slack_thread"}  # the source record kind a record kind is kept under
 
 
 def import_records(con, kind: str, records: list[dict], source: str = "agent") -> dict:
@@ -837,12 +965,16 @@ def import_records(con, kind: str, records: list[dict], source: str = "agent") -
     # HubSpot's API nests a record's fields under "properties".
     flat = [{**r, **r["properties"]} if isinstance(r.get("properties"), dict) else r for r in records]
     flat = [{str(key): plain(value) for key, value in record.items() if key != "properties"} for record in flat]
-    if kind == "product_doc":
-        counts, rows = import_product_doc_records(con, flat, source), []
+    rows = []
+    if kind == "slack_message":
+        source, counts = "slack", import_slack_records(con, flat)  # export and connector fill the same threads
+    elif kind == "product_doc":
+        counts = import_product_doc_records(con, flat, source)
     else:
         rows = [map_row(kind, record) for record in flat]
         counts = import_rows(con, kind, rows, source)
-    total = con.execute("SELECT COUNT(*) FROM source_record WHERE source=? AND kind=?", (source, kind)).fetchone()[0]
+    total = con.execute("SELECT COUNT(*) FROM source_record WHERE source=? AND kind=?",
+                        (source, STORED_AS.get(kind, kind))).fetchone()[0]
     result = {"kind": kind, "source": source, **counts, "total_from_this_source": total}
     if kind == "deal" and rows and not any(k in row for row in rows for k in ("stage", "is_closed", "is_closed_won", "outcome")):
         result["warning"] = (
