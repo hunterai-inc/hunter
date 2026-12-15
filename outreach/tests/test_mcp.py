@@ -10,7 +10,8 @@ TOOLS = {
     "outreach_status", "outreach_preview", "outreach_run", "outreach_connect_gmail", "outreach_check_domain",
     "outreach_save_key", "outreach_find_options", "outreach_import_list", "outreach_next_company",
     "outreach_find_person", "outreach_draft_context", "outreach_save_drafts", "outreach_replies",
-    "outreach_sort_reply", "outreach_pause", "outreach_mark_fit", "outreach_report",
+    "outreach_sort_reply", "outreach_pause", "outreach_mark_fit", "outreach_report", "outreach_plan",
+    "outreach_read_own_site",
 }
 SETTINGS = {"sender_name": "Sam Rivera", "address": "sam@owner.example",
             "postal_address": "12 Harbor Road, Springfield, IL 62701", "timezone": "America/Chicago"}
@@ -82,3 +83,27 @@ async def test_a_failing_hook_still_reports_that_the_action_finished(con, monkey
     out = await mcp_server.outreach_run(shown["preview_id"])
     assert out["done"] == "save_outreach_settings"
     assert out["then"]["error"].startswith("RuntimeError") and "do not run it again" in out["then"]["note"]
+
+
+async def test_a_plan_is_previewed_and_run_through_the_outreach_tools_and_its_hook_runs_the_guardrails(con):
+    from conftest import owner_material, plan_checks, plan_inputs
+    from hunter_outreach import mcp_server, plan
+
+    sources = await owner_material(con)
+    shown = await mcp_server.outreach_preview("save_plan", plan_inputs(sources, plan_checks(con)))
+    assert shown["action"] == "save_plan" and shown["caveat"] == plan.CAVEAT
+    done = await mcp_server.outreach_run(shown["preview_id"])
+    assert done["done"] == "save_plan" and done["then"]["cancelled"] == 0
+    view = await mcp_server.outreach_plan()
+    assert view["plan"]["version"] == 1 and len(view["arms"]) == 2
+    retired = await mcp_server.outreach_run((await mcp_server.outreach_preview("retire_plan", {}))["preview_id"])
+    assert retired["done"] == "retire_plan" and plan.current(con) is None
+
+
+async def test_reading_the_owner_s_site_needs_a_site_or_a_description(con):
+    import pytest
+    from mcp.server.mcpserver.exceptions import ToolError
+    from hunter_outreach import mcp_server
+
+    with pytest.raises(ToolError, match="website, their description"):
+        await mcp_server.outreach_read_own_site()
