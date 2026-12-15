@@ -93,3 +93,17 @@ async def test_a_company_without_a_sendable_person_cannot_be_drafted(con):
     await add_person(con, company, account, status="guess")
     with pytest.raises(ValueError, match="no person with an address"):
         drafts.context(con, account)
+
+
+async def test_a_buyer_source_must_be_a_quote_from_a_won_deal(con, tmp_path):
+    account, url = await prepared(con)
+    won = buyer_fact(con, tmp_path)
+    con.execute("UPDATE object SET props=json_set(props, '$.outcome', 'lost') WHERE type='deal'")
+    lost = await drafts.save(con, account, emails(url, buyer=won), now=DRAFTED_AT)
+    assert not lost["saved"] and f"Step 2: Fact {won} is not a quote from a deal you won." in lost["problems"]
+    con.execute("UPDATE object SET props=json_set(props, '$.outcome', 'won') WHERE type='deal'")
+    page_fact = con.execute("SELECT id FROM fact WHERE predicate != 'pain' LIMIT 1").fetchone()
+    other = page_fact[0] if page_fact else won + 1000
+    out = await drafts.save(con, account, emails(url, buyer=other), now=DRAFTED_AT)
+    assert not out["saved"] and any(f"Fact {other} is not a quote" in p for p in out["problems"])
+    assert (await drafts.save(con, account, emails(url, buyer=won), now=DRAFTED_AT))["saved"]

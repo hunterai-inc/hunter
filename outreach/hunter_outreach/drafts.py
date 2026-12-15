@@ -31,15 +31,27 @@ RULES = (
 )
 
 
+def _won_facts(con, limit: int | None = None, fact_id: int | None = None) -> list[dict]:
+    """Facts of the buyer-quote kind on won deals. The one rule for what counts as a buyer quote."""
+    marks = ",".join("?" * len(BUYER_TYPES))
+    sql = ("SELECT f.id, f.predicate, f.value, f.quote FROM fact f JOIN object o ON o.id=f.object_id"
+           " WHERE o.type='deal' AND json_extract(o.props, '$.outcome')='won'"
+           f" AND f.status IN ('extracted', 'confirmed', 'observed') AND f.predicate IN ({marks})")
+    args: list = list(BUYER_TYPES)
+    if fact_id is not None:
+        sql += " AND f.id=?"
+        args.append(fact_id)
+    sql += " ORDER BY f.status='confirmed' DESC, f.id DESC"
+    if limit:
+        sql += " LIMIT ?"
+        args.append(limit)
+    return [{"fact_id": r["id"], "type": r["predicate"], "value": r["value"], "quote": r["quote"]}
+            for r in con.execute(sql, args)]
+
+
 def buyer_quotes(con) -> list[dict]:
     """What buyers of won deals said, word for word, for the draft to build on."""
-    marks = ",".join("?" * len(BUYER_TYPES))
-    rows = con.execute(
-        "SELECT f.id, f.predicate, f.value, f.quote FROM fact f JOIN object o ON o.id=f.object_id"
-        " WHERE o.type='deal' AND json_extract(o.props, '$.outcome')='won'"
-        f" AND f.status IN ('extracted', 'confirmed', 'observed') AND f.predicate IN ({marks})"
-        " ORDER BY f.status='confirmed' DESC, f.id DESC LIMIT ?", (*BUYER_TYPES, MAX_BUYER_QUOTES))
-    return [{"fact_id": r["id"], "type": r["predicate"], "value": r["value"], "quote": r["quote"]} for r in rows]
+    return _won_facts(con, limit=MAX_BUYER_QUOTES)
 
 
 def _person(con, account_id: int) -> dict | None:
@@ -95,10 +107,13 @@ def _source_problem(con, account_id: int, domain: str, source: dict) -> str | No
             return f"No saved page of this company's own site has the url {source.get('url')}"
         return facts.quote_problem(quote, page["text"], "page")
     if kind == "buyer":
-        row = con.execute("SELECT quote, status FROM fact WHERE id=?", (source.get("fact_id"),)).fetchone()
-        if not row or row["status"] == "rejected":
-            return f"No buyer quote has id {source.get('fact_id')}"
-        return facts.quote_problem(quote, row["quote"], "buyer quote")
+        try:
+            found = _won_facts(con, fact_id=int(source.get("fact_id")))
+        except (TypeError, ValueError):
+            found = []
+        if not found:
+            return f"Fact {source.get('fact_id')} is not a quote from a deal you won."
+        return facts.quote_problem(quote, found[0]["quote"], "buyer quote")
     return "Each source is kind site (url, quote) or kind buyer (fact_id, quote)"
 
 
