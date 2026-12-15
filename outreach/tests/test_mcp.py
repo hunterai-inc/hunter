@@ -67,3 +67,18 @@ async def test_running_an_approve_emails_preview_approves_the_drafts_in_sellbird
     done = await mcp_server.outreach_run(shown["preview_id"])
     assert done["done"] == "approve_emails" and done["then"]["approved"] == len(ids)
     assert {r["status"] for r in sb.rows("SELECT status FROM outbox")} == {"approved"}
+
+
+async def test_a_failing_hook_still_reports_that_the_action_finished(con, monkeypatch):
+    from conftest import save_settings
+    from hunter import actions
+    from hunter_outreach import mcp_server, registry
+
+    async def boom(con, done):
+        raise RuntimeError("sellbird down")
+
+    monkeypatch.setitem(registry.HOOKS, "save_outreach_settings", boom)
+    shown = actions.preview(con, "save_outreach_settings", 0, {**__import__("conftest").SETTINGS})
+    out = await mcp_server.outreach_run(shown["preview_id"])
+    assert out["done"] == "save_outreach_settings"
+    assert out["then"]["error"].startswith("RuntimeError") and "do not run it again" in out["then"]["note"]

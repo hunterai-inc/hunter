@@ -88,7 +88,14 @@ async def outreach_run(preview_id: str) -> dict:
     with closing(store.connect()) as con:
         done = actions.run(con, preview_id, "chat")
         hook = registry.HOOKS.get(done["done"])
-        return {**done, "then": await hook(con, done)} if hook else done
+        if not hook:
+            return done
+        try:
+            return {**done, "then": await hook(con, done)}
+        except Exception as error:  # the action has committed; say so rather than hide it
+            return {**done, "then": {"error": f"{type(error).__name__}: {error}",
+                                     "note": "The action itself finished; do not run it again. Ask Hunter for the "
+                                             "status to see where things stand."}}
 
 
 @tool
@@ -139,7 +146,8 @@ async def outreach_next_company() -> dict:
 @tool
 async def outreach_find_person(account_id: int) -> dict:
     """For a company that fits: find the person to email on its site and grade the address. Only an address graded
-    deliverable, or one the company publishes, can be emailed."""
+    deliverable, or one the company publishes, can be emailed. If the owner saved email-checking keys (Hunter, Reoon
+    or ZeroBounce), each call can use one lookup on those paid services."""
     with closing(store.connect()) as con:
         return await people.find_person(con, account_id)
 
