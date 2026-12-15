@@ -421,13 +421,14 @@ DESCRIPTION = ("We sell payroll checks to UK haulage firms with 50 to 500 staff.
 
 
 async def owner_material(con):
-    """The owner's site and description saved as owner records: {"page": id, "description": id}."""
+    """The owner's site and description saved as owner records: {"page": home page id, "description": id}."""
     from hunter_outreach import owner
 
     out = await owner.read_own_site(con, "fernhill.example", DESCRIPTION,
                                     http=Web({"fernhill.example": OWNER_SITE}).client(), sleep=no_sleep)
-    kinds = {s["kind"]: s["source_id"] for s in out["sources"]}
-    return {"page": kinds["owner_page"], "description": kinds["owner_description"]}
+    home = next(s["source_id"] for s in out["sources"] if s["url"] == "https://fernhill.example/")
+    said = next(s["source_id"] for s in out["sources"] if s["kind"] == "owner_description")
+    return {"page": home, "description": said}
 
 
 class WikidataStandIn:
@@ -493,3 +494,81 @@ def haulier(n, employees=120, websites=None):
     """An invented Wikidata company with a website of its own on an .example domain."""
     return {"qid": f"Q{9000 + n}", "label": f"Haulier {n} Ltd", "employees": employees,
             "websites": websites or [f"https://www.haulier{n}.example/"]}
+
+
+RERUNS = "Re-runs: payroll run again when drivers' hours come in wrong"
+AUDIT = "Audit: every payslip checked against the timesheet"
+SEGMENT = {"name": "UK haulage", "source": "wikidata", "filters": WIKIDATA_FILTERS, "size_band": "50 to 500 staff",
+           "titles": ["Finance manager"]}
+PLAN_OFFER = "Payroll checks for haulage firms, so drivers are paid right the first time."
+
+
+def angle(name, pain, proof):
+    return {"name": name, "pain": {"words": pain[0], "evidence": pain[1]}, "proof": {"words": proof[0], "evidence": proof[1]}}
+
+
+def plan_inputs(sources, check_set, **changes):
+    """A first plan from the owner's own words: one Wikidata segment, two angles, two live arms."""
+    page = lambda quote: {"kind": "owner_page", "source_id": sources["page"], "quote": quote}
+    said = lambda quote: {"kind": "owner_description", "source_id": sources["description"], "quote": quote}
+    return {
+        "segments": [SEGMENT], "check_set": check_set, "offer": PLAN_OFFER,
+        "angles": [
+            angle(RERUNS, ("Payroll run again when hours come in wrong",
+                           said("hate re-running payroll when drivers' hours come in wrong")),
+                  ("Corrections cut by half", page("We cut payroll corrections by half"))),
+            angle(AUDIT, ("Overtime questions", page("overtime questions are answered before anyone asks")),
+                  ("Every payslip checked", page("Every payslip is checked against the timesheet"))),
+        ],
+        "arms": [{"segment": "UK haulage", "angle": RERUNS, "status": "live"},
+                 {"segment": "UK haulage", "angle": AUDIT, "status": "live"}],
+        "batch_size": 20, "spend_cap": 0, **changes}
+
+
+def plan_checks(con):
+    """The active fit checks, saved once; returns the set's id."""
+    from hunter import checks
+
+    if not checks.active_set(con):
+        checks.save_set(con, CHECKS, "A phone answering service for busy dental practices.", "test")
+        con.commit()
+    return checks.active_set(con)["id"]
+
+
+async def approved_plan(con, **changes):
+    """The owner's material read, fit checks saved and plan 1 approved. Returns (sources, the approved version)."""
+    from hunter import actions
+    from hunter_outreach import plan
+
+    sources = await owner_material(con)
+    shown = plan.preview(con, plan_inputs(sources, plan_checks(con), **changes))
+    actions.run(con, shown["preview_id"], "test")
+    return sources, plan.current(con)
+
+
+def run_plan(con, inputs):
+    from hunter import actions
+    from hunter_outreach import plan
+
+    actions.run(con, plan.preview(con, inputs)["preview_id"], "test")
+    return plan.current(con)
+
+
+def won_deals(con, tmp_path, n=5):
+    """n won deals whose buyers said something, as the brain holds them after an import and a read. Fact ids."""
+    from hunter import facts, ingest
+
+    deals = tmp_path / "won.csv"
+    deals.write_text("Record ID,Deal Name,Deal Stage,Associated Company,Company Domain\n"
+                     + "".join(f"{i},Fleet deal {i},Closed Won,Fleet {i},fleet{i}.example\n" for i in range(1, n + 1)))
+    ingest.import_csv(con, deals)
+    calls = tmp_path / "won-calls"
+    calls.mkdir()
+    for i in range(1, n + 1):
+        (calls / f"c{i}.md").write_text(f"deal: Fleet deal {i}\ndate: 2026-10-0{i}\ntype: call\n\n"
+                                        "Buyer: Our drivers' timesheets arrive late every single week.\n")
+    ingest.import_conversations(con, calls)
+    for row in con.execute("SELECT from_id FROM link WHERE type='interaction_deal'").fetchall():
+        facts.record(con, row[0], [{"type": "pain", "value": "late timesheets",
+                                    "quote": "Our drivers' timesheets arrive late every single week."}])
+    return [r[0] for r in con.execute("SELECT id FROM fact WHERE predicate='pain' ORDER BY id")]

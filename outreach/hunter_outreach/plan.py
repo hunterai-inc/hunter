@@ -1,0 +1,450 @@
+"""The GTM plan: who to look for, what to say, and how to split each batch between two or three ways of doing it.
+
+A plan version is a `gtm_plan` event, saved only through a preview the owner approved. Claude
+writes the words. This module checks them, and supplies every id, count, share and seed. Each
+version changes one thing against its parent, the segments or the angles, so a result can be
+traced to its cause. Every pain and proof quotes its source word for word.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+
+from hunter import actions, analyze, checks, facts
+
+from . import allocate, drafts, keychain, owner, sb, target, wikidata
+from hunter.store import log
+
+STATUSES = ("live", "paused", "retired")
+MAX_LIVE = 3
+MAX_SEGMENTS = 3
+MAX_ANGLES = 3
+REPLY_WINDOW_DAYS = 14
+MIN_BATCH, MAX_BATCH = 5, 50
+MAX_SPEND = 20.0
+SEQUENCE = {"steps": list(drafts.STEPS), "words": [drafts.WORDS[s] for s in drafts.STEPS],
+            "days": [drafts.DAYS_AFTER_FIRST[s] for s in drafts.STEPS]}
+INPUTS = {"new_plan", "segments", "check_set", "offer", "angles", "arms", "batch_size", "spend_cap", "seed", "based_on"}
+FREE_SOURCES = ("wikidata", "osm", "owner_list")
+EVIDENCE_KINDS = ("fact", "owner_page", "owner_description")
+WHERE = {"fact": "buyer quote", "owner_page": "owner's page", "owner_description": "owner's description"}
+CAVEAT = ("At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan "
+          "beats another: telling a 3% reply rate from 6% takes about 750 emails per arm.")
+RULES = (
+    "A plan has 1 to 3 segments (who to look for) and 2 or 3 angles (what to say); later versions may have 1 to 3 "
+    "angles. Arms are segment x angle pairs, at most 3 live.",
+    "Every angle has a pain and a proof. Each cites one piece of evidence, copied word for word: "
+    "{kind: fact, fact_id, quote} from a buyer quote on a won deal, or {kind: owner_page or owner_description, "
+    "source_id, quote} from the owner's own site or description.",
+    "Once 5 or more won deals have buyer quotes, every new angle's pain and proof cite won-deal facts.",
+    "A new version changes the segments or the angles, not both. Changing the offer starts a new plan "
+    "(new_plan: true).",
+    "A segment's source is wikidata (filters: industries as Q-ids with labels, countries as two-letter codes, an "
+    "optional employee band), osm or a paid provider with a saved key (filters: industries and cities), or "
+    "owner_list (no filters).",
+    "batch_size is 5 to 50 first emails; spend_cap is 0 to 20 dollars a batch. The daily limit, the floor of 20% "
+    "per live arm and the 14-day reply window are not plan fields.",
+)
+
+
+def _digest(prefix: str, value) -> str:
+    return prefix + hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:10]
+
+
+def current(con) -> dict | None:
+    """The approved plan version, with the id of its event, or None when no plan is approved."""
+    row = con.execute("SELECT id, payload FROM event WHERE type='gtm_plan' ORDER BY id DESC LIMIT 1").fetchone()
+    if not row:
+        return None
+    payload = json.loads(row["payload"])
+    return {**payload, "event": row["id"]} if payload.get("status") == "approved" else None
+
+
+def approved_versions(con) -> list[dict]:
+    """Every version ever approved, oldest first, each with the id of its event."""
+    return [{**json.loads(r["payload"]), "event": r["id"]} for r in con.execute(
+        "SELECT id, payload FROM event WHERE type='gtm_plan' AND json_extract(payload, '$.status')='approved' "
+        "ORDER BY id")]
+
+
+def _next_plan(con) -> int:
+    row = con.execute("SELECT MAX(json_extract(payload, '$.plan')) FROM event WHERE type='gtm_plan'").fetchone()
+    return int(row[0] or 0) + 1
+
+
+def pauses(con, version: dict) -> dict[str, dict]:
+    """Arms of this version that a guardrail paused after it was approved: arm id -> the pause."""
+    out = {}
+    for row in con.execute("SELECT payload FROM event WHERE type='gtm_arm_paused' AND id > ? ORDER BY id",
+                           (version["event"],)):
+        paused = json.loads(row["payload"])
+        if (paused.get("plan"), paused.get("version")) == (version["plan"], version["version"]):
+            out.setdefault(paused["arm"], paused)
+    return out
+
+
+def arms(con, version: dict) -> list[dict]:
+    """The version's arms with their status now: a guardrail's pause turns a live arm paused."""
+    paused = pauses(con, version)
+    return [{**a, "status": "paused" if a["status"] == "live" and a["id"] in paused else a["status"]}
+            for a in version["arms"]]
+
+
+def live(con, version: dict) -> list[dict]:
+    return [a for a in arms(con, version) if a["status"] == "live"]
+
+
+def won_deals_with_quotes(con) -> int:
+    """Won deals with at least one buyer quote, by the rule drafts use."""
+    return len({f["deal"] for f in drafts._won_facts(con)})
+
+
+def _providers() -> dict[str, dict]:
+    return {p["key"]: p for p in sb.provider_menu(keychain.env().model_dump())}
+
+
+def _words(value, most: int) -> str:
+    text = " ".join(str(value or "").split())
+    return text if 1 <= len(text) <= most else ""
+
+
+def _segment(s, n: int, menu: dict, problems: list) -> dict | None:
+    where = f"Segment {n}"
+    if not isinstance(s, dict):
+        problems.append(f"{where}: give name, source, filters, size_band and titles.")
+        return None
+    name, source = _words(s.get("name"), 60), str(s.get("source", ""))
+    size = " ".join(str(s.get("size_band", "")).split())
+    found = len(problems)
+    if not name:
+        problems.append(f"{where}: give a name of 1 to 60 characters.")
+    if len(size) > 40:
+        problems.append(f"{where}: describe the size in up to 40 characters, like 50 to 500 staff.")
+    try:
+        titles = target._items(s.get("titles"), "job titles to email")
+    except ValueError as error:
+        problems.append(f"{where}: {error}")
+        titles = []
+    filters = {}
+    try:
+        if source == "wikidata":
+            filters = wikidata.validate_filters(s.get("filters"))
+        elif source == "owner_list":
+            filters = {}
+        elif source in menu:
+            if not menu[source]["configured"]:
+                keys = ", ".join(menu[source]["env_keys"] or [])
+                problems.append(f"{where}: {menu[source]['label']} needs a key ({keys}) saved with outreach_save_key.")
+            given = s.get("filters") if isinstance(s.get("filters"), dict) else {}
+            filters = {"industries": target._items(given.get("industries"), "kinds of company"),
+                       "cities": target._items(given.get("cities"), "places, such as Leeds")}
+        else:
+            problems.append(f"{where}: '{source}' is not a source. Use wikidata, owner_list or one of: {', '.join(menu)}.")
+    except ValueError as error:
+        problems.append(f"{where}: {error}")
+    if len(problems) > found:
+        return None
+    clean = {"name": name, "source": source, "filters": filters, "size_band": size, "titles": titles}
+    return {"id": _digest("seg-", clean), **clean}
+
+
+def _part(con, where: str, part, problems: list) -> dict | None:
+    """One pain or proof: its words and one piece of evidence whose quote is in its source."""
+    part = part if isinstance(part, dict) else {}
+    words, evidence = _words(part.get("words"), 200), part.get("evidence")
+    if not words:
+        problems.append(f"{where}: write it in 1 to 200 characters.")
+        return None
+    if not isinstance(evidence, dict) or evidence.get("kind") not in EVIDENCE_KINDS:
+        problems.append(f"{where}: cite one piece of evidence of kind fact, owner_page or owner_description.")
+        return None
+    kind, quote = evidence["kind"], " ".join(str(evidence.get("quote", "")).split())
+    if kind == "fact":
+        try:
+            ref = int(evidence.get("fact_id"))
+            found = drafts._won_facts(con, fact_id=ref)
+        except (TypeError, ValueError):
+            ref, found = evidence.get("fact_id"), []
+        if not found:
+            problems.append(f"{where}: fact {ref} is not a buyer quote from a deal you won.")
+            return None
+        source, clean = found[0]["quote"], {"kind": "fact", "fact_id": ref, "quote": quote}
+    else:
+        source = owner.text(con, evidence.get("source_id"), kind)
+        if source is None:
+            problems.append(f"{where}: there is no saved {WHERE[kind]} with id {evidence.get('source_id')}.")
+            return None
+        clean = {"kind": kind, "source_id": int(evidence["source_id"]), "quote": quote}
+    problem = facts.quote_problem(quote, source, WHERE[kind])
+    if problem:
+        problems.append(f"{where}: {problem}")
+        return None
+    return {"words": words, "evidence": clean}
+
+
+def _angle(con, a, n: int, problems: list) -> dict | None:
+    where = f"Angle {n}"
+    if not isinstance(a, dict):
+        problems.append(f"{where}: give name, pain and proof.")
+        return None
+    name = _words(a.get("name"), drafts.MAX_ANGLE)
+    if not name:
+        problems.append(f"{where}: give a name of 1 to {drafts.MAX_ANGLE} characters; it is the draft's angle line.")
+    pain = _part(con, f"{where}, pain", a.get("pain"), problems)
+    proof = _part(con, f"{where}, proof", a.get("proof"), problems)
+    if not (name and pain and proof):
+        return None
+    clean = {"name": name, "pain": pain, "proof": proof}
+    return {"id": _digest("ang-", clean), **clean}
+
+
+def _number(value, low, high, whole: bool):
+    try:
+        number = int(value) if whole else float(value)
+    except (TypeError, ValueError):
+        return None
+    if whole and (isinstance(value, bool) or float(value) != number):
+        return None
+    return number if low <= number <= high else None
+
+
+def validate(con, inputs: dict) -> dict:
+    """The plan version these inputs make, checked against §7.4 of the design. Every problem is listed."""
+    inputs = inputs if isinstance(inputs, dict) else {}
+    problems: list[str] = []
+    unknown = sorted(set(inputs) - INPUTS)
+    if unknown:
+        problems.append(f"Hunter does not know {', '.join(unknown)}. The daily limit, the ramp, the floor, the reply "
+                        "window and the sequence are not plan fields.")
+    parent = None if inputs.get("new_plan") else current(con)
+    plan_id = parent["plan"] if parent else _next_plan(con)
+    menu = _providers()
+
+    given = inputs.get("segments")
+    if not isinstance(given, list) or not 1 <= len(given) <= MAX_SEGMENTS:
+        problems.append(f"Give 1 to {MAX_SEGMENTS} segments.")
+        given = []
+    segments = [_segment(s, n, menu, problems) for n, s in enumerate(given, 1)]
+
+    given = inputs.get("angles")
+    fewest = 1 if parent else 2
+    if not isinstance(given, list) or not fewest <= len(given) <= MAX_ANGLES:
+        problems.append(f"Give {fewest} to {MAX_ANGLES} angles." + ("" if parent else " A first plan has 2 or 3."))
+        given = []
+    angles = [_angle(con, a, n, problems) for n, a in enumerate(given, 1)]
+
+    offer = _words(inputs.get("offer"), 300)
+    if len(offer) < 10:
+        problems.append("Describe the offer in 10 to 300 characters.")
+    active = checks.active_set(con)
+    if not active:
+        problems.append("There are no fit checks yet. Save them with hunter_preview_action save_checks first.")
+    elif inputs.get("check_set") != active["id"]:
+        problems.append(f"check_set must be the active check set, {active['id']}.")
+    batch_size = _number(inputs.get("batch_size"), MIN_BATCH, MAX_BATCH, whole=True)
+    if batch_size is None:
+        problems.append(f"batch_size is a whole number of first emails from {MIN_BATCH} to {MAX_BATCH}.")
+    spend_cap = _number(inputs.get("spend_cap"), 0, MAX_SPEND, whole=False)
+    if spend_cap is None:
+        problems.append(f"spend_cap is an amount from 0 to {MAX_SPEND:.0f} dollars.")
+
+    by_name = {"segment": {s["name"]: s for s in segments if s}, "angle": {a["name"]: a for a in angles if a}}
+    for kind, items in (("segment", segments), ("angle", angles)):
+        names = [i["name"] for i in items if i]
+        if len(names) != len(set(names)):
+            problems.append(f"Two {kind}s have the same name.")
+    plan_arms, pairs = [], set()
+    given = inputs.get("arms") if isinstance(inputs.get("arms"), list) else []
+    for n, a in enumerate(given, 1):
+        a = a if isinstance(a, dict) else {}
+        seg, ang = by_name["segment"].get(a.get("segment")), by_name["angle"].get(a.get("angle"))
+        if not seg or not ang:
+            problems.append(f"Arm {n} names a segment or angle that is not in the plan.")
+            continue
+        if a.get("status") not in STATUSES:
+            problems.append(f"Arm {n}: status is live, paused or retired.")
+            continue
+        if (seg["id"], ang["id"]) in pairs:
+            problems.append(f"Arm {n}: two arms are the same segment and angle.")
+            continue
+        pairs.add((seg["id"], ang["id"]))
+        plan_arms.append({"id": _digest("arm-", [plan_id, seg["id"], ang["id"]]), "segment": seg["id"],
+                          "angle": ang["id"], "status": a["status"]})
+    live_arms = [a for a in plan_arms if a["status"] == "live"]
+    if not live_arms or len(live_arms) > MAX_LIVE:
+        problems.append(f"A plan has 1 to {MAX_LIVE} live arms; this one has {len(live_arms)}.")
+    for kind, items in (("segment", segments), ("angle", angles)):
+        for item in items:
+            if item and not any(a[kind] == item["id"] for a in live_arms):
+                problems.append(f"The {kind} '{item['name']}' is used by no live arm.")
+
+    if parent:
+        segment_ids = {s["id"] for s in segments if s}
+        angle_ids = {a["id"] for a in angles if a}
+        segments_changed = (segment_ids != {s["id"] for s in parent["segments"]}
+                            or inputs.get("check_set") != parent["check_set"])
+        angles_changed = angle_ids != {a["id"] for a in parent["angles"]}
+        if segments_changed and angles_changed:
+            problems.append("This version changes both the segments (or the fit checks) and the angles. Change one at "
+                            "a time, so a result can be traced to its cause.")
+        if offer and offer != parent["offer"]:
+            problems.append(f"The offer differs from plan {parent['plan']}'s. A new offer starts a new plan: preview "
+                            "save_plan with new_plan true.")
+        if parent["sequence"] != SEQUENCE:
+            problems.append("The sequence changed since this plan was approved. Start a new plan with new_plan true.")
+    if won_deals_with_quotes(con) >= analyze.MIN_N:
+        kept = {a["id"] for a in (parent or {}).get("angles", [])}
+        for angle in angles:
+            if angle and angle["id"] not in kept and any(
+                    angle[part]["evidence"]["kind"] != "fact" for part in ("pain", "proof")):
+                problems.append(f"Angle '{angle['name']}': with buyer quotes from {analyze.MIN_N} or more won deals, "
+                                "a new angle's pain and proof cite won-deal facts.")
+    if problems:
+        raise ValueError("The plan was refused:\n- " + "\n- ".join(problems))
+    return {
+        "plan": plan_id, "version": parent["version"] + 1 if parent else 1,
+        "parent": parent["version"] if parent else None, "segments": segments, "check_set": active["id"],
+        "offer": offer, "angles": angles, "sequence": SEQUENCE, "arms": plan_arms, "floor": allocate.FLOOR,
+        "batch_size": batch_size, "spend_cap": spend_cap, "reply_window_days": REPLY_WINDOW_DAYS,
+        "seed": inputs.get("seed"),
+    }
+
+
+def basis(con, version: dict) -> dict:
+    """The counts that justified the plan when it was approved: wins, buyer quotes and labelled patterns."""
+    found = drafts._won_facts(con)
+    patterns = []
+    for goal in ("won", "meeting", "replied"):
+        patterns += [{"goal": goal, **{k: p[k] for k in ("dimension", "value", "direction", "label", "n")}}
+                     for p in analyze.patterns(con, goal=goal)["patterns"][:5]]
+    return {"won_deals_with_quotes": len({f["deal"] for f in found}), "buyer_quotes": len(found),
+            "patterns": patterns, "arms": {}}
+
+
+def _source_text(version: dict, evidence: dict) -> str:
+    if evidence["kind"] == "fact":
+        return f"a buyer on a won deal (fact {evidence['fact_id']})"
+    return "your description" if evidence["kind"] == "owner_description" else f"your page (source {evidence['source_id']})"
+
+
+def names(version: dict) -> tuple[dict, dict]:
+    return {s["id"]: s for s in version["segments"]}, {a["id"]: a for a in version["angles"]}
+
+
+def arm_name(version: dict, arm: dict) -> str:
+    segments, angles = names(version)
+    return f"{segments[arm['segment']]['name']} x {angles[arm['angle']]['name']}"
+
+
+def _segment_text(s: dict) -> str:
+    if s["source"] == "wikidata":
+        where = wikidata.describe(s["filters"])
+    elif s["source"] == "owner_list":
+        where = "companies from your own list"
+    else:
+        where = f"{', '.join(s['filters']['industries'])} in {'; '.join(s['filters']['cities'])}, from {s['source']}"
+    size = f", {s['size_band']}" if s["size_band"] else ""
+    return f"{s['name']}: {where}{size}; Hunter emails the {', '.join(s['titles'])}"
+
+
+def _sentence(con, v: dict, parent: dict | None) -> str:
+    replacing = (f", replacing version {parent['version']}" if parent and parent["plan"] == v["plan"] else
+                 f", a new plan replacing plan {parent['plan']}" if parent else "")
+    parts = [f"This approves plan {v['plan']} version {v['version']}{replacing}."]
+    parts.append("Segments: " + "; ".join(_segment_text(s) for s in v["segments"]) + ".")
+    parts.append(f"Fit checks: set {v['check_set']}. Offer: {v['offer']}")
+    for a in v["angles"]:
+        pain, proof = a["pain"], a["proof"]
+        parts.append(f"Angle \"{a['name']}\": pain \"{pain['words']}\", quoting \"{pain['evidence']['quote']}\" from "
+                     f"{_source_text(v, pain['evidence'])}; proof \"{proof['words']}\", quoting "
+                     f"\"{proof['evidence']['quote']}\" from {_source_text(v, proof['evidence'])}.")
+    parts.append("Arms: " + "; ".join(f"{arm_name(v, a)} ({a['status']})" for a in v["arms"]) + ".")
+    if parent:
+        was = pauses(con, parent)
+        for a in v["arms"]:
+            if a["status"] == "live" and a["id"] in was:
+                p = was[a["id"]]
+                parts.append(f"The guardrail paused {arm_name(v, a)} ({p['rule']}). This version sets it live again.")
+        gone = [a for a in live(con, parent) if a["id"] not in {x["id"] for x in v["arms"] if x["status"] == "live"}]
+        if gone:
+            parts.append("Approved emails on arms that are no longer live are cancelled before anything else is sent.")
+    parts.append(f"Each batch has {v['batch_size']} first emails, and its searches may spend up to "
+                 f"${v['spend_cap']:.2f}. Every live arm gets at least {allocate.FLOOR:.0%} of each batch; the split "
+                 f"follows interested replies once each person's {REPLY_WINDOW_DAYS}-day reply window closes.")
+    parts.append(CAVEAT + " Nothing is searched or sent.")
+    return " ".join(parts)
+
+
+def _bound(con, inputs: dict) -> None:
+    if "seed" not in inputs or "based_on" not in inputs:
+        raise ValueError("Preview the plan with outreach_preview save_plan.")
+    now = current(con)
+    if inputs["based_on"] != (now["event"] if now else None):
+        raise ValueError("The plan changed after this was shown. Preview it again.")
+
+
+def preview(con, inputs: dict) -> dict:
+    """Preview a plan version, bound to the plan approved now. Code adds the seed; the preview shows the whole plan."""
+    inputs = {**(inputs or {}), "seed": secrets.randbelow(2**31)}
+    now = current(con)
+    inputs["based_on"] = now["event"] if now else None
+    shown = actions.preview(con, "save_plan", 0, inputs)
+    return {**shown, "plan": validate(con, inputs), "caveat": CAVEAT}
+
+
+def _describe(con, target_id, inputs):
+    _bound(con, inputs)
+    v = validate(con, inputs)
+    return "outreach:plan", _sentence(con, v, current(con))
+
+
+def _preview_id(con, inputs: dict) -> str | None:
+    """The id of the preview being run now: its proposal was marked used a moment ago, in this transaction."""
+    row = con.execute("SELECT id, created_at, payload FROM proposal WHERE kind='action_preview' AND title='save_plan'"
+                      " AND status='used' AND json_extract(payload, '$.inputs.seed')=? ORDER BY id DESC LIMIT 1",
+                      (inputs["seed"],)).fetchone()
+    if not row:
+        return None
+    return f"{row['id']}-{actions._digest(row['id'], row['created_at'], json.loads(row['payload']))}"
+
+
+def _apply(con, target_id, inputs, actor):
+    _bound(con, inputs)
+    v = validate(con, inputs)
+    before = current(con)
+    v["basis"] = basis(con, v)
+    if before:  # logged first, so the newest gtm_plan event is always the approved version
+        log(con, "gtm_plan", actor, plan=before["plan"], version=before["version"], status="retired",
+            replaced_by={"plan": v["plan"], "version": v["version"]})
+    log(con, "gtm_plan", actor, **v, status="approved", preview_id=_preview_id(con, inputs))
+    return {"plan": v["plan"], "version": v["version"]}
+
+
+def retire_preview(con) -> dict:
+    now = current(con)
+    if not now:
+        raise ValueError("There is no approved plan to retire.")
+    return actions.preview(con, "retire_plan", 0, {"event": now["event"]})
+
+
+def _retire_describe(con, target_id, inputs):
+    now = current(con)
+    if not now:
+        raise ValueError("There is no approved plan to retire.")
+    if inputs.get("event") != now["event"]:
+        raise ValueError("The plan changed after this was shown. Preview it again.")
+    return "outreach:plan", (
+        f"This retires plan {now['plan']} version {now['version']} and stops planning. Approved emails on its arms that "
+        "have not gone are cancelled before anything else is sent. Outreach goes back to one target, saved with "
+        "save_target. Past plans stay in the reports. Nothing is sent.")
+
+
+def _retire_apply(con, target_id, inputs, actor):
+    now = current(con)
+    log(con, "gtm_plan", actor, plan=now["plan"], version=now["version"], status="retired", replaced_by=None)
+    return {"retired": {"plan": now["plan"], "version": now["version"]}}
+
+
+ACTIONS = {"save_plan": (_describe, _apply), "retire_plan": (_retire_describe, _retire_apply)}

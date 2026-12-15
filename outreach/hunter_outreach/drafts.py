@@ -16,6 +16,7 @@ from . import sb, settings
 
 STEPS = (1, 2, 3)
 DAYS_AFTER_FIRST = {1: 0, 2: 3, 3: 7}
+WORDS = {1: 60, 2: 50, 3: 30}  # Sellbird's word caps for each step (its style rules enforce them)
 BUYER_TYPES = ("buying_reason", "pain", "decision_criterion")
 MAX_BUYER_QUOTES = 15
 MAX_ANGLE = 120
@@ -34,7 +35,7 @@ RULES = (
 def _won_facts(con, limit: int | None = None, fact_id: int | None = None) -> list[dict]:
     """Facts of the buyer-quote kind on won deals. The one rule for what counts as a buyer quote."""
     marks = ",".join("?" * len(BUYER_TYPES))
-    sql = ("SELECT f.id, f.predicate, f.value, f.quote FROM fact f JOIN object o ON o.id=f.object_id"
+    sql = ("SELECT f.id, f.object_id, f.predicate, f.value, f.quote FROM fact f JOIN object o ON o.id=f.object_id"
            " WHERE o.type='deal' AND json_extract(o.props, '$.outcome')='won'"
            f" AND f.status IN ('extracted', 'confirmed', 'observed') AND f.predicate IN ({marks})")
     args: list = list(BUYER_TYPES)
@@ -45,8 +46,8 @@ def _won_facts(con, limit: int | None = None, fact_id: int | None = None) -> lis
     if limit:
         sql += " LIMIT ?"
         args.append(limit)
-    return [{"fact_id": r["id"], "type": r["predicate"], "value": r["value"], "quote": r["quote"]}
-            for r in con.execute(sql, args)]
+    return [{"fact_id": r["id"], "deal": r["object_id"], "type": r["predicate"], "value": r["value"],
+             "quote": r["quote"]} for r in con.execute(sql, args)]
 
 
 def buyer_quotes(con) -> list[dict]:

@@ -36,6 +36,11 @@ def current(con) -> dict | None:
 
 
 def _describe(con, target_id, inputs):
+    from . import plan  # here, not at the top: plan uses this module's helpers
+
+    if plan.current(con):
+        raise ValueError("A plan is approved, so the target is not used: change the plan instead "
+                         "(outreach_preview save_plan), or retire it (outreach_preview retire_plan).")
     t = validate(inputs)
     active = checks.active_set(con)
     fit = (f"Fit is judged by the {len(active['checks'])} active checks." if active
