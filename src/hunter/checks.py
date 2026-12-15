@@ -8,6 +8,7 @@ Sellbird connector, reads the pages and hands answers back.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -97,6 +98,28 @@ def save_page(con, account_id: int, url: str, text: str, fetched_at: str | None 
     if not changed:
         con.execute("UPDATE source_record SET source_ts=?, text=? WHERE id=?", (read_at, text, page_id))
     return page_id
+
+
+OWNER_KINDS = ("owner_page", "owner_description")
+
+
+def save_owner_text(con, kind: str, text: str, url: str = "") -> int:
+    """Store the owner's own words, a page of their own site or the description they gave in chat. Does not commit.
+
+    Each distinct text is a record of its own, so a quote checked against it can be checked again after
+    the owner's site changes. Owner records are never cleared with prospects' pages (`expire_pages`).
+    """
+    if kind not in OWNER_KINDS:
+        raise ValueError("The kind of an owner record is owner_page or owner_description.")
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("There is no text to save.")
+    if kind == "owner_page" and not url:
+        raise ValueError("A page of the owner's site needs its url.")
+    digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+    key = f"{url if kind == 'owner_page' else 'description'}#{digest}"
+    record, _ = ingest.put_source(con, "owner", kind, key, {"url": url} if url else {}, text, now())
+    return record
 
 
 def pages(con, account_id: int) -> list[dict]:

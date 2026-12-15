@@ -407,3 +407,24 @@ async def second_sendable(con, email="ben@harbor.example"):
     ids = [i["id"] for i in out["items"]]
     await approve(con, ids)
     return account, ids
+
+
+OWNER_SITE = {"robots": "", "pages": {
+    "/": ("<html><body><h1>Fernhill Payroll</h1><p>Payroll checks for haulage firms. We cut payroll corrections "
+          "by half for finance teams that run weekly driver pay. Every payslip is checked against the timesheet "
+          "before it goes out, so overtime questions are answered before anyone asks.</p>"
+          '<a href="/contact">Contact us</a></body></html>'),
+    "/contact": "<html><body><p>Talk to our payroll team on weekdays.</p></body></html>",
+}}
+DESCRIPTION = ("We sell payroll checks to UK haulage firms with 50 to 500 staff. Finance managers hate re-running "
+               "payroll when drivers' hours come in wrong.")
+
+
+async def owner_material(con):
+    """The owner's site and description saved as owner records: {"page": id, "description": id}."""
+    from hunter_outreach import owner
+
+    out = await owner.read_own_site(con, "fernhill.example", DESCRIPTION,
+                                    http=Web({"fernhill.example": OWNER_SITE}).client(), sleep=no_sleep)
+    kinds = {s["kind"]: s["source_id"] for s in out["sources"]}
+    return {"page": kinds["owner_page"], "description": kinds["owner_description"]}

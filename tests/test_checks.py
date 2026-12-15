@@ -204,3 +204,27 @@ def test_answers_and_pages_come_from_the_company_s_current_website_only(con, lea
     got = checks.answers(con, lead, checks.active_set(con))
     assert got["phone_only_booking"]["answer"] == "no"
     assert [p["url"] for p in checks.lead_detail(con, lead)["pages"]] == ["https://lakeview-dental.example/"]
+
+
+def test_the_owner_s_own_words_are_kept_as_owner_records_one_per_text(con):
+    url = "https://fernhill.example/results"
+    page = checks.save_owner_text(con, "owner_page", "We cut payroll corrections by half.", url=url)
+    again = checks.save_owner_text(con, "owner_page", "We cut payroll corrections by half.", url=url)
+    changed = checks.save_owner_text(con, "owner_page", "We now cut corrections by two thirds.", url=url)
+    described = checks.save_owner_text(con, "owner_description", "We sell payroll checks to haulage firms.")
+    rows = {r["id"]: r for r in con.execute("SELECT id, kind, text FROM source_record WHERE source='owner'")}
+    assert page == again and changed != page and len(rows) == 3
+    assert rows[page]["text"] == "We cut payroll corrections by half."
+    assert rows[described]["kind"] == "owner_description"
+    assert checks.expire_pages(con, days=-1) == 0  # only prospects' pages are cleared
+    assert con.execute("SELECT text FROM source_record WHERE id=?", (page,)).fetchone()["text"]
+
+
+@pytest.mark.parametrize("kind, text, url, message", [
+    ("web_page", "Some words of ours.", "", "owner_page or owner_description"),
+    ("owner_description", "   ", "", "no text"),
+    ("owner_page", "Some words of ours.", "", "needs its url"),
+])
+def test_an_owner_record_needs_a_kind_text_and_for_a_page_its_url(con, kind, text, url, message):
+    with pytest.raises(ValueError, match=message):
+        checks.save_owner_text(con, kind, text, url=url)
