@@ -10,16 +10,19 @@ Nothing here calls a model or the network.
 from __future__ import annotations
 
 import csv
+import json
 import re
 from pathlib import Path
 
 from . import ingest
+from .store import log
 
 KINDS = ("outbound", "inbound")
 TOOLS = ("instantly", "smartlead", "lemlist", "apollo", "hubspot")
 LAYOUT_NAMES = (*TOOLS, "generic")
 TOOL_NAMES = {"instantly": "Instantly", "smartlead": "Smartlead", "lemlist": "lemlist", "apollo": "Apollo",
               "hubspot": "HubSpot sequences", "generic": "another tool", "inbound": "inbound leads"}
+UNNAMED = "unnamed"
 OPENS = "opens are not reliable"
 CLICKS = "clicks are not used"
 
@@ -303,3 +306,170 @@ def combine(reads: list[dict]) -> dict:
         "template": first.get("template") or "", "first_sent": dates[0] if dates else None,
         "last_sent": dates[-1] if dates else None,
     }
+
+
+# --- outbound history -------------------------------------------------------------------
+
+
+def _rows(path: Path) -> tuple[list[str], list[dict]]:
+    with path.open(newline="", encoding="utf-8-sig", errors="replace") as handle:
+        reader = csv.DictReader(handle, dialect=ingest.csv_dialect(path))
+        rows = [{k: v or "" for k, v in raw.items() if k is not None} for raw in reader]
+        return list(reader.fieldnames or []), rows
+
+
+def _layout(path: Path, headers: list[str], named: str | None) -> str:
+    """The layout named, else the one whose signature matches, else generic. Two matches import nothing."""
+    if named:
+        if named not in LAYOUT_NAMES:
+            raise ValueError(f"'{named}' is not a layout. Use one of: {', '.join(LAYOUT_NAMES)}.")
+        return named
+    found = detect(headers)
+    if len(found) > 1:
+        raise ValueError(f"{path.name} matches two layouts, {' and '.join(TOOL_NAMES[f] for f in found)}, so nothing "
+                         "was imported. Ask which tool it came from, and import it again with layout.")
+    return found[0] if found else "generic"
+
+
+def _counted(values: list[list[str]]) -> dict[str, dict[str, int]]:
+    """Unreadable values, by what they were meant to be and as written: {"status": {"Pending Review": 8}}."""
+    out: dict[str, dict[str, int]] = {}
+    for what, value in values:
+        out.setdefault(what, {}).setdefault(value, 0)
+        out[what][value] += 1
+    return out
+
+
+def _latest(reads: list[dict], field: str) -> str:
+    return next((r[field] for r in reversed(reads) if r.get(field)), "")
+
+
+def _person(con, source: str, src_id: int, email: str, reads: list[dict]) -> tuple[int, int | None]:
+    """The contact (known by its email, as Hunter's own sends are) and its account."""
+    domain = _latest(reads, "domain") or email.rpartition("@")[2]
+    account_props: dict = {}
+    for r in reads:
+        account_props.update(r.get("account") or {})
+    account = ingest.resolve_account(con, src_id, source, _latest(reads, "company") or None, domain, props=account_props)
+    name = " ".join(filter(None, [_latest(reads, "first_name"), _latest(reads, "last_name")]))
+    known = con.execute("SELECT name FROM object WHERE type='contact' AND key=?", (email,)).fetchone()
+    contact = ingest.upsert_object(con, "contact", email, name or (known["name"] if known else email),
+                                   {"email": email, "title": _latest(reads, "title")}, src_id)
+    if account:
+        ingest.add_link(con, "contact_account", contact, account, src_id)
+    return contact, account
+
+
+def stored(con, source: str, campaign: str, email: str) -> list[tuple[int, dict]]:
+    """Every stored row for one person in one campaign of one tool: (source record id, payload), oldest first."""
+    prefix = f"{campaign}:{email}:"
+    return [(r["id"], json.loads(r["payload"])) for r in con.execute(
+        "SELECT id, payload FROM source_record WHERE source=? AND kind='outbound' AND substr(source_id, 1, ?)=? ORDER BY id",
+        (source, len(prefix), prefix))]
+
+
+def rebuild(con, source: str, campaign: str, email: str) -> None:
+    """One person's deal for one campaign, built from every stored row with its key, as sellbird.py builds Hunter's own.
+
+    A bounced address was never reached, and a person never sent to was never contacted: neither is a deal.
+    """
+    rows = stored(con, source, campaign, email)
+    reads = [payload["read"] for _, payload in rows]
+    person = combine(reads)
+    key = f"{source}:{campaign}:{email}"
+    if person["bounced"] or not person["sent"]:
+        ingest.remove_object(con, "deal", key)
+        return
+    src_id = rows[-1][0]
+    contact, account = _person(con, source, src_id, email, reads)
+    name = " ".join(filter(None, [_latest(reads, "first_name"), _latest(reads, "last_name")])) or email
+    where = _latest(reads, "company") or ingest.norm_domain(_latest(reads, "domain")) or "an unnamed company"
+    campaign_name = _latest(reads, "campaign") or UNNAMED
+    replied = person["replied"]
+    props = {
+        "origin": "outbound", "sender": source, "campaign": campaign_name, "template": person["template"],
+        "replied": YES if replied else NO, "meeting": (YES if person["meeting"] else NO) if replied else None,
+        "outcome": "open" if replied else "none", "interested": YES if person["interested"] else NO,
+        "unsubscribed": YES if person["unsubscribed"] else NO, "reply_step": person["reply_step"],
+        "steps_sent": person["steps_sent"], "first_sent": person["first_sent"],
+    }
+    deal = ingest.upsert_object(con, "deal", key, f"{name} at {where} ({campaign_name}, {TOOL_NAMES[source]})", props, src_id)
+    if not replied:  # an import never clears a property, so a reply that no longer counts is cleared here
+        ingest.clear_props(con, "deal", key, ("meeting", "reply_step"))
+    if account:
+        ingest.add_link(con, "deal_account", deal, account, src_id)
+    ingest.add_link(con, "deal_contact", deal, contact, src_id)
+
+
+def _emailed_by_hunter(con, emails: set[str]) -> int:
+    """How many of these people Hunter's own outreach also emailed: they have a deal from its records."""
+    return sum(bool(con.execute(
+        "SELECT 1 FROM link l JOIN object d ON d.id=l.from_id JOIN object c ON c.id=l.to_id WHERE l.type='deal_contact'"
+        " AND c.type='contact' AND c.key=? AND d.key LIKE 'sellbird:%' LIMIT 1", (email,)).fetchone()) for email in emails)
+
+
+def import_outbound(con, path: str | Path, layout: str | None = None) -> dict:
+    """Import one export of another tool's outbound results. Safe to repeat: a row known by its tool, campaign,
+    email and step changes nothing when it has not changed, whatever the file is called. All or nothing."""
+    path = Path(path)
+    headers, raws = _rows(path)
+    name = _layout(path, headers, layout)
+    spec = LAYOUTS[name]
+    cols = columns_of(spec["columns"], spec["ignored"], headers)
+    if "email" not in cols["fields"]:
+        raise ValueError(f"{path.name} has no email column for {TOOL_NAMES[name] if name != 'generic' else 'the generic layout'} "
+                         f"({', '.join(spec['columns']['email'])}), so nothing was imported. Its columns are: "
+                         f"{', '.join(h for h in headers if h)}.")
+    counts = {"rows": len(raws), "skipped_no_email": 0, "merged_rows": 0, "new_or_changed": 0}
+    merged: dict[tuple, tuple[dict, dict]] = {}
+    for raw in raws:
+        row = read_outbound(cols, raw)
+        if "@" not in row["email"]:
+            counts["skipped_no_email"] += 1
+            continue
+        ident = (ingest.slug(row["campaign"]) or UNNAMED, row["email"], row["step"])
+        if ident in merged:  # the same row twice in one file: the later values fill in the earlier ones
+            counts["merged_rows"] += 1
+            raw = {**merged[ident][0], **{k: v for k, v in raw.items() if str(v).strip()}}
+            row = read_outbound(cols, raw)
+        merged[ident] = (raw, row)
+    people: dict[tuple, list[dict]] = {}
+    for (campaign, email, _), (_, row) in merged.items():
+        people.setdefault((campaign, email), []).append(row)
+    with ingest.all_or_nothing(con):
+        changed = set()
+        for (campaign, email, step), (raw, row) in merged.items():
+            _, new = ingest.put_source(con, name, "outbound", f"{campaign}:{email}:{'' if step is None else step}",
+                                       {"layout": name, "row": raw, "read": row}, source_ts=row["sent_date"])
+            if new:
+                counts["new_or_changed"] += 1
+                changed.add((campaign, email))
+        for campaign, email in sorted(changed):
+            rebuild(con, name, campaign, email)
+        summary = [combine(reads) for reads in people.values()]
+        reads = [row for _, row in merged.values()]
+        counts.update(
+            people=len({email for _, email in people}), campaigns=len({campaign for campaign, _ in people}),
+            sent=sum(p["sent"] for p in summary), replied=sum(p["replied"] for p in summary),
+            interested=sum(p["interested"] for p in summary), meetings=sum(p["meeting"] for p in summary),
+            bounced=sum(p["bounced"] for p in summary), unsubscribed=sum(p["unsubscribed"] for p in summary),
+            auto_replies=sum(p["auto_reply"] for p in summary), disagreements=sum(r["disagree"] for r in reads),
+            not_sent=sum(not p["sent"] and not p["unreadable"] for p in summary),
+            unreadable_rows=sum(r["unreadable"] for r in reads),
+        )
+        if counts["new_or_changed"]:
+            log(con, "platform_import", "hunter", kind="outbound", layout=name, **counts)
+    result = {"file": path.name, "kind": "outbound", "layout": name, **counts,
+              "unreadable": _counted([u for r in reads for u in r["unread"]]),
+              "columns": {"read": list(cols["fields"].values()) + list(cols["extra"]), "ignored": cols["ignored"],
+                          "unknown": cols["unknown"]},
+              "also_emailed_by_hunter": _emailed_by_hunter(con, {email for _, email in people})}
+    notes = []
+    if "replied" not in cols["fields"] and "status" not in cols["fields"]:
+        notes.append("This file has no reply or status column, so its rows count as sends only.")
+    if "campaign" not in cols["fields"]:
+        notes.append(f"This file has no campaign column, so its rows are under the campaign '{UNNAMED}'. Two such files "
+                     "are merged person by person.")
+    if notes:
+        result["notes"] = notes
+    return result

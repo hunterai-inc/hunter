@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -161,3 +162,208 @@ def test_rows_per_step_and_one_row_per_person_give_the_same_person():
 def test_a_reply_text_column_is_ignored_with_its_reason():
     cols = platforms.columns_of(GENERIC["columns"], GENERIC["ignored"], ["email", "Reply Text"])
     assert cols["ignored"] == [{"column": "Reply Text", "reason": "reply text is not read in this version"}]
+
+
+# --- importing outbound history ---------------------------------------------------------
+
+EXPECTED = {  # what each fixture was built to give
+    "instantly.csv": dict(layout="instantly", rows=10, skipped_no_email=1, people=9, campaigns=2, sent=7, replied=2,
+                          interested=2, meetings=1, bounced=1, unsubscribed=1, auto_replies=1, not_sent=1,
+                          unreadable={"status": {"Pending Review": 1}}, unknown=["Personalization"], deals=6),
+    "smartlead.csv": dict(layout="smartlead", rows=12, skipped_no_email=1, people=9, campaigns=1, sent=8, replied=3,
+                          interested=2, meetings=1, bounced=1, unsubscribed=1, auto_replies=1, not_sent=0,
+                          unreadable={"status": {"Wrong Campaign": 1}}, unknown=["lead_owner"], deals=7),
+    "lemlist.csv": dict(layout="lemlist", rows=9, skipped_no_email=1, people=8, campaigns=1, sent=7, replied=2,
+                        interested=2, meetings=1, bounced=1, unsubscribed=1, auto_replies=1, not_sent=0,
+                        unreadable={"status": {"reviewed": 1}}, unknown=["icebreaker"], deals=6),
+    "apollo.csv": dict(layout="apollo", rows=9, skipped_no_email=1, people=8, campaigns=1, sent=7, replied=2,
+                       interested=2, meetings=1, bounced=1, unsubscribed=1, auto_replies=1, not_sent=0,
+                       unreadable={"status": {"Snoozed": 1}}, unknown=["Lead Owner"], deals=6),
+    "hubspot-sequences.csv": dict(layout="hubspot", rows=9, skipped_no_email=1, people=8, campaigns=1, sent=7,
+                                  replied=2, interested=1, meetings=1, bounced=1, unsubscribed=1, auto_replies=1,
+                                  not_sent=0, unreadable={"status": {"Unenrolled manually": 1}},
+                                  unknown=["Contact owner"], deals=6),
+    "generic-outbound.csv": dict(layout="generic", rows=9, skipped_no_email=1, people=8, campaigns=1, sent=7,
+                                 replied=2, interested=2, meetings=1, bounced=1, unsubscribed=1, auto_replies=1,
+                                 not_sent=0, unreadable={"status": {"archived": 1}}, unknown=["notes"], deals=6),
+}
+
+
+def deals(con, source):
+    return {r["key"]: json.loads(r["props"]) for r in con.execute(
+        "SELECT key, props FROM object WHERE type='deal' AND key LIKE ?", (f"{source}:%",))}
+
+
+def snapshot(con):
+    return {table: con.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
+            for table in ("source_record", "object", "link", "event")}
+
+
+@pytest.mark.parametrize("file", sorted(EXPECTED))
+def test_each_fixture_imports_with_the_counts_it_was_built_to_give(con, file):
+    want = dict(EXPECTED[file])
+    out = platforms.import_outbound(con, FIXTURES / file, "generic" if file.startswith("generic") else None)
+    assert len(deals(con, want["layout"])) == want.pop("deals")
+    assert out["columns"]["unknown"] == want.pop("unknown")
+    assert {k: out[k] for k in want} == want
+    assert out["disagreements"] == 0 and out["merged_rows"] == 0
+    assert all(i["reason"] in (platforms.OPENS, platforms.CLICKS) for i in out["columns"]["ignored"])
+
+
+def test_a_replied_person_s_deal_is_built_like_hunter_s_own_and_a_silent_one_is_no_reply(con):
+    platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    got = deals(con, "instantly")
+    ben, ana = got["instantly:spring_clinics:ben@northwind.example"], got["instantly:spring_clinics:ana@brightledger.example"]
+    assert {k: ben[k] for k in ("origin", "sender", "campaign", "template", "replied", "interested", "meeting", "outcome",
+                                "steps_sent", "first_sent")} == {
+        "origin": "outbound", "sender": "instantly", "campaign": "Spring clinics", "template": "A", "replied": "yes",
+        "interested": "yes", "meeting": "no", "outcome": "open", "steps_sent": 1, "first_sent": "2026-03-02"}
+    assert ana["replied"] == "no" and ana["outcome"] == "none" and "meeting" not in ana and ana["steps_sent"] == 3
+    assert got["instantly:winter_clinics:cara@harbor.example"]["meeting"] == "yes"
+    name = con.execute("SELECT name FROM object WHERE key='instantly:spring_clinics:ben@northwind.example'").fetchone()[0]
+    assert name == "Ben Brook at Northwind Clinics (Spring clinics, Instantly)"
+
+
+def test_no_deal_for_a_bounce_an_unreadable_row_or_someone_never_sent_to(con):
+    platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    keys = set(deals(con, "instantly"))
+    assert not {k for k in keys if k.endswith(("dev@cedar.example", "gus@pine.example", "jo@birch.example"))}
+
+
+def test_companies_and_people_come_with_the_deals_and_a_free_mail_domain_makes_no_company(con):
+    platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    northwind = con.execute("SELECT props FROM object WHERE type='account' AND key='northwind.example'").fetchone()
+    assert json.loads(northwind["props"])["industry"] == "Healthcare"
+    assert not con.execute("SELECT 1 FROM object WHERE type='account' AND key='gmail.com'").fetchone()
+    hal = con.execute("SELECT o.name, o.key FROM link l JOIN object c ON c.id=l.from_id JOIN object o ON o.id=l.to_id "
+                      "WHERE l.type='contact_account' AND c.key='hal@gmail.com'").fetchone()
+    assert hal["name"] == "Hart Consulting" and hal["key"] == "name:hart_consulting"
+
+
+def test_the_same_file_twice_or_under_another_name_changes_nothing(con, tmp_path):
+    platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    before = snapshot(con)
+    again = platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    renamed = tmp_path / "instantly-export-december.csv"
+    renamed.write_bytes((FIXTURES / "instantly.csv").read_bytes())
+    platforms.import_outbound(con, renamed)
+    assert again["new_or_changed"] == 0 and snapshot(con) == before
+
+
+def test_one_changed_row_changes_one_deal_and_logs_one_event(con, tmp_path):
+    platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    events = con.execute("SELECT COUNT(*) FROM event WHERE type='platform_import'").fetchone()[0]
+    changed = tmp_path / "instantly.csv"
+    text = (FIXTURES / "instantly.csv").read_text()
+    changed.write_text(text.replace("Spring clinics,3,A,2026-03-10,0,Completed", "Spring clinics,3,A,2026-03-10,1,Interested"))
+    before = deals(con, "instantly")
+    out = platforms.import_outbound(con, changed)
+    after = deals(con, "instantly")
+    assert out["new_or_changed"] == 1
+    assert [k for k in after if after[k] != before[k]] == ["instantly:spring_clinics:ana@brightledger.example"]
+    assert con.execute("SELECT COUNT(*) FROM event WHERE type='platform_import'").fetchone()[0] == events + 1
+
+
+def test_a_file_with_a_row_per_step_and_one_with_a_row_per_person_give_the_same_deal(con, tmp_path, monkeypatch):
+    from hunter import store
+
+    platforms.import_outbound(con, FIXTURES / "smartlead.csv")
+    per_step = deals(con, "smartlead")["smartlead:spring_clinics:ana@quill.example"]
+    one = tmp_path / "one.csv"
+    lines = (FIXTURES / "smartlead.csv").read_text().splitlines()
+    one.write_text("\n".join([lines[0], lines[2]]) + "\n")
+    monkeypatch.setenv("HUNTER_HOME", str(tmp_path / "other"))
+    other = store.connect()
+    platforms.import_outbound(other, one)
+    per_person = deals(other, "smartlead")["smartlead:spring_clinics:ana@quill.example"]
+    other.close()
+    keep = ("replied", "interested", "meeting", "outcome", "steps_sent", "reply_step")
+    assert {k: per_step[k] for k in keep} == {k: per_person[k] for k in keep}
+    assert per_step["reply_step"] == 2 and per_step["first_sent"] == "2026-04-01"
+
+
+def test_the_same_row_twice_in_one_file_is_merged_and_counted(con, tmp_path):
+    doubled = tmp_path / "twice.csv"
+    lines = (FIXTURES / "instantly.csv").read_text().splitlines()
+    doubled.write_text("\n".join([*lines, lines[2]]) + "\n")
+    assert platforms.import_outbound(con, doubled)["merged_rows"] == 1
+
+
+def test_a_person_hunter_emailed_and_found_in_an_import_is_one_contact_with_two_deals(con):
+    from hunter import ingest
+
+    ingest.import_rows(con, "deal", [{"_id": "p1", "name": "Ben Brook at Northwind Clinics", "outcome": "none",
+                                      "replied": "no", "contact_email": "ben@northwind.example"}], "sellbird")
+    out = platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    assert out["also_emailed_by_hunter"] == 1
+    assert con.execute("SELECT COUNT(*) FROM object WHERE type='contact' AND key='ben@northwind.example'").fetchone()[0] == 1
+    linked = con.execute("SELECT d.key FROM link l JOIN object d ON d.id=l.from_id JOIN object c ON c.id=l.to_id "
+                         "WHERE l.type='deal_contact' AND c.key='ben@northwind.example' ORDER BY d.key").fetchall()
+    assert [r[0] for r in linked] == ["instantly:spring_clinics:ben@northwind.example", "sellbird:p1"]
+
+
+def test_a_named_layout_without_its_email_column_imports_nothing_and_names_it(con, tmp_path):
+    path = write_csv(tmp_path / "x.csv", [{"Lead Email Address": "a@b.example", "Campaign": "c", "Lead Status": "sent"}])
+    with pytest.raises(ValueError, match=r"no email column for Instantly \(Email\).*Lead Email Address, Campaign, Lead Status"):
+        platforms.import_outbound(con, path, "instantly")
+    with pytest.raises(ValueError, match="no email column for the generic layout"):
+        platforms.import_outbound(con, path)
+    assert not con.execute("SELECT 1 FROM source_record").fetchone()
+
+
+def test_a_file_that_matches_two_layouts_imports_nothing_and_names_both(con, tmp_path):
+    path = write_csv(tmp_path / "both.csv", [{"Email": "a@b.example", "Lead Status": "sent", "Campaign": "c",
+                                              "lead_category": "", "campaign_name": "c"}])
+    with pytest.raises(ValueError, match="matches two layouts, Instantly and Smartlead"):
+        platforms.import_outbound(con, path)
+    assert platforms.import_outbound(con, path, "smartlead")["layout"] == "smartlead"
+
+
+def test_an_import_that_fails_part_way_stores_nothing(con, monkeypatch):
+    calls = []
+
+    def broken(*args):
+        calls.append(args)
+        if len(calls) == 2:
+            raise sqlite3.OperationalError("disk I/O error")
+        return real(*args)
+
+    real = platforms.rebuild
+    monkeypatch.setattr(platforms, "rebuild", broken)
+    with pytest.raises(sqlite3.OperationalError):
+        platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    assert not con.execute("SELECT 1 FROM source_record").fetchone()
+    assert not con.execute("SELECT 1 FROM object").fetchone()
+
+
+def test_a_file_with_no_reply_and_no_campaign_column_says_so(con, tmp_path):
+    path = write_csv(tmp_path / "sends.csv", [{"email": "ana@aspen.example", "sent_date": "2026-08-02"}])
+    out = platforms.import_outbound(con, path, "generic")
+    assert out["sent"] == 1 and len(out["notes"]) == 2
+    assert deals(con, "generic")["generic:unnamed:ana@aspen.example"]["replied"] == "no"
+
+
+def test_a_date_hunter_cannot_read_is_reported_and_the_status_still_counts(con, tmp_path):
+    path = write_csv(tmp_path / "x.csv", [{"email": "a@aspen.example", "campaign": "c", "status": "sent",
+                                           "sent_date": "3/2/2026 9:15 AM"}])
+    out = platforms.import_outbound(con, path, "generic")
+    assert out["sent"] == 1 and out["unreadable"] == {"sent date": {"3/2/2026 9:15 AM": 1}}
+
+
+def test_an_export_saved_by_a_european_spreadsheet_imports_the_same(con, tmp_path):
+    text = (FIXTURES / "instantly.csv").read_text()
+    europe = tmp_path / "instantly-excel.csv"
+    europe.write_bytes(("﻿" + text.replace(",", ";").replace("\n", "\r\n")).encode("utf-8"))
+    out = platforms.import_outbound(con, europe)
+    want = {k: v for k, v in EXPECTED["instantly.csv"].items() if k not in ("deals", "unknown")}
+    assert {k: out[k] for k in want} == want
+
+
+def test_one_person_in_two_campaigns_is_one_contact_with_two_deals_and_counted_once(con, tmp_path):
+    path = write_csv(tmp_path / "x.csv", [
+        {"email": "a@aspen.example", "campaign": "Spring", "status": "interested"},
+        {"email": "a@aspen.example", "campaign": "Winter", "status": "sent"}])
+    out = platforms.import_outbound(con, path, "generic")
+    assert (out["people"], out["campaigns"], out["sent"], out["replied"]) == (1, 2, 2, 1)
+    assert set(deals(con, "generic")) == {"generic:spring:a@aspen.example", "generic:winter:a@aspen.example"}
+    assert con.execute("SELECT COUNT(*) FROM object WHERE type='contact'").fetchone()[0] == 1
