@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from datetime import datetime, timezone
 from email.utils import parseaddr
 from pathlib import Path
 from urllib.parse import quote
@@ -83,6 +84,16 @@ async def state(workspace: str | None = None) -> StateManager:
     manager = StateManager(str(db_path(workspace)))
     await manager.init_db()
     return manager
+
+
+async def cancel_approved(st: StateManager, item_id, reason: str) -> bool:
+    """Cancel an email only while it is still approved. False when the sender claimed it or it already changed."""
+    async with st._connect() as db:
+        cursor = await db.execute(
+            "UPDATE outbox SET status='cancelled', error=?, updated_at=? WHERE id=? AND status='approved'",
+            (reason, datetime.now(timezone.utc).replace(tzinfo=None).isoformat(), item_id))
+        await db.commit()
+        return cursor.rowcount == 1
 
 
 def rows(sql: str, params: tuple = (), workspace: str | None = None) -> list[dict]:

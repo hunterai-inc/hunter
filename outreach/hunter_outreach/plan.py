@@ -549,13 +549,24 @@ async def guard(con, st=None, now: datetime | None = None) -> dict:
             sent=c["sent"], opted_out=c["opted_out"], bounced=c["bounced"],
             cancelled=sum(drafted[f"outbox:{r['id']}"]["arm"] == arm["id"] for r in waiting))
     con.commit()
+    cancelled = 0
     for row in waiting:
         arm = drafted[f"outbox:{row['id']}"]["arm"]
         reason = ("Its arm was paused by a guardrail" if arm in stopping or (v and arm in pauses(con, v))
                   else "Its arm is no longer live in the plan")
-        await st.update_outbox_item(row["id"], status="cancelled", error=reason)
-        actions.record_decision(con, "cancel_email", f"outbox:{row['id']}", reason=reason)
-    return {"paused": [{"arm": arm["id"], "rule": rule} for arm, rule, _ in paused], "cancelled": len(waiting)}
+        if await sb.cancel_approved(st, row["id"], reason):  # not one the sender has claimed since
+            actions.record_decision(con, "cancel_email", f"outbox:{row['id']}", reason=reason)
+            cancelled += 1
+    return {"paused": [{"arm": arm["id"], "rule": rule} for arm, rule, _ in paused], "cancelled": cancelled}
+
+
+def arm_is_live(con, target: str) -> bool:
+    """False when the email was drafted on an arm that is not live now. True for one drafted without a plan."""
+    drafted = drafted_arms(con).get(target)
+    if not drafted:
+        return True
+    v = current(con)
+    return bool(v) and drafted["arm"] in {a["id"] for a in live(con, v)}
 
 
 async def after_change(con, done: dict) -> dict:

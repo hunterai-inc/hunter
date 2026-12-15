@@ -327,6 +327,19 @@ async def send_due(con, st, gmail, s: dict, now: datetime, sleep, rng, clock=Non
                 continue
         if await st.get_setting(PAUSED):  # paused from chat, or by Gmail, since the cycle began
             break
+        try:  # the arm is checked again right before the claim: a pause or retire since the guard ran stops it
+            live = plan.arm_is_live(con, target)
+        except Exception as error:  # fail closed: this email is held and nothing more goes this cycle
+            log(con, "gtm_guard_error", "hunter", error=f"arm check: {type(error).__name__}: {error}", count=0)
+            con.commit()
+            counts["held"] += 1
+            break
+        if not live:
+            reason = "Its arm is no longer live in the plan"
+            if await sb.cancel_approved(st, item["id"], reason):
+                actions.record_decision(con, "cancel_email", target, reason=reason)
+                counts["cancelled"] += 1
+            continue
         if not await st.claim_outbox_item(item["id"]):
             continue
         try:

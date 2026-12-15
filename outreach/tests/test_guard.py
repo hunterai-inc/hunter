@@ -1,7 +1,7 @@
 import json
 
 from conftest import (NOW, StandInGmail, approved_on, approved_plan, first_sent, item, no_sleep, plan_inputs,
-                      reply_event, run_plan, sendable)
+                      reply_event, sendable)
 
 from hunter import actions
 from hunter_outreach import plan, sb, sendcheck, sender
@@ -30,7 +30,7 @@ async def test_an_arm_over_its_bounce_rule_pauses_cancels_its_unsent_emails_and_
     assert item(first)["error"] == "Its arm was paused by a guardrail"
     st = await sb.state()
     ctx = sendcheck.Context(con=con, st=st, settings={}, approvals={}, now=NOW)
-    assert (await sendcheck.approved(ctx, item(first)))[0] == "hold"  # send check 1 holds it
+    assert await sendcheck.approved(ctx, item(first)) == ("hold", "It is not approved in the outreach records")
     assert plan.open_allocation(con)["slots"] == {b: 20}
     await plan.guard(con)
     assert len(paused_events(con)) == 1  # paused once
@@ -92,3 +92,63 @@ async def test_a_working_guardrail_lets_the_cycle_send(con):
     await sendable(con)
     out = await sender.cycle(gmail=StandInGmail(), now=NOW, sleep=no_sleep)
     assert out["sent"] == 1
+
+
+async def test_a_cancel_never_overwrites_an_email_the_sender_has_just_claimed(con, monkeypatch):
+    import sqlite3
+
+    _, v = await approved_plan(con)
+    a = v["arms"][0]["id"]
+    for n in range(10):
+        await first_sent(con, a, f"p{n}", SENT)
+    reply_event(con, "p0", kind="outreach_bounce")
+    claimed = await approved_on(con, a, "q1")
+    real = sb.rows
+
+    def rows_then_claim(sql, *args, **kwargs):
+        out = real(sql, *args, **kwargs)
+        if "status='approved'" in sql:  # the sender claims it after the guard's read, before its cancel
+            db = sqlite3.connect(sb.db_path())
+            db.execute("UPDATE outbox SET status='sending' WHERE id=?", (claimed,))
+            db.commit()
+            db.close()
+        return out
+
+    monkeypatch.setattr(sb, "rows", rows_then_claim)
+    out = await plan.guard(con)
+    monkeypatch.setattr(sb, "rows", real)
+    assert out["cancelled"] == 0 and item(claimed)["status"] == "sending"
+    assert con.execute("SELECT COUNT(*) FROM event WHERE type='action' AND "
+                       "json_extract(payload, '$.action')='cancel_email'").fetchone()[0] == 0
+
+
+async def test_an_email_whose_arm_stopped_being_live_after_the_guard_ran_is_not_sent(con, monkeypatch):
+    _, ids = await sendable(con)
+    _, v = await approved_plan(con)
+    first = item(ids[0])
+    from hunter.store import log
+    log(con, "outreach_draft", "agent", target=f"outbox:{ids[0]}", account=0, prospect=first["prospect_id"], step=1,
+        arm=v["arms"][0]["id"], plan_version="1.1", angle="", sources=[])
+    con.commit()
+
+    async def retire_after(*args, **kwargs):  # the plan is retired between the guard and the send
+        actions.run(con, plan.retire_preview(con)["preview_id"], "test")
+        return {"paused": [], "cancelled": 0}
+
+    monkeypatch.setattr(plan, "guard", retire_after)
+    gmail = StandInGmail()
+    out = await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert gmail.sent == [] and out["sent"] == 0
+    assert item(ids[0])["status"] == "cancelled" and item(ids[0])["error"] == "Its arm is no longer live in the plan"
+
+
+async def test_an_error_checking_the_arm_holds_the_email_and_sends_nothing_more(con, monkeypatch):
+    await sendable(con)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("plan unreadable")
+
+    monkeypatch.setattr(plan, "arm_is_live", broken)
+    gmail = StandInGmail()
+    out = await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert gmail.sent == [] and out["sent"] == 0
