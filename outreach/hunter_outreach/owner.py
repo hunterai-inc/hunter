@@ -44,10 +44,12 @@ async def read_own_site(con, domain: str = "", description: str = "", *, http=No
     if description and len(" ".join(description.split())) < facts.MIN_QUOTE:
         raise ValueError("The description is too short to quote. Ask for two or three sentences on who the owner "
                          "sells to.")
-    if domain and not checks.own_site(domain):
-        raise ValueError(f"{domain} is not a website of the owner's own, so it cannot be read.")
     saved, found, unreadable = [], [], ""
-    if domain:
+    if domain and not checks.own_site(domain):
+        if not description:
+            raise ValueError(f"{domain} is not a website of the owner's own, so it cannot be read.")
+        unreadable = f"{domain} is not a website of the owner's own, so it was not read."  # the description is kept
+    elif domain:
         try:
             async with (http or fit.client()) as web:
                 found = await pages.read_site(domain, web, sleep=sleep)

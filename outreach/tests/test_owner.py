@@ -44,3 +44,14 @@ async def test_saved_owner_records_are_listed_newest_first(con):
     ids = await owner_material(con)
     listed = owner.sources(con)
     assert listed[0]["source_id"] == ids["description"] and {s["kind"] for s in listed} == {"owner_page", "owner_description"}
+
+
+@pytest.mark.parametrize("domain", ["facebook.com/fernhill", "https://www.linkedin.com/company/fernhill",
+                                    "sites.google.com", "linktr.ee/fernhill", "gmail.com"])
+async def test_a_social_or_shared_host_with_a_description_reads_nothing_says_why_and_saves_the_description(con, domain):
+    web = Web({})
+    out = await owner.read_own_site(con, domain, DESCRIPTION, http=web.client(), sleep=no_sleep)
+    assert [s["kind"] for s in out["sources"]] == ["owner_description"] and web.requests == []
+    assert "is not a website of the owner's own" in out["unreadable"] and "was not read" in out["unreadable"]
+    event = json.loads(con.execute("SELECT payload FROM event WHERE type='owner_sources_saved'").fetchone()[0])
+    assert event["pages"] == 0 and event["unreadable"] == out["unreadable"] and len(event["sources"]) == 1
