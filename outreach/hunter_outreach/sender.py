@@ -15,7 +15,7 @@ import re
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from hunter import actions, checks, platforms, store
+from hunter import actions, checks, store
 from hunter.store import log
 
 from . import batch, find, plan, sb, sendcheck, settings, setup
@@ -221,11 +221,12 @@ async def imported_stops(con, st) -> dict:
     (Sellbird's suppression list, which check 2 reads), and Hunter's approved emails to that address, or to an
     address it exported, are cancelled, each only while it is still approved."""
     added = cancelled = 0
-    for address, entry in platforms.blocked(con).items():
+    read = sendcheck.stops(con)  # the log is read once in the cycle, for every address and every approved email
+    for address, entry in read["imported"].items():
         if "@" in address:
             added += await st.add_suppression("address", address, entry["reason"], f"import:{entry['source']}")
     for row in sb.rows("SELECT id, to_email FROM outbox WHERE status='approved' AND campaign_id LIKE 'hunter:%'"):
-        reason = sendcheck.stop_reason(con, row["to_email"])
+        reason = sendcheck.stop_reason(con, row["to_email"], read)
         if reason and await sb.cancel_approved(st, row["id"], reason):
             actions.record_decision(con, "cancel_email", f"outbox:{row['id']}", reason=reason)
             cancelled += 1

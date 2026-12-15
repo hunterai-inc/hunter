@@ -435,8 +435,10 @@ people Hunter also emailed.
 
 An unsubscribe or opt-out goes on do-not-contact for good, and Hunter's own emails to that
 address are cancelled. A bounce does the same, and stays a stop even if a later file leaves it out. An address
-is matched however it is written: a plus-address such as `name+tag@company.com` matches
-`name@company.com`, as do case and odd forms. See [Privacy and data](privacy-and-data.md#other-tools-exports-and-inbound-leads).
+is matched however it is written: both the stop and the address an email goes to are read in one
+form, lowercase with the +tag dropped, trailing dots and a leading `www.` taken off the domain, and
+an international domain in its ASCII form. So `name+tag@www.company.com` stops `name@company.com`,
+and `name@bücher.example` stops `name@xn--bcher-kva.example`. See [Privacy and data](privacy-and-data.md#other-tools-exports-and-inbound-leads).
 
 Imported history shows apart: reports and patterns say how many deals each source gave, and
 `hunter_find_patterns` and `hunter_win_loss` take a `source` filter. Drafts learn only from the CRM's

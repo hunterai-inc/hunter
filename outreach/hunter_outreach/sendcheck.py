@@ -36,6 +36,7 @@ class Context:
     sent_today: int = 0
     cap: int = 0
     gmail_ok: bool = False
+    stops: dict | None = None  # one stops() reading, made again only after a new stop is logged
 
 
 def _when(text: str) -> datetime:
@@ -97,7 +98,8 @@ async def person(ctx: Context, item: dict) -> tuple[str, str]:
         return "cancel", f"The address is on do-not-contact ({suppressed})"
     if sb.do_not_contact_match(item["to_email"], ctx.settings["do_not_contact"]):
         return "cancel", "The address is on your do-not-contact list"
-    stopped = stop_reason(ctx.con, item["to_email"])
+    ctx.stops = stops(ctx.con, ctx.stops)
+    stopped = stop_reason(ctx.con, item["to_email"], ctx.stops)
     if stopped:
         return "cancel", stopped
     # every stop above reads the address the email goes to, so a stop is never missed because the address differs
@@ -115,34 +117,68 @@ async def person(ctx: Context, item: dict) -> tuple[str, str]:
     return ("send", "") if ok else ("hold", why)
 
 
-def _plain(value) -> str:
-    """A stored address or domain as the matcher reads it: trimmed, lowercase, the +tag of an address dropped."""
+def canonical(value) -> str:
+    """An address, or a domain, in the one form both sides of a stop are matched in: trimmed and lowercase, the +tag
+    of an address dropped, trailing dots and a leading www. taken off the domain, and the domain in its ASCII (IDNA)
+    form, so a stop stored in one form stops a send in another. A domain IDNA cannot encode is kept as written."""
     text = str(value or "").strip().lower()
     local, at, host = text.rpartition("@")
-    return f"{local.split('+', 1)[0]}@{host}" if at else text
+    host = host.strip().rstrip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    try:
+        host = host.encode("idna").decode("ascii")
+    except UnicodeError:
+        pass
+    return f"{local.split('+', 1)[0]}@{host}" if at else host
 
 
-def _same(address: str, value: str) -> bool:
-    """Whether a stored stop covers this address. Sellbird's matcher decides, but it rewrites an address (www. and a
-    trailing dot dropped, an international domain made ASCII) and gives "" for a local part with a character such as
-    & or é, so an exact repeat of what was stopped is also matched by its plain form."""
-    return bool(sb.do_not_contact_match(address, [str(value)])) or _plain(value) == _plain(address)
+STOP_EVENTS = ("do_not_contact_added", "address_bounced", "campaign_exported", "campaign_export_failed")
 
 
-def stop_reason(con, email: str) -> str:
+def _table(entries) -> dict:
+    """{"address": {canonical: reason}, "domain": [(value, reason)]}, the first reason kept for each address."""
+    table: dict = {"address": {}, "domain": []}
+    for value, reason in entries:
+        if "@" in str(value):
+            table["address"].setdefault(canonical(value), reason)
+        else:
+            table["domain"].append((str(value), reason))
+    return table
+
+
+def stops(con, cached: dict | None = None) -> dict:
+    """Every stop from imports and exports, read once: platforms.blocked and platforms.exported. A cached reading is
+    used again only while no stop event has been logged since it was made, so a stop logged mid-cycle is never missed."""
+    mark = con.execute(f"SELECT MAX(id) FROM event WHERE type IN ({','.join('?' * len(STOP_EVENTS))})",
+                       STOP_EVENTS).fetchone()[0]
+    if cached is not None and cached["mark"] == mark:
+        return cached
+    blocked = sorted(platforms.blocked(con).items(), key=lambda kv: kv[1]["reason"] != "opted_out")  # opt-out first
+    exported = platforms.exported(con)
+    return {"mark": mark, "imported": dict(blocked),
+            "blocked": _table((v, f"The address {platforms.why(e)}") for v, e in blocked),
+            "exported": _table((v, f"The address was exported to {platforms.TOOL_NAMES.get(f[0]['tool'], f[0]['tool'])}"
+                                   f" for plan {f[0]['plan']}") for v, f in exported.items())}
+
+
+def stop_reason(con, email: str, read: dict | None = None) -> str:
     """Why another tool's results, or an export, stop Hunter emailing this address; "" when nothing does.
 
     An opt-out or bounce found in an import (platforms.blocked), or an address Hunter exported to another tool,
-    which then sends to it under its own rules: Hunter never sends to it too. An address, with or without a +tag,
-    matches the same mailbox with any +tag, and a domain covers its subdomains: Sellbird's own matcher decides.
+    which then sends to it under its own rules: Hunter never sends to it too. Both sides are compared in canonical
+    form, so the same mailbox matches with any +tag, www., trailing dot or international domain; a domain entry
+    covers its subdomains, as Sellbird's matcher decides. read is a stops() reading, to read the log once.
     """
-    address = str(email or "").strip().lower()
-    for value, entry in sorted(platforms.blocked(con).items(), key=lambda kv: kv[1]["reason"] != "opted_out"):
-        if _same(address, value):  # an opt-out is tried before a bounce
-            return f"The address {platforms.why(entry)}"
-    for value, found in platforms.exported(con).items():
-        if _same(address, value):
-            return f"The address was exported to {platforms.TOOL_NAMES.get(found[0]['tool'], found[0]['tool'])} for plan {found[0]['plan']}"
+    read = read if read is not None else stops(con)
+    address = canonical(email)
+    for kind in ("blocked", "exported"):
+        table = read[kind]
+        if address in table["address"]:
+            return table["address"][address]
+        for value, reason in table["domain"]:
+            if sb.do_not_contact_match(address, [value]):
+                return reason
     return ""
 
 

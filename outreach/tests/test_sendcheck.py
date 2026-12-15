@@ -370,3 +370,50 @@ async def test_the_address_no_longer_matches_hold_still_fires_when_nothing_stops
     _, ids = await sendable(con)
     row = {**item(ids[0]), "to_email": "ana@elsewhere.example"}
     assert await sendcheck.person(await ctx_for(con), row) == ("hold", "The address no longer matches the person's")
+
+
+@pytest.mark.parametrize("raw, plain", [
+    (" Ben+X@WWW.Northwind.Example ", "ben@northwind.example"), ("ben+x@northwind.example.", "ben@northwind.example"),
+    ("ben@bücher.example", "ben@xn--bcher-kva.example"), ("ben@xn--bcher-kva.example", "ben@xn--bcher-kva.example"),
+    ("a&b@www.x.example", "a&b@x.example"), ("www.x.example.", "x.example"), ("ben@a..example", "ben@a..example"),
+])
+def test_one_canonical_form_for_an_address(raw, plain):
+    assert sendcheck.canonical(raw) == plain
+
+
+@pytest.mark.parametrize("stored, sent", [
+    ("ben+x@www.northwind.example", "ben@northwind.example"), ("ben+x@northwind.example.", "ben@northwind.example"),
+    ("ben@xn--bcher-kva.example", "ben@bücher.example"), ("ben@bücher.example", "ben@xn--bcher-kva.example"),
+    ("a&b@www.x.example", "a&b@x.example"),
+])
+@pytest.mark.parametrize("how", ["opt_out", "bounce", "export"])
+async def test_a_stop_stored_in_any_form_stops_a_send_to_the_same_mailbox_in_any_form(con, stored, sent, how):
+    from hunter.store import log
+
+    if how == "export":
+        log(con, "campaign_exported", "chat", plan=1, version=1, layout="instantly", files=[], preview_id="1-x",
+            leads=[{"email": stored, "arm": "arm-1"}])
+    else:
+        log(con, "do_not_contact_added" if how == "opt_out" else "address_bounced", "hunter", value=stored,
+            kind="address", source="instantly", reason="opted_out" if how == "opt_out" else "bounced")
+    con.commit()
+    assert sendcheck.stop_reason(con, sent), (stored, sent)
+    assert not sendcheck.stop_reason(con, "carl@northwind.example")
+
+
+async def test_check_2_reads_the_stops_once_and_again_only_after_a_new_stop_is_logged(con, monkeypatch):
+    from hunter import platforms
+    from hunter.store import log
+
+    _, ids = await sendable(con)
+    ctx = await ctx_for(con)
+    calls = []
+    real = platforms.blocked
+    monkeypatch.setattr(platforms, "blocked", lambda c: calls.append(1) or real(c))
+    assert await sendcheck.person(ctx, item(ids[0])) == ("send", "")
+    assert await sendcheck.person(ctx, item(ids[0])) == ("send", "")
+    assert len(calls) == 1
+    log(con, "do_not_contact_added", "hunter", value=item(ids[0])["to_email"], kind="address", source="lemlist",
+        reason="opted_out")
+    con.commit()
+    assert (await sendcheck.person(ctx, item(ids[0])))[0] == "cancel" and len(calls) == 2
