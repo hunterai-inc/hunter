@@ -29,6 +29,21 @@ still change behaviour.
   so a label could rest on two companies. A check is suggested for dropping after 40 companies
   emailed, not 40 people.
 
+### Added
+
+- Hunter's dashboard: a local web app on 127.0.0.1 with Home, Outbound, Sequences (outgoing, replies, reports),
+  Accounts, People, Opportunities and Setup, in a dark sidebar layout. It opens in Claude's browser pane through a
+  one-use sign-in link (two minutes, once) that becomes a 12-hour session. It reads the same records as the chat;
+  approving emails, saving settings and need signals, and resuming sending go through the same previews and run
+  only on the owner's Confirm, recorded as `owner-dashboard`. Pause acts at once. It stops after two idle hours.
+  See [Dashboard](docs/dashboard.md).
+- Two outreach tools (twenty-one in all): `outreach_dashboard`, which starts the dashboard and returns the sign-in
+  link, and `outreach_show_today`, which answers as text and, in hosts that show MCP Apps, as a card.
+- The sign-in guard, the sign-in script and the card bridge are adapted from Sellbird (AGPL-3.0-only), named file by
+  file in `outreach/NOTICE` and [What Hunter reuses](docs/open-source-reuse.md).
+- The outbound page reads a plan snapshot that never runs the guardrails (`plan.snapshot`); `outreach_plan` still
+  runs them first. `outreach_report` gives `bounced` among the people sent a first email.
+
 ### Fixed (the live end-to-end run of 2026-12-15)
 
 - A company's own published address is emailed when no named person has a verified address or

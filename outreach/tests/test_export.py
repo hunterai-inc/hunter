@@ -379,7 +379,7 @@ def test_outreach_preview_lists_export_campaign_and_the_tool_list_is_unchanged()
     assert "export_campaign" in mcp_server.OUTREACH_ACTIONS and "export_campaign" in registry.HOOKS
     doc = " ".join(mcp_server.outreach_preview.__doc__.split())
     assert "export_campaign (plan_id, layout: instantly, smartlead, lemlist or generic, folder, include)" in doc
-    assert len(mcp_server.TOOLS) == 19
+    assert len(mcp_server.TOOLS) == 21
 
 
 async def test_exporting_the_same_plan_again_finds_no_lead_and_says_why(con, tmp_path):

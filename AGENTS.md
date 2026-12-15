@@ -66,7 +66,7 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
    (`outreach/hunter_outreach/batch.py`), and is sent only after the six checks in `sendcheck.py`
    pass. Every check fails closed: whenever Hunter is not sure, the email waits.
 9. **Sellbird's code is reached only through `outreach/hunter_outreach/sb.py`.** It is installed
-   at one pinned commit and never patched or copied into this repository. `src/hunter` never
+   at one pinned commit and never patched. Three dashboard files adapt Sellbird code and say so in their headers (`outreach/NOTICE`). `src/hunter` never
    imports it (`sellbird.py` reads a Sellbird database read-only). `hunter-ai` is Apache-2.0;
    `hunter-outreach` is AGPL-3.0-only.
 10. **No terminal for users.** Skills, tool results and the README's install steps never
@@ -116,7 +116,7 @@ Python 3.11 and 3.12. The suite has never been run on Windows.
   `.claude-plugin/plugin.json` carry the same version. `scripts/build_bundle.py` stops if
   the first two differ.
 - **The tool list is a contract.** `tests/test_mcp.py` holds the twenty-three tool names, and
-  `outreach/tests/test_mcp.py` holds the nineteen outreach tool names, under the same rule. Adding,
+  `outreach/tests/test_mcp.py` holds the twenty-one outreach tool names, under the same rule. Adding,
   renaming or removing a tool means updating that test, [docs/tools.md](docs/tools.md), the
   README's tools tables and the skills that name the tool.
 - **Docs follow the code.** A behaviour change updates the matching guide in `docs/` and

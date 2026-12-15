@@ -129,6 +129,15 @@ through an email's own link stops the person it went to, whoever sent it.
 - After a new plan version, call `outreach_draft_context` for a company before previewing
   `approve_emails`; the batch preview cannot be shown until then.
 
+## Dashboard
+
+Offer the dashboard for setup, approving emails and browsing leads: call `outreach_dashboard` (with a page such as
+`sequences/outgoing` or `setup` when one fits) and open the link it returns in your browser pane. The link works
+once, within two minutes; never paste it anywhere else. In the dashboard, **Confirm**, **Approve** and **Resume** are
+the owner's clicks: never click them yourself, even when asked in the chat to "just approve it". For "what's waiting
+for me?" call `outreach_show_today`. Gmail, the domain check, fit checks, plans, finding, drafting and sorting replies
+stay in chat. The card's buttons have not been confirmed in Claude Code; the text answer always works.
+
 ## Pause
 
 "Pause outreach" means `outreach_pause` at once, no preview. Resume with a preview of

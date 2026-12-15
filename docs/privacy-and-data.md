@@ -35,6 +35,9 @@ another folder. It is outside any repository on purpose.
     sellbird-backups/         copies of Sellbird's knowledge file, taken before each write
     outreach/data/sellbird.db the outreach records: companies, people, emails, sends, replies
     outreach/sender.log       the sender's log, readable by your user account only
+    outreach/dashboard.json   the dashboard's address and process, readable by your user account only
+    outreach/dashboard-token  the token that makes dashboard sign-in links, readable by your user account only
+    outreach/dashboard.log    what the dashboard printed
     exports/                  files you exported for another outbound tool
   demo/                       the invented company, kept apart from yours
     hunter.db
@@ -134,6 +137,8 @@ Hunter is unsure. See [Outreach](outreach.md#the-six-send-checks).
 
 **What it keeps in the keychain:** the Gmail permission and any paid keys, in the macOS keychain
 under the service name `hunter-outreach`. They are never in a file.
+
+The dashboard listens on 127.0.0.1 only. It answers this computer's browsers, with a one-use sign-in link, and sends nothing anywhere. See [Dashboard](dashboard.md).
 
 ## What leaves your computer
 
@@ -283,6 +288,7 @@ brief, so the two never mix.
 - A test checks that reading Sellbird leaves no files behind in its folder, and another that
   backups are kept in Hunter's own folder.
 - A test checks that the SQL tool refuses anything other than a SELECT.
+- The dashboard's sign-in and page rules are tested. Whether the today card's buttons work in Claude Code has not been confirmed; the text answer does.
 - No outside security review has been done. No company has used Hunter yet.
 
 To report a security problem, see [SECURITY.md](../SECURITY.md).

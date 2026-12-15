@@ -224,7 +224,7 @@ Claude talks to the brain through twenty-three tools.
 
 ### Outreach tools
 
-The outreach server has nineteen more.
+The outreach server has twenty-one more.
 
 | Tool | What it does |
 |---|---|
@@ -247,8 +247,18 @@ The outreach server has nineteen more.
 | `outreach_report` | Replied (opt-outs left out), opted out and interested, by angle, source, fit check and plan arm, with Hunter's labels, other tools' sends on their own line, and the trial's counts. |
 | `outreach_plan` | The approved plan and each arm's counts, chance of being best from these counts, label and guardrail state, the next split, and the caveat. |
 | `outreach_read_own_site` | Reads your own website and saves it, with your description of who you sell to, for the plan to quote. |
+| `outreach_dashboard` | Opens Hunter's dashboard in Claude's browser pane, signed in through a one-use link. |
+| `outreach_show_today` | What waits for you, today's sends and the top leads by need, as a card in the chat. |
 
 Every parameter and return value: [Tools](docs/tools.md).
+
+## Dashboard
+
+Say "open the Hunter dashboard" and Claude opens it in its browser pane: a dark sidebar with Home, Outbound,
+Sequences, Accounts, People, Opportunities and Setup. Home shows the pipeline, the win rate with its denominator,
+what waits for you, today's sends and the top leads by need. Approving a batch, saving settings or need signals and
+resuming sending each show Hunter's sentence of what will happen, and run only when you press Confirm. It runs on
+this computer only, at 127.0.0.1, behind a one-use sign-in link. See [Dashboard](docs/dashboard.md).
 
 ## Outreach
 
@@ -409,7 +419,8 @@ The full list, including what has never been tried: [Roadmap](docs/roadmap.md).
 | [Setting up outreach](docs/setup-outreach.md) | uv and git, the Google sign-in client and its 7-day limit, the sending domain, the postal address and the daily ramp |
 | [Need ranking](docs/need-ranking.md) | Need signals, the four states, the five tiers, the level that holds email, and the results by tier |
 | [Outreach](docs/outreach.md) | Finding, fit checks, drafts, approval, the sender and its six checks, Gmail, and connecting an existing Sellbird |
-| [Tools](docs/tools.md) | All forty-two tools, with parameters and return values |
+| [Dashboard](docs/dashboard.md) | Opening the dashboard, each page, sign-in and what it can change |
+| [Tools](docs/tools.md) | All forty-four tools, with parameters and return values |
 | [Privacy and data](docs/privacy-and-data.md) | Where files live, what Hunter reads and writes, and what leaves your computer |
 | [Benchmark](docs/benchmark.md) | How the pattern finder is graded, the measured results, and what they do not show |
 | [Troubleshooting](docs/troubleshooting.md) · [Known issues](docs/known-issues.md) · [Roadmap](docs/roadmap.md) | Fixing common problems, what is known to be wrong, and what is built, untried and not built |

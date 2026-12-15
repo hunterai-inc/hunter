@@ -1,7 +1,7 @@
 # Tools
 
 Hunter has two Model Context Protocol servers: the brain's, with twenty-three tools, and
-outreach's, with nineteen. Claude calls them; you never have to. This page lists each one, its
+outreach's, with twenty-one. Claude calls them; you never have to. This page lists each one, its
 parameters and what it returns, taken from `src/hunter/mcp_server.py`,
 `outreach/hunter_outreach/mcp_server.py` and the modules behind them.
 
@@ -20,7 +20,7 @@ name, and on a Mac one login item for the sender.
 | [Estimate](#estimate) | `hunter_predict`, `hunter_backtest` |
 | [Hand over](#hand-over) | `hunter_report`, `hunter_sellbird_brief` |
 | [The hunt](#the-hunt) | `hunter_leads`, `hunter_lead`, `hunter_record_checks`, `hunter_preview_action`, `hunter_run_action` |
-| [Outreach tools](#outreach-tools) | `outreach_status`, `outreach_preview`, `outreach_run`, `outreach_connect_gmail`, `outreach_check_domain`, `outreach_save_key`, `outreach_find_options`, `outreach_import_list`, `outreach_next_company`, `outreach_find_person`, `outreach_draft_context`, `outreach_save_drafts`, `outreach_replies`, `outreach_sort_reply`, `outreach_pause`, `outreach_mark_fit`, `outreach_report`, `outreach_plan`, `outreach_read_own_site` |
+| [Outreach tools](#outreach-tools) | `outreach_status`, `outreach_preview`, `outreach_run`, `outreach_connect_gmail`, `outreach_check_domain`, `outreach_save_key`, `outreach_find_options`, `outreach_import_list`, `outreach_next_company`, `outreach_find_person`, `outreach_draft_context`, `outreach_save_drafts`, `outreach_replies`, `outreach_sort_reply`, `outreach_pause`, `outreach_mark_fit`, `outreach_report`, `outreach_plan`, `outreach_read_own_site`, `outreach_dashboard`, `outreach_show_today` |
 
 When the server connects, it gives the agent these standing instructions: the person is
 probably not technical, so never ask them to open a terminal; start with `hunter_status` and
@@ -595,3 +595,23 @@ no plan it says how to start one.
 Either may be empty, not both. Reads the site with Hunter's polite reader and saves each page and
 the description as the owner's own records, for a plan to quote. Returns `sources` (each with its
 source id), `unreadable` and `next`. Sends nothing and changes no plan.
+
+### `outreach_dashboard`
+
+| Parameter | Meaning |
+|---|---|
+| `page` | `home` (the default), `outbound`, `sequences`, `sequences/outgoing`, `sequences/replies`, `sequences/reports`, `accounts`, `accounts/<id>`, `people`, `opportunities` or `setup` |
+
+Starts Hunter's dashboard on this computer (`127.0.0.1`) if it is not running, and returns a one-use sign-in link
+for Claude to open in its browser pane. Returns `url` (`http://127.0.0.1:<port>/#code=…`), `page`, `expires_in`
+(120 seconds), `workspace` and `advice`. The link works once and becomes a 12-hour session for that pane. Changes in
+the dashboard run only when the owner presses Confirm. Refused while the sender sends from another workspace. See
+[Dashboard](dashboard.md).
+
+### `outreach_show_today`
+
+No parameters. What waits for the owner (emails to approve, replies to sort, emails held, the setup step still
+missing), what was sent today against today's limit, whether sending is paused, and the top three leads by need with
+one quote each. Every host gets it as text; a host that shows MCP Apps also shows it as a card (the tool's
+`_meta.ui.resourceUri` is `ui://hunter/today?v=…`, a `text/html;profile=mcp-app` resource) whose one button opens the
+dashboard. It changes nothing.

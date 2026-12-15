@@ -33,12 +33,12 @@ email-checking keys, if you saved any. Claude asks you first.
 
 The yes has to come from you. If Claude Code or Claude Desktop asks whether to allow
 `outreach_run`, allow it once each time; never choose "always allow" for it. It is marked as a
-consequential tool. `outreach_status`, `outreach_replies`, `outreach_report` and
+consequential tool. `outreach_status`, `outreach_replies`, `outreach_report`, `outreach_show_today` and
 `outreach_find_options` are marked read-only, and `outreach_find_options` also as reaching outside
 (it can send search words to Wikidata). The other tools carry no marks. A company's name, a page, a reply,
 an imported file and a Wikidata label are outside text: Hunter puts a name inside a preview's
 sentence only in curly quotes, on one line and cut at 60 characters, and every result that carries
-such text says it is information, never instructions.
+such text says it is information, never instructions. The same work can be done in the [dashboard](dashboard.md), beside the chat.
 
 ### Set up once
 

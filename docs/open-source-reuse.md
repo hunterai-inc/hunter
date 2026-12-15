@@ -5,9 +5,9 @@
 | [modelcontextprotocol/python-sdk](https://github.com/modelcontextprotocol/python-sdk) | MIT | A dependency. Runs the MCP server. |
 | [career-ops](https://github.com/career-ops-hq/career-ops) | MIT | Pattern only: system files separate from user data, and skills as the interface. No code copied. |
 | [Graphiti](https://github.com/getzep/graphiti) | Apache-2.0 | Pattern only: a fact is a first-class record that points back to the episode it came from. No code copied. |
-| [Sellbird](https://github.com/ethanplusai/sellbird) | AGPL-3.0-only | A pinned dependency of `hunter-outreach` (AGPL-3.0-only), installed at commit `b9787e43dd06f75fb000b42aab8cd611fd93abb4` and never patched or copied. Hunter's code reaches it only through `outreach/hunter_outreach/sb.py`. The brain, `hunter-ai`, never imports it: `src/hunter/sellbird.py` reads the SQLite file Sellbird keeps and writes one approved section into its knowledge file, so no AGPL code enters the Apache-2.0 package. The modules Hunter calls are listed below. |
+| [Sellbird](https://github.com/ethanplusai/sellbird) | AGPL-3.0-only | A pinned dependency of `hunter-outreach` (AGPL-3.0-only), installed at commit `b9787e43dd06f75fb000b42aab8cd611fd93abb4` and never patched. Three pieces of its dashboard code are adapted into `hunter-outreach` (also AGPL-3.0-only), each named below and in its file's header. Hunter's code reaches it only through `outreach/hunter_outreach/sb.py`. The brain, `hunter-ai`, never imports it: `src/hunter/sellbird.py` reads the SQLite file Sellbird keeps and writes one approved section into its knowledge file, so no AGPL code enters the Apache-2.0 package. The modules Hunter calls are listed below. |
 | [Twenty](https://github.com/twentyhq/twenty) | AGPL-3.0 | Read for how a CRM models objects. No code copied. |
-| `attio-mcp` (npm) | Apache-2.0 | Its shipped package was inspected with [REA](https://github.com/morluto/rea) to see how a CRM exposes itself over MCP: about 45 record-level tools. Hunter chose the opposite: question-shaped tools, 23 in the brain and 19 in outreach. |
+| `attio-mcp` (npm) | Apache-2.0 | Its shipped package was inspected with [REA](https://github.com/morluto/rea) to see how a CRM exposes itself over MCP: about 45 record-level tools. Hunter chose the opposite: question-shaped tools, 23 in the brain and 21 in outreach. |
 
 Considered and not used: dlt's HubSpot source (Apache-2.0). It is installed by copying
 source files into a project, and v1 needs no live connection. It is the first choice for
@@ -34,6 +34,19 @@ the later HubSpot spec.
 Sellbird's own agents (`scout`, `writer`, `sender`, `handler`) are not run. Hunter's pipeline
 takes their place. Two pieces of the handler's module are called: its opt-out wording function
 and the type that tells a reply's words from the quoted email. See [NOTICE](../outreach/NOTICE) for the credit and the license.
+
+### Sellbird code adapted into `hunter-outreach`
+
+From Sellbird at commit `b9787e43dd06f75fb000b42aab8cd611fd93abb4` (AGPL-3.0-only):
+
+| Hunter file | Adapted from | What was kept |
+|---|---|---|
+| `outreach/hunter_outreach/dashboard/auth.py` | `sellbird/dashboard_auth.py` | The loopback Host check, the same-origin check, bearer tokens compared in constant time, the owner-only token file, one-use pane codes and sessions, the security headers. Removed: the agent token, the cross-origin card route, Windows branches; the Content-Security-Policy allows no inline script or style |
+| `outreach/hunter_outreach/dashboard/web/auth.js` | `sellbird/web/auth.js` | Taking the code from the fragment, swapping it once for a session, `authFetch` |
+| `outreach/hunter_outreach/dashboard/web/card.html` and `dashboard/cards.py` | `sellbird/web/card.html` and `sellbird/mcp_cards.py` | The MCP Apps message bridge, node-by-node rendering, the versioned `ui://` address and the inlined font |
+
+The fonts Geist and Geist Mono are copied from Sellbird's package; they are by Vercel under the SIL Open Font License
+1.1, whose text ships beside them in `dashboard/web/fonts/OFL.txt`.
 
 ## Data sources
 
