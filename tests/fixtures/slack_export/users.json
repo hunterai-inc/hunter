@@ -1,0 +1,6 @@
+[
+ {"id": "U01", "name": "dana", "real_name": "Dana Reyes", "tz": "PROFILE-SENTINEL-tz", "profile": {"email": "dana@northwind.example", "title": "PROFILE-SENTINEL-title", "phone": "PROFILE-SENTINEL-phone"}},
+ {"id": "U02", "name": "sam", "real_name": "Sam Ortiz", "profile": {"email": "sam@lanternfly.example", "title": "Account executive"}},
+ {"id": "U03", "name": "kim", "real_name": "Kim Halvorsen", "profile": {"email": "kim@blueharbor.example"}},
+ {"id": "U04", "name": "lee", "real_name": "Lee Park", "profile": {"email": "lee@northwind.example", "phone": "PROFILE-SENTINEL-phone2"}}
+]

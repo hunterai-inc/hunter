@@ -1,8 +1,11 @@
 import json
+import shutil
+import zipfile
+from pathlib import Path
 
 import pytest
 
-from hunter import actions, ingest
+from hunter import actions, ingest, store
 
 
 def approve(con, channels, team_domains=("lanternfly.example",)):
@@ -245,3 +248,173 @@ def test_a_thread_imported_before_its_account_links_when_imported_again(con):
     assert ingest.import_records(con, "slack_message", [record], "slack")["unlinked"] == 1
     ingest.import_rows(con, "account", [{"_id": "h", "name": "Harbor", "domain": "harbor.example"}], "hubspot")
     assert ingest.import_records(con, "slack_message", [record], "slack")["linked"] == 1
+
+
+# --- the workspace export ---------------------------------------------------------------
+
+EXPORT = Path(__file__).parent / "fixtures" / "slack_export"
+SENTINELS = [b"DM-SENTINEL-9a7c", b"MPDM-SENTINEL-3e4d", b"RANDOM-SENTINEL-5b1e", b"PROFILE-SENTINEL", b"BOT-SENTINEL-1d2e",
+             b"FILE-SENTINEL-8b8b", b"lee@northwind.example", b"kim@blueharbor.example", b"sam@lanternfly.example",
+             b"Kim Halvorsen", b"Sam Ortiz", b"Lee Park", b"U01", b"U03"]
+
+
+def zipped(tmp_path, folder=EXPORT):
+    """The export as the zip Slack gives, built at run time so no binary is committed."""
+    target = tmp_path / "export.zip"
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(folder.rglob("*")):
+            if f.is_file():
+                z.write(f, f.relative_to(folder).as_posix())
+    return target
+
+
+def approve_directly(con, names, team=("lanternfly.example",)):
+    """An approved list written straight to the log, as if every name had passed the preview's checks."""
+    store.log(con, "action", "chat", action="set_slack_channels", target="slack", inputs={},
+              result={"approved": {"channels": [{"name": n} for n in names], "team_domains": list(team)}, "dropped": []})
+    con.commit()
+
+
+def db_bytes() -> bytes:
+    path = store.db_path()
+    return b"".join(p.read_bytes() for p in (path, path.with_name("hunter.db-wal")) if p.exists())
+
+
+NAMED = ["ext-northwind", "ext-blueharbor", "deals", "ext-cedar"]
+
+
+def test_the_export_imports_only_the_approved_channels(crm):
+    approve(crm, NAMED)
+    out = ingest.import_path(crm, EXPORT)
+    slack = out["slack"]
+    assert (slack["channels"], slack["channels_not_named"], slack["threads"]) == (4, 1, 5)
+    assert (slack["skipped_other"], slack["skipped_no_ts"], slack["linked"]) == (3, 1, 3)
+    assert out["not_imported"] == [{"file": "deals/2026-01-07.json", "reason": "Not a list of Slack messages in JSON."}]
+    thread = [r for r in thread_rows(crm) if r["source_id"] == f"C01/{DAY}.000100"][0]
+    assert thread["text"] == (
+        "[Dana Reyes, northwind.example] We need this live before our Q3 peak, honestly.\n"
+        "[person 1] Understood. I'll send the rollout plan today.\n"
+        "[someone at northwind.example] Our ops lead wants to see the driver app first.\n"
+        "[Dana Reyes, northwind.example] Budget is approved for the pilot.")
+    assert ingest.import_path(crm, EXPORT)["slack"]["new_or_changed"] == 0
+
+
+def test_the_zip_is_read_in_place_and_the_connector_fills_the_same_threads(crm, tmp_path):
+    approve(crm, NAMED)
+    assert ingest.import_path(crm, zipped(tmp_path))["slack"]["threads"] == 5
+    assert not (tmp_path / "channels.json").exists()
+    reply = msg("Can we start on the first of March?", 90000, "dana@northwind.example", thread=0)
+    ingest.import_records(crm, "slack_message", [reply, THREAD[0]], "slack")
+    thread = [r for r in thread_rows(crm) if r["source_id"] == f"C01/{DAY}.000100"]
+    assert len(thread) == 1 and len(json.loads(thread[0]["payload"])["messages"]) == 5
+
+
+def test_direct_messages_other_channels_profiles_and_emails_never_reach_the_database(crm, tmp_path):
+    folder = tmp_path / "export"
+    shutil.copytree(EXPORT, folder)
+    channels = json.loads((folder / "channels.json").read_text())
+    channels += [{"id": "D024BE91L", "name": "D024BE91L"}, {"id": "G9", "name": "mpdm-dana--sam--kim-1"}]
+    (folder / "channels.json").write_text(json.dumps(channels))
+    approve_directly(crm, NAMED + ["D024BE91L", "mpdm-dana--sam--kim-1"])
+    out = ingest.import_path(crm, zipped(tmp_path, folder))
+    assert out["slack"]["direct_message_folders_skipped"] == 2
+    ingest.import_records(crm, "slack_message", [
+        msg("DM-SENTINEL-9a7c by record", 0, channel="ext-northwind", channel_type="im"),
+        msg("MPDM-SENTINEL-3e4d by record", 0, channel="mpdm-dana--sam--kim-1", channel_id="G9", channel_type="mpim"),
+        msg("DM-SENTINEL-9a7c by id", 0, channel="ext-northwind", channel_id="D024BE91L")], "slack")
+    data = db_bytes()
+    assert b"Budget is approved for the pilot." in data
+    assert [s for s in SENTINELS if s in data] == []
+
+
+def test_an_approved_channel_missing_from_the_export_is_listed(crm):
+    approve(crm, ["ext-northwind", "ext-someone-else"])
+    assert ingest.import_path(crm, EXPORT)["slack"]["channels_not_found"] == ["ext-someone-else"]
+
+
+def test_an_export_needs_an_approved_list_and_a_zip_needs_channels_json(crm, tmp_path):
+    with pytest.raises(ValueError, match="Name the Slack channels to import first."):
+        ingest.import_path(crm, EXPORT)
+    other = tmp_path / "other.zip"
+    with zipfile.ZipFile(other, "w") as z:
+        z.writestr("notes.txt", "hello")
+    with pytest.raises(ValueError, match="This zip is not a Slack export: it has no channels.json."):
+        ingest.import_path(crm, other)
+
+
+@pytest.mark.parametrize("name", ["channels.json", "users.json"])
+def test_an_unreadable_channels_or_users_file_stops_the_import_and_stores_nothing(crm, tmp_path, name):
+    approve(crm, NAMED)
+    folder = tmp_path / "export"
+    shutil.copytree(EXPORT, folder)
+    (folder / name).write_text("{not json")
+    before = crm.execute("SELECT COUNT(*) FROM source_record").fetchone()[0]
+    with pytest.raises(ValueError, match=f"The export's {name} could not be read. Export it from Slack again."):
+        ingest.import_path(crm, folder)
+    assert crm.execute("SELECT COUNT(*) FROM source_record").fetchone()[0] == before
+
+
+def test_a_zip_member_over_20_mb_is_skipped_and_listed(crm, tmp_path):
+    approve(crm, NAMED)
+    target = zipped(tmp_path)
+    with zipfile.ZipFile(target, "a", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("deals/2026-01-08.json", "[" + " " * (20 * 1024 * 1024) + "]")
+    out = ingest.import_path(crm, target)
+    assert {"file": "deals/2026-01-08.json", "reason": "Over 20 MB uncompressed, so it was not read."} in out["not_imported"]
+    assert out["slack"]["threads"] == 5
+
+
+# --- containment: nothing outside the chosen export is read, and nothing is written ------------
+
+OUTSIDE = '[{"type": "message", "user": "U02", "text": "OUTSIDE-SENTINEL-77aa pilot", "ts": "1767600070.000100"}]'
+
+
+def test_a_link_pointing_outside_the_export_folder_is_refused_and_listed(crm, tmp_path):
+    approve(crm, NAMED)
+    folder = tmp_path / "export"
+    shutil.copytree(EXPORT, folder)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "2026-01-09.json").write_text(OUTSIDE)
+    (folder / "ext-northwind" / "2026-01-09.json").symlink_to(elsewhere / "2026-01-09.json")
+    (folder / "ext-cedar").rename(folder / "cedar-real")
+    (folder / "ext-cedar").symlink_to(elsewhere, target_is_directory=True)
+    inside = folder / "ext-blueharbor" / "2026-01-05.json"  # a link that stays inside is fine
+    out = ingest.import_path(crm, folder)
+    refused = {r["file"] for r in out["not_imported"] if "outside" in r["reason"]}
+    assert refused == {"ext-northwind/2026-01-09.json", "ext-cedar/2026-01-09.json"}
+    assert inside.exists() and b"OUTSIDE-SENTINEL" not in db_bytes()
+
+
+def test_a_zip_member_named_with_dotdot_or_an_absolute_path_is_never_read_or_written(crm, tmp_path):
+    approve(crm, NAMED)
+    target = zipped(tmp_path)
+    bad = ["../ext-northwind/2026-01-09.json", "/ext-northwind/2026-01-10.json", "ext-northwind/../deals/2026-01-11.json",
+           "ext-northwind\\..\\2026-01-12.json"]
+    with zipfile.ZipFile(target, "a") as z:
+        for name in bad:
+            z.writestr(name, OUTSIDE)
+    before = {p for p in tmp_path.parent.rglob("*")}
+    out = ingest.import_path(crm, target)
+    listed = {r["file"] for r in out["not_imported"] if "outside" in r["reason"]}
+    assert listed == set(bad)
+    assert out["slack"]["threads"] == 5 and b"OUTSIDE-SENTINEL" not in db_bytes()
+    assert {p for p in tmp_path.parent.rglob("*")} == before
+
+
+def test_a_zip_whose_members_together_are_too_big_is_refused_and_stores_nothing(crm, tmp_path, monkeypatch):
+    approve(crm, NAMED)
+    monkeypatch.setattr(ingest, "MAX_EXPORT_TOTAL", 600)
+    before = crm.execute("SELECT COUNT(*) FROM source_record").fetchone()[0]
+    with pytest.raises(ValueError, match="over .* MB uncompressed in all"):
+        ingest.import_path(crm, zipped(tmp_path))
+    assert crm.execute("SELECT COUNT(*) FROM source_record").fetchone()[0] == before
+
+
+def test_a_folder_file_over_20_mb_is_skipped_and_listed(crm, tmp_path):
+    approve(crm, NAMED)
+    folder = tmp_path / "export"
+    shutil.copytree(EXPORT, folder)
+    (folder / "deals" / "2026-01-08.json").write_text("[" + " " * (20 * 1024 * 1024) + "]")
+    out = ingest.import_path(crm, folder)
+    assert {"file": "deals/2026-01-08.json", "reason": "Over 20 MB uncompressed, so it was not read."} in out["not_imported"]

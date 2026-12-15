@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import zipfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -967,6 +968,190 @@ def import_slack_records(con, records: list[dict]) -> dict:
     return counts
 
 
+# --- Slack: the workspace export ---------------------------------------------------------
+
+MAX_EXPORT_MEMBER = 20 * 1024 * 1024
+MAX_EXPORT_TOTAL = 500 * 1024 * 1024
+SKIP_SUBTYPES = {"channel_join", "channel_leave", "channel_topic", "channel_purpose", "channel_name", "channel_archive",
+                 "channel_unarchive", "group_join", "group_leave", "group_topic", "group_purpose", "group_name",
+                 "bot_message", "bot_add", "bot_remove"}
+DM_FOLDER = re.compile(r"^D[A-Z0-9]{6,}$")
+NOT_SLACK_ZIP = "This zip is not a Slack export: it has no channels.json."
+OUT_OF_EXPORT = "its name or link points outside the export, so it was not read"
+OVER_MEMBER = "Over 20 MB uncompressed, so it was not read."
+UNSAFE_ZIP_NAME = re.compile(r"(^|[/\\])\.\.([/\\]|$)|^[/\\]|^[A-Za-z]:")
+SAFE_CHANNEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+class SlackExport:
+    """A Slack export, as the .zip Slack gives or its unzipped folder. A zip is read in place, never extracted.
+
+    Nothing outside the export is read: a zip member named with `..` or an absolute path, and a folder entry that
+    is a link resolving outside the folder, are never opened and are listed in `refused`. Each read is cut at
+    MAX_EXPORT_MEMBER bytes however large the member claims to be, and all reads together at MAX_EXPORT_TOTAL.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.zip = zipfile.ZipFile(path) if path.is_file() else None
+        self.root = None if self.zip else path.resolve()
+        self.total = 0
+        self.refused: list[dict] = []
+        if self.zip:
+            self.refused = [{"file": n, "reason": OUT_OF_EXPORT} for n in self.zip.namelist() if UNSAFE_ZIP_NAME.search(n)]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        if self.zip:
+            self.zip.close()
+
+    def _inside(self, name: str) -> Path | None:
+        """The real file of a folder export's entry, or None when it is not a file inside the folder."""
+        entry = self.path / name
+        real = entry.resolve()
+        if not real.is_relative_to(self.root):
+            if entry.exists() and not any(r["file"] == name for r in self.refused):
+                self.refused.append({"file": name, "reason": OUT_OF_EXPORT})
+            return None
+        return real if real.is_file() else None
+
+    def has(self, name: str) -> bool:
+        if self.zip:
+            return name in self.zip.NameToInfo and not UNSAFE_ZIP_NAME.search(name)
+        return self._inside(name) is not None
+
+    def size(self, name: str) -> int:
+        return self.zip.getinfo(name).file_size if self.zip else self._inside(name).stat().st_size
+
+    def read(self, name: str) -> bytes:
+        """The member's bytes; a member over MAX_EXPORT_MEMBER is not read past that, whatever its header says."""
+        if self.zip:
+            with self.zip.open(name) as handle:
+                data = handle.read(MAX_EXPORT_MEMBER + 1)
+        else:
+            with self._inside(name).open("rb") as handle:
+                data = handle.read(MAX_EXPORT_MEMBER + 1)
+        if len(data) > MAX_EXPORT_MEMBER:
+            raise ValueError(OVER_MEMBER)
+        self.total += len(data)
+        if self.total > MAX_EXPORT_TOTAL:
+            raise ValueError(f"The export is over {MAX_EXPORT_TOTAL // (1024 * 1024)} MB uncompressed in all, so it was not read.")
+        return data
+
+    def day_files(self, folder: str) -> list[str]:
+        """The day files of one channel folder, <folder>/<YYYY-MM-DD>.json, oldest first."""
+        if not SAFE_CHANNEL.match(folder):
+            return []
+        day = re.compile(rf"^{re.escape(folder)}/\d{{4}}-\d{{2}}-\d{{2}}\.json$")
+        if self.zip:
+            return sorted(n for n in self.zip.NameToInfo if day.match(n))
+        folder_path = self.path / folder
+        names = [f"{folder}/{p.name}" for p in folder_path.glob("*.json")] if folder_path.is_dir() else []
+        return sorted(n for n in names if day.match(n) and self._inside(n) is not None)
+
+
+def is_slack_export(path: Path) -> bool:
+    """A folder or zip with channels.json at its top."""
+    if path.is_dir():
+        return (path / "channels.json").is_file()
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as z:
+            return "channels.json" in z.NameToInfo
+    return False
+
+
+def _read_member(export: SlackExport, name: str, over: str) -> bytes:
+    """A member's bytes. One over the member cap raises `over`; the whole export over its cap raises its own error."""
+    try:
+        return export.read(name)
+    except ValueError as error:
+        raise ValueError(over if str(error) == OVER_MEMBER else str(error)) from error
+
+
+def _export_list(export: SlackExport, name: str, required: bool = False) -> list:
+    """One of the export's top-level lists. A missing optional file is an empty list; an unreadable one stops the import."""
+    if not export.has(name):
+        if required:
+            raise ValueError(NOT_SLACK_ZIP)
+        return []
+    unreadable = f"The export's {name} could not be read. Export it from Slack again."
+    if export.size(name) > MAX_EXPORT_MEMBER:
+        raise ValueError(unreadable)
+    raw = _read_member(export, name, unreadable)
+    try:
+        data = json.loads(raw)
+    except (ValueError, UnicodeDecodeError) as error:
+        raise ValueError(unreadable) from error
+    if not isinstance(data, list):
+        raise ValueError(unreadable)
+    return [item for item in data if isinstance(item, dict)]
+
+
+def import_slack_export(con, path: str | Path) -> dict:
+    """Import the approved channels from a Slack workspace export, and nothing else.
+
+    Direct messages and group direct messages are never opened, even if named. users.json is read in memory
+    only, to turn an author's id into an email address for linking; nothing from it is stored.
+    """
+    approved = approved_slack(con)
+    if not approved or not approved["channels"]:
+        raise ValueError(NAME_CHANNELS_FIRST)
+    counts = {**slack_counts(), "channels": 0, "channels_not_named": 0, "direct_message_folders_skipped": 0,
+              "channels_not_found": [], "not_imported": []}
+    messages = []
+    with SlackExport(Path(path)) as export:
+        known = {str(c["name"]): str(c["id"]) for c in _export_list(export, "channels.json", True) + _export_list(export, "groups.json")
+                 if c.get("name") and c.get("id")}
+        never = {str(d.get("id")) for d in _export_list(export, "dms.json")}
+        never |= {str(m.get(k)) for m in _export_list(export, "mpims.json") for k in ("id", "name")}
+        emails = {str(u["id"]): str((u.get("profile") or {}).get("email") or "") for u in _export_list(export, "users.json") if u.get("id")}
+        counts["channels_not_named"] = len(set(known) - {c["name"] for c in approved["channels"]})
+        for channel in approved["channels"]:
+            name, channel_id = channel["name"], known.get(channel["name"])
+            if name in never or name.startswith("mpdm-") or DM_FOLDER.match(name) or (channel_id or "").startswith("D") or channel_id in never:
+                counts["direct_message_folders_skipped"] += 1
+                continue
+            if not channel_id:
+                counts["channels_not_found"].append(name)
+                continue
+            counts["channels"] += 1
+            for day_file in export.day_files(name):
+                if export.size(day_file) > MAX_EXPORT_MEMBER:
+                    counts["not_imported"].append({"file": day_file, "reason": OVER_MEMBER})
+                    continue
+                try:
+                    raw = _read_member(export, day_file, OVER_MEMBER)
+                except ValueError as error:
+                    if str(error) != OVER_MEMBER:
+                        raise
+                    counts["not_imported"].append({"file": day_file, "reason": OVER_MEMBER})
+                    continue
+                try:
+                    day = json.loads(raw)
+                except (ValueError, UnicodeDecodeError):
+                    day = None
+                if not isinstance(day, list):
+                    counts["not_imported"].append({"file": day_file, "reason": "Not a list of Slack messages in JSON."})
+                    continue
+                for m in day:
+                    if not isinstance(m, dict) or m.get("subtype") in SKIP_SUBTYPES or m.get("bot_id") or not str(m.get("text") or "").strip():
+                        counts["skipped_other"] += 1
+                    elif not SLACK_TS.match(str(m.get("ts") or "")):
+                        counts["skipped_no_ts"] += 1
+                    else:
+                        user = str(m.get("user") or "")
+                        messages.append({"channel": name, "channel_id": channel_id, "ts": str(m["ts"]),
+                                         "thread_ts": str(m.get("thread_ts") or "") or None, "text": str(m["text"]),
+                                         "author_email": emails.get(user), "author_key": user or None})
+        counts["not_imported"] += export.refused
+    with all_or_nothing(con):
+        store_slack(con, approved, messages, counts)
+        _log_slack(con, counts)
+    return counts
+
+
 # --- folders and records from an agent ---------------------------------------------
 
 KIND_ORDER = {"account": 0, "deal": 1, "contact": 2}
@@ -984,6 +1169,11 @@ def import_path(con, path: str | Path, kind: str | None = None, product: str | N
         return {"imported": [], "not_imported": docs.pop("not_imported"), "conversations": None, "product_docs": docs}
     if product:
         raise ValueError("product goes with kind product_doc, for the company's own docs.")
+    if not kind and ((path.is_file() and path.suffix.lower() == ".zip") or (path.is_dir() and is_slack_export(path))):
+        if not is_slack_export(path):
+            raise ValueError(NOT_SLACK_ZIP)
+        slack = import_slack_export(con, path)
+        return {"imported": [], "not_imported": slack.pop("not_imported"), "conversations": None, "slack": slack}
     if path.is_file():
         if path.suffix.lower() != ".csv":
             raise ValueError("Give a .csv export, or a folder holding exports and conversation files.")
