@@ -338,7 +338,8 @@ def model_interval(fit: Fit, row: Row) -> tuple[float, float, float]:
 KINDS = ("deal", "prospect")
 WORDS = {"deal": ("won", "lost"), "prospect": ("interested", "not interested")}
 STRUCTURAL = {"name", "outcome", "amount", "close_date", "create_date"}  # used to build the unit itself
-OUTCOME_NAMES = {"outcome", "stage", "close_date", "replied", "meeting", "is_closed", "is_closed_won"}
+OUTCOME_NAMES = {"outcome", "stage", "close_date", "replied", "meeting", "is_closed", "is_closed_won",
+                 "interested", "bounced", "unsubscribed", "reply_step", "steps_sent"}  # an imported outreach result
 # values a CRM sets on an account when a deal is won or lost, such as HubSpot's lifecycle stage or Salesforce's Type
 OUTCOME_VALUES = {"customer", "client", "former customer", "churned", "won", "lost", "closed won", "closed lost"}
 RECENT = "conversations_last_30_days"

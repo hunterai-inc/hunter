@@ -308,5 +308,5 @@ def test_owner_created_date_rep_and_value_alone_never_make_a_file_deals(headers,
 
 
 def test_a_lead_export_with_a_rating_and_description_is_not_feedback_and_weak_words_do_not_make_it_deals():
-    assert ingest.detect_kind(["First Name", "Last Name", "Company", "Rating", "Description", "Owner"]) != "feedback"
-    assert ingest.detect_kind(["Subject", "Description", "Owner", "Created at"]) != "contact"
+    assert ingest.detect_kind(["First Name", "Last Name", "Company", "Rating", "Description", "Owner"]) == "account"
+    assert ingest.detect_kind(["Subject", "Description", "Owner", "Created at"]) == "feedback"

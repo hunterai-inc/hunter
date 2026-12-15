@@ -563,7 +563,9 @@ def test_without_a_kind_a_file_no_layout_recognises_is_read_as_today(con):
     from hunter import ingest
 
     out = ingest.import_path(con, FIXTURES / "generic-outbound.csv")
-    assert out["imported"][0]["kind"] != "outbound"
+    assert out["imported"][0] == {"file": "generic-outbound.csv", "kind": "deal", "rows": 9, "new_or_changed": 0,
+                                  "skipped_no_identity": 9}
+    assert out["not_imported"] == [] and not con.execute("SELECT 1 FROM source_record WHERE kind='outbound'").fetchone()
 
 
 def test_a_folder_holding_a_crm_export_and_two_tools_exports_reads_each_one(con, tmp_path):
@@ -649,3 +651,76 @@ def test_an_existing_contact_keeps_hunter_s_name(con):
     ingest.import_rows(con, "contact", [{"_id": "k", "name": "Benjamin B", "email": "ben@northwind.example"}], "sellbird")
     platforms.import_outbound(con, FIXTURES / "instantly.csv")
     assert con.execute("SELECT name FROM object WHERE type='contact' AND key='ben@northwind.example'").fetchone()[0] == "Benjamin B"
+
+
+def test_inbound_leads_make_no_company_for_a_free_mail_domain_and_link_the_person_to_the_named_one(con):
+    platforms.import_inbound(con, FIXTURES / "inbound.csv")
+    assert not con.execute("SELECT 1 FROM object WHERE type='account' AND key='gmail.com'").fetchone()
+    hal = con.execute("SELECT o.name, o.key FROM link l JOIN object c ON c.id=l.from_id JOIN object o ON o.id=l.to_id "
+                      "WHERE l.type='contact_account' AND c.key='hal@gmail.com'").fetchone()
+    assert hal["name"] == "Hart Consulting" and hal["key"] == "name:hart_consulting"
+
+
+# --- patterns, predictions and the plan's counts -------------------------------------------
+
+
+def test_who_books_a_meeting_counts_inbound_leads_and_says_how_many_came_from_each_source(con):
+    from hunter import analyze
+
+    platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    platforms.import_inbound(con, FIXTURES / "inbound.csv")
+    meeting = analyze.patterns(con, goal="meeting")
+    assert meeting["counted_by_source"] == {"inbound": 3, "instantly": 2}
+    assert meeting["won"] + meeting["lost"] == 5
+
+
+def test_who_replies_leaves_inbound_leads_out(con):
+    from hunter import analyze
+
+    platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    platforms.import_inbound(con, FIXTURES / "inbound.csv")
+    replied = analyze.win_loss(con, goal="replied")
+    assert replied["counted_by_source"] == {"instantly": 6} and (replied["won"], replied["lost"]) == (2, 4)
+
+
+def test_the_source_filter_counts_one_source_only_and_an_unknown_source_is_refused(con, tmp_path):
+    from hunter import analyze, ingest
+
+    ingest.import_csv(con, write_csv(tmp_path / "deals.csv", DEALS))
+    platforms.import_inbound(con, FIXTURES / "inbound.csv")
+    everything = analyze.win_loss(con)
+    assert everything["counted_by_source"] == {"inbound": 3, "csv": 2}
+    only = analyze.patterns(con, source="inbound")
+    assert only["counted_by_source"] == {"inbound": 3} and (only["won"], only["lost"]) == (2, 1)
+    with pytest.raises(ValueError, match="No deal came from 'lemlist'. Sources: csv, inbound."):
+        analyze.win_loss(con, source="lemlist")
+
+
+def test_an_imported_outreach_result_is_never_a_pattern_dimension(con):
+    from hunter import analyze
+
+    platforms.import_outbound(con, FIXTURES / "smartlead.csv")
+    dims = set(analyze.win_loss(con, goal="replied")["dimensions"])
+    assert {"campaign", "template", "sender", "origin"} <= dims
+    assert not dims & {"interested", "unsubscribed", "reply_step", "steps_sent", "first_sent"}
+
+
+def test_imported_sends_never_become_prospects_for_estimated_chances(con):
+    from hunter import predict
+
+    before = predict.prospect_units(con, "2026-12-15")
+    platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    platforms.import_inbound(con, FIXTURES / "inbound.csv")
+    assert predict.prospect_units(con, "2026-12-15") == before
+
+
+def test_an_imported_deal_carries_its_source_into_estimated_chances_and_no_outreach_result(con):
+    from hunter import predict
+
+    platforms.import_inbound(con, FIXTURES / "inbound.csv")
+    platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    units, _ = predict.deal_units(con, predict.today())
+    sources = {f.value for u in units for f in u.features if f.name == "source"}
+    assert sources == {"inbound", "instantly"}
+    excluded, _ = predict.guard(units)
+    assert {"interested", "unsubscribed", "steps_sent"} <= {e["dimension"] for e in excluded}

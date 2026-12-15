@@ -18,7 +18,9 @@ from .store import ontology
 MIN_N = 5
 MAX_VALUES = 30
 OUTCOME_LIKE = re.compile(r"(^|_)(outcome|won|lost|closed?|probab\w*|forecast\w*|weighted|lifecycle\w*)(_|$)")  # a column that restates the result is not a pattern
-DEAL_SKIP = {"name", "stage", "outcome", "amount", "close_date", "create_date", "replied", "meeting"}
+DEAL_SKIP = {"name", "stage", "outcome", "amount", "close_date", "create_date", "replied", "meeting",
+             # an outreach result restated, kept on imported deals for the loop and the reports (platforms.py)
+             "interested", "bounced", "unsubscribed", "reply_step", "steps_sent", "first_sent"}
 ACCOUNT_SKIP = {"name", "domain", "employees", "revenue"}
 # goal -> the deal property that decides it, and how to say each side.
 GOALS = {
@@ -107,7 +109,7 @@ def deals(con, goal: str = "won") -> list[dict]:
             continue
         fact_dims.setdefault(r["object_id"], {}).setdefault(r["predicate"], set()).add(r["value"])
     out = []
-    for r in con.execute("SELECT id, name, props FROM object WHERE type='deal' ORDER BY id"):
+    for r in con.execute("SELECT id, key, name, props FROM object WHERE type='deal' ORDER BY id"):
         props = json.loads(r["props"])
         dims = {k: {str(v)} for k, v in props.items() if k not in DEAL_SKIP}
         if isinstance(props.get("amount"), (int, float)):
@@ -122,7 +124,7 @@ def deals(con, goal: str = "won") -> list[dict]:
             dims["product"] = products[r["id"]]
         dims.update(fact_dims.get(r["id"], {}))
         out.append({
-            "id": r["id"], "name": r["name"], "outcome": _result(props, goal),
+            "id": r["id"], "name": r["name"], "source": r["key"].split(":", 1)[0], "outcome": _result(props, goal),
             "close_date": props.get("close_date"), "calls_read": r["id"] in calls_read, "dims": dims,
         })
     return out
@@ -166,7 +168,27 @@ def _overall(all_deals: list[dict], goal: str) -> dict:
         "goal": goal, "positive": spec["positive"], "negative": spec["negative"],
         "won": won, "lost": lost, "open": sum(d["outcome"] == "open" for d in all_deals),
         "closed": won + lost, "win_rate": _rate(won, lost),
+        "counted_by_source": counted_by_source(all_deals),
     }
+
+
+def counted_by_source(all_deals: list[dict]) -> dict[str, int]:
+    """How many of the compared deals came from each source, such as hubspot, sellbird, instantly or inbound."""
+    out: dict[str, int] = {}
+    for deal in all_deals:
+        if deal["outcome"] in DECIDED:
+            out[deal["source"]] = out.get(deal["source"], 0) + 1
+    return dict(sorted(out.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def from_source(all_deals: list[dict], source: str | None) -> list[dict]:
+    """Only the deals from one source, when one is named. Imported history is never mixed in silently."""
+    if not source:
+        return all_deals
+    known = sorted({d["source"] for d in all_deals})
+    if source not in known:
+        raise ValueError(f"No deal came from '{source}'. Sources: {', '.join(known) or 'none yet'}.")
+    return [d for d in all_deals if d["source"] == source]
 
 
 def describe(p: dict, positive: str = "won") -> str:
@@ -178,9 +200,9 @@ def describe(p: dict, positive: str = "won") -> str:
     )
 
 
-def win_loss(con, dimension: str | None = None, min_n: int = MIN_N, goal: str = "won") -> dict:
+def win_loss(con, dimension: str | None = None, min_n: int = MIN_N, goal: str = "won", source: str | None = None) -> dict:
     """Counts for a goal, overall or grouped by one dimension. 'won' counts deals where the goal happened."""
-    all_deals = deals(con, goal)
+    all_deals = from_source(deals(con, goal), source)
     result = _overall(all_deals, goal)
     result["dimensions"] = sorted({k for d in all_deals for k in d["dims"]})
     if not dimension:
@@ -206,9 +228,9 @@ def win_loss(con, dimension: str | None = None, min_n: int = MIN_N, goal: str = 
     return result
 
 
-def patterns(con, min_n: int = MIN_N, goal: str = "won") -> dict:
+def patterns(con, min_n: int = MIN_N, goal: str = "won", source: str | None = None) -> dict:
     """Every value that separates deals where the goal happened from deals where it did not."""
-    all_deals = deals(con, goal)
+    all_deals = from_source(deals(con, goal), source)
     spec = GOALS[goal]
     result = _overall(all_deals, goal)
     result.update(tested=0, patterns=[], no_clear_difference=0, insufficient=[], one_sided=[], skipped=[])
