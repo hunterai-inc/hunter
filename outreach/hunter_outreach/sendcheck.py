@@ -16,6 +16,12 @@ from hunter import checks
 from . import batch, people, sb, settings, setup
 
 STOPPED = {"replied", "interested", "not_interested", "opted_out", "meeting", "lost", "closed", "bounced"}
+# Statuses Sellbird uses before anyone has replied: models/prospect.py line 34 ("new/contacted/..."),
+# register.py line 23 (LIVE = new, queued), offer.py line 113 (new, queued, contacted).
+SENDABLE_STATUSES = {"new", "queued", "contacted"}
+# Stages for someone not yet talking: sellbird/deals.py line 17 STAGES; "new" is the column default (state.py line 570).
+SENDABLE_STAGES = {"new"}
+TALKING_STAGES = {"talking", "meeting_booked", "proposal", "won", "lost"}
 FOLLOW_UP_DAYS = {2: 3, 3: 4}
 READING_DAYS = 30
 
@@ -51,6 +57,8 @@ async def context(con, st, s: dict, now: datetime) -> Context:
 
 async def approved(ctx: Context, item: dict) -> tuple[str, str]:
     """1. The text, recipient and time match the approved preview, and the email before it has gone."""
+    if item.get("status") != "approved" or item.get("approved_by") != "you":
+        return "hold", "It is not approved in the outreach records"
     mark = ctx.approvals.get(item["id"])
     if not mark:
         return "hold", "It was not approved"
@@ -74,8 +82,14 @@ async def person(ctx: Context, item: dict) -> tuple[str, str]:
     p = await ctx.st.get_prospect(item["prospect_id"])
     if p is None:
         return "hold", "Its person is missing from the outreach records"
-    if p.status in STOPPED:
+    if p.status in STOPPED or p.status == "accepted_offer":
         return "cancel", f"The person's status is {p.status.replace('_', ' ')}"
+    stage_rows = sb.rows("SELECT stage FROM prospects WHERE id=?", (item["prospect_id"],))
+    stage = (stage_rows[0]["stage"] if stage_rows else None) or "new"
+    if stage in TALKING_STAGES:
+        return "cancel", f"The person's stage is {stage}"
+    if p.status not in SENDABLE_STATUSES or stage not in SENDABLE_STAGES:
+        return "hold", f"The person's status is {p.status}, which Hunter does not send to"
     if p.email_status == "invalid":
         return "cancel", "The address bounced"
     if (p.email or "").lower() != str(item["to_email"]).lower():

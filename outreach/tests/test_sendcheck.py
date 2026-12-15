@@ -20,7 +20,7 @@ async def test_an_approved_due_email_passes_all_six(con):
 async def test_check_1_holds_an_email_that_was_never_approved(con):
     save_settings(con)
     _, ids = await drafted(con)
-    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == ("hold", "It was not approved")
+    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == ("hold", "It is not approved in the outreach records")
 
 
 async def test_check_1_holds_an_email_changed_after_approval(con):
@@ -194,3 +194,44 @@ async def test_check_2_holds_when_the_latest_find_is_not_sendable_even_if_an_ear
     _log_found(con, pid, False, "A guessed address", source="guess")
     verdict, reason = await sendcheck.person(await ctx_for(con), item(ids[0]))
     assert (verdict, reason) == ("hold", "A guessed address")
+
+
+@pytest.mark.parametrize("status", ["cancelled", "pending_review"])
+async def test_check_1_holds_an_email_that_is_not_approved_in_the_outreach_records(con, status):
+    _, ids = await sendable(con)
+    raw = sqlite3.connect(sb.db_path())
+    raw.execute("UPDATE outbox SET status=? WHERE id=?", (status, ids[0]))
+    raw.commit()
+    raw.close()
+    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == ("hold", "It is not approved in the outreach records")
+
+
+async def test_check_2_cancels_accepted_offer_and_a_talking_stage(con):
+    _, ids = await sendable(con)
+    pid = item(ids[0])["prospect_id"]
+    st = await sb.state()
+    raw = sqlite3.connect(sb.db_path())
+    raw.execute("UPDATE prospects SET stage='talking' WHERE id=?", (pid,))
+    raw.commit()
+    raw.close()
+    verdict, reason = await sendcheck.check_all(await ctx_for(con), item(ids[0]))
+    assert (verdict, reason) == ("cancel", "The person's stage is talking")
+    raw = sqlite3.connect(sb.db_path())
+    raw.execute("UPDATE prospects SET stage='new', status='accepted_offer' WHERE id=?", (pid,))
+    raw.commit()
+    raw.close()
+    assert (await sendcheck.check_all(await ctx_for(con), item(ids[0])))[0] == "cancel"
+
+
+async def test_check_2_holds_an_unknown_status_and_allows_contacted_in_stage_new(con):
+    _, ids = await sendable(con)
+    pid = item(ids[0])["prospect_id"]
+    for status, expect in (("mystery", "hold"), ("contacted", "send")):
+        raw = sqlite3.connect(sb.db_path())
+        raw.execute("UPDATE prospects SET status=?, stage='new' WHERE id=?", (status, pid))
+        raw.commit()
+        raw.close()
+        verdict, reason = await sendcheck.person(await ctx_for(con), item(ids[0]))
+        assert verdict == expect, (status, reason)
+        if expect == "hold":
+            assert reason == "The person's status is mystery, which Hunter does not send to"
