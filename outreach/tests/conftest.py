@@ -572,3 +572,35 @@ def won_deals(con, tmp_path, n=5):
         facts.record(con, row[0], [{"type": "pain", "value": "late timesheets",
                                     "quote": "Our drivers' timesheets arrive late every single week."}])
     return [r[0] for r in con.execute("SELECT id FROM fact WHERE predicate='pain' ORDER BY id")]
+
+
+async def first_sent(con, arm, person, sent_at, waiting=False):
+    """A first email on an arm, sent at sent_at (naive UTC text), as the sender and drafts would leave it."""
+    from hunter.store import log
+    from hunter_outreach import sb
+
+    st = await sb.state()
+    item = await st.add_outbox_item(prospect_id=person, to_email=f"{person}@people.example", subject="Hello",
+                                    body="Hello", send_at=sent_at, status="sent", campaign_id=f"hunter:{person}:1",
+                                    step=1)
+    await st.update_outbox_item(item, sent_at=sent_at)
+    if waiting:
+        await st.add_outbox_item(prospect_id=person, to_email=f"{person}@people.example", subject="Again",
+                                 body="Again", send_at=sent_at, status="approved", campaign_id=f"hunter:{person}:1",
+                                 step=2)
+    log(con, "outreach_draft", "agent", target=f"outbox:{item}", account=0, prospect=person, step=1, arm=arm,
+        plan_version="1.1", angle="", sources=[])
+    log(con, "outreach_sent", "hunter", target=f"outbox:{item}", step=1, prospect=person)
+    con.commit()
+    return item
+
+
+def reply_event(con, person, sort=None, kind="outreach_reply"):
+    """A reply from a person, and its sort when one is given."""
+    from hunter.store import log
+
+    log(con, kind, "hunter", target=f"prospect:{person}", conversation=f"conv-{person}")
+    if sort:
+        log(con, "reply_sorted", "agent", target=f"prospect:{person}", conversation=f"conv-{person}", sort=sort,
+            quote="a quote from the reply")
+    con.commit()

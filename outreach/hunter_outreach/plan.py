@@ -11,6 +11,8 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 
 from hunter import actions, analyze, checks, facts
 
@@ -312,15 +314,98 @@ def validate(con, inputs: dict) -> dict:
     }
 
 
-def basis(con, version: dict) -> dict:
-    """The counts that justified the plan when it was approved: wins, buyer quotes and labelled patterns."""
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _when(text: str) -> datetime:
+    return datetime.fromisoformat(str(text).replace("Z", "")).replace(tzinfo=None)
+
+
+def _who(con, type_: str) -> dict[str, list[dict]]:
+    """Person id -> every payload of this event type about them (targets are 'prospect:<id>')."""
+    out = defaultdict(list)
+    for row in con.execute("SELECT payload FROM event WHERE type=? ORDER BY id", (type_,)):
+        payload = json.loads(row["payload"])
+        out[str(payload["target"]).split(":", 1)[1]].append(payload)
+    return out
+
+
+def drafted_arms(con) -> dict[str, dict]:
+    """Outbox target -> its draft's arm and plan version, for drafts made under a plan."""
+    out = {}
+    for row in con.execute("SELECT payload FROM event WHERE type='outreach_draft' AND "
+                           "json_extract(payload, '$.arm') IS NOT NULL ORDER BY id"):
+        payload = json.loads(row["payload"])
+        out[payload["target"]] = {"arm": payload["arm"], "plan_version": payload.get("plan_version")}
+    return out
+
+
+def counts(con, version: dict, now: datetime | None = None) -> dict[str, dict]:
+    """Each arm's counts, from the event log and the outreach records. See §8.1 of the design.
+
+    sent: people whose first email went on the arm. counted: of those, people whose reply window closed
+    (14 days after their last email, with none still waiting) and whose reply, if any, is sorted.
+    interested: counted people with a reply sorted interested. failures: the other counted people,
+    opt-outs included. Bounces are left out of alpha and beta and count only for the guardrail.
+    """
+    now = now or _utcnow()
+    out = {a["id"]: {"sent": 0, "counted": 0, "interested": 0, "failures": 0, "replied": 0, "opted_out": 0,
+                     "bounced": 0} for a in sorted(version["arms"], key=lambda a: a["id"])}
+    drafted = drafted_arms(con)
+    firsts: dict[str, str] = {}
+    for row in con.execute("SELECT payload FROM event WHERE type='outreach_sent' AND "
+                           "json_extract(payload, '$.step')=1 ORDER BY id"):
+        payload = json.loads(row["payload"])
+        arm = (drafted.get(payload["target"]) or {}).get("arm")
+        if arm in out:
+            firsts.setdefault(str(payload["prospect"]), arm)
+    last = {str(r["prospect_id"]): r for r in sb.rows(
+        "SELECT prospect_id, MAX(sent_at) AS last, SUM(status IN ('approved', 'sending')) AS waiting FROM outbox "
+        "WHERE campaign_id LIKE 'hunter:%' GROUP BY prospect_id")}
+    replies, opted, bounced = _who(con, "outreach_reply"), _who(con, "outreach_opt_out"), _who(con, "outreach_bounce")
+    sorts = {p["conversation"]: p["sort"] for ps in _who(con, "reply_sorted").values() for p in ps}
+    window = timedelta(days=version.get("reply_window_days", REPLY_WINDOW_DAYS))
+    for person, arm in firsts.items():
+        c = out[arm]
+        c["sent"] += 1
+        conversations = [r.get("conversation") or "" for r in replies.get(person, [])]
+        if person in opted:
+            c["opted_out"] += 1
+        elif conversations:
+            c["replied"] += 1
+        if person in bounced:
+            c["bounced"] += 1
+            continue
+        row = last.get(person) or {}
+        if row.get("waiting") or not row.get("last") or _when(row["last"]) + window > now:
+            continue  # still inside the reply window: left out, interested or not
+        if person not in opted and any(conv and conv not in sorts for conv in conversations):
+            continue  # a reply nobody has sorted yet keeps the person out
+        c["counted"] += 1
+        c["interested"] += person not in opted and any(sorts.get(conv) == "interested" for conv in conversations)
+    for c in out.values():
+        c["failures"] = c["counted"] - c["interested"]
+        c["alpha"], c["beta"] = 1 + c["interested"], 1 + c["failures"]
+    return out
+
+
+def _kept_counts(con, version: dict, parent: dict | None) -> dict[str, dict]:
+    if not parent:
+        return {}
+    before = counts(con, parent)
+    return {a["id"]: before[a["id"]] for a in version["arms"] if a["id"] in before}
+
+
+def basis(con, version: dict, parent: dict | None) -> dict:
+    """The counts that justified the plan: wins, buyer quotes, labelled patterns, and each kept arm's counts."""
     found = drafts._won_facts(con)
     patterns = []
     for goal in ("won", "meeting", "replied"):
         patterns += [{"goal": goal, **{k: p[k] for k in ("dimension", "value", "direction", "label", "n")}}
                      for p in analyze.patterns(con, goal=goal)["patterns"][:5]]
     return {"won_deals_with_quotes": len({f["deal"] for f in found}), "buyer_quotes": len(found),
-            "patterns": patterns, "arms": {}}
+            "patterns": patterns, "arms": _kept_counts(con, version, parent)}
 
 
 def _source_text(version: dict, evidence: dict) -> str:
@@ -414,7 +499,7 @@ def _apply(con, target_id, inputs, actor):
     _bound(con, inputs)
     v = validate(con, inputs)
     before = current(con)
-    v["basis"] = basis(con, v)
+    v["basis"] = basis(con, v, before)
     if before:  # logged first, so the newest gtm_plan event is always the approved version
         log(con, "gtm_plan", actor, plan=before["plan"], version=before["version"], status="retired",
             replaced_by={"plan": v["plan"], "version": v["version"]})
