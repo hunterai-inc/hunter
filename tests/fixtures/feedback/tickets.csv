@@ -1,0 +1,5 @@
+Ticket ID,Subject,Description,Status,Type,Requester Email,Company,Product,Created At,Priority,Agent Notes,Phone
+T-100,Driver texts,Could the planner send each driver a text when the route changes?,open,question,dana@northwind.example,,Route Planner,2026-02-03,high,AGENT-SENTINEL-6a6a,PHONE-SENTINEL-555
+T-101,Slow export,The weekly export takes ten minutes to finish.,solved,problem,kim@blueharbor.example,,,2026-02-04,low,,
+T-102,Invoice,We were billed twice in January.,open,billing,ops@gmail.com,Orbit Freight,,2026-02-05,normal,,
+T-103,Hello,Just saying the new map view is lovely.,solved,praise,someone@gmail.com,Nobody Ltd,,2026-02-06,low,,

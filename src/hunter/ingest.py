@@ -62,7 +62,20 @@ SYNONYMS = {
         "account_id": ["associated company id", "company id"],
         "role": ["role", "contact role", "buying role"],
     },
+    "feedback": {
+        "_id": ["id", "ticket id", "response id", "review id"],
+        "text": ["comment", "comments", "feedback", "review", "response", "message", "body", "description"],
+        "subject": ["subject", "title", "summary"],
+        "score": ["score", "nps", "nps score", "rating", "csat", "stars"],
+        "feedback_type": ["type", "channel", "feedback type"],
+        "date": ["date", "created", "created at", "submitted at", "response date"],
+        "email": ["email", "email address", "requester email", "customer email"],
+        "account_name": ["company", "company name", "organization", "account"],
+        "account_domain": ["domain", "website", "company domain"],
+        "product": ["product", "product name"],
+    },
 }
+FEEDBACK_IDS = {"ticket id", "response id", "review id"}
 DATE_FORMATS = ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%m/%d/%Y", "%d/%m/%Y", "%m/%d/%y", "%b %d, %Y")
 COMPANY_SUFFIX = re.compile(r"\b(inc|llc|ltd|limited|corp|corporation|co|gmbh|plc|sa|bv|pty)\b\.?", re.I)
 FREE_MAIL = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "proton.me", "aol.com"}
@@ -400,11 +413,19 @@ def import_rows(con: sqlite3.Connection, kind: str, rows: list[dict], source: st
 # --- CSV ---------------------------------------------------------------------------
 
 
-def detect_kind(headers: list[str]) -> str | None:
-    lowered = {h.strip().lower() for h in headers}
-    has = lambda kind, field: bool(lowered & set(SYNONYMS[kind][field]))
+def detect_kind(headers: list[str], named=()) -> str | None:
+    """What a CSV holds, from its headers. named: Hunter names the owner gave columns for."""
+    lowered = {h.strip().lower() for h in headers if h}
+    has = lambda kind, field: bool(lowered & set(SYNONYMS[kind][field])) or field in named
+    # A ticket export's Status column is not a deal stage, so only the other stage names rule feedback out.
+    deal_only = has("deal", "close_date") or bool(lowered & (set(SYNONYMS["deal"]["stage"]) - {"status"}))
+    if has("feedback", "text") and not deal_only and (
+            has("feedback", "score") or has("feedback", "subject") or lowered & FEEDBACK_IDS or "_id" in named):
+        return "feedback"
     if has("deal", "stage") or has("deal", "close_date"):
         return "deal"
+    if any(h.strip().endswith("?") for h in headers if h):  # a survey's questions as headers: not a contact list
+        return None
     if has("contact", "email"):
         return "contact"
     if has("account", "domain") or has("account", "industry") or has("account", "name"):
@@ -412,9 +433,17 @@ def detect_kind(headers: list[str]) -> str | None:
     return None
 
 
-def map_row(kind: str, raw: dict) -> dict:
-    """Rename a row's columns to Hunter's property names; unknown columns are kept under a tidy name."""
-    lookup = {syn: field for field, syns in SYNONYMS[kind].items() for syn in reversed(syns)}
+def _lookup(kind: str, columns: dict | None = None) -> dict:
+    """Lower-cased header -> Hunter's name. A column the owner named wins over the synonyms for that name."""
+    columns = columns or {}
+    lookup = {syn: field for field, syns in SYNONYMS[kind].items() if field not in columns for syn in reversed(syns)}
+    lookup.update({str(header).strip().lower(): field for field, header in columns.items()})
+    return lookup
+
+
+def map_row(kind: str, raw: dict, columns: dict | None = None, keep_unknown: bool = True) -> dict:
+    """Rename a row's columns to Hunter's property names; unknown columns are kept under a tidy name, or dropped."""
+    lookup = _lookup(kind, columns)
     out: dict = {}
     for header, value in raw.items():
         if header is None or value in (None, ""):
@@ -422,9 +451,26 @@ def map_row(kind: str, raw: dict) -> dict:
         field = lookup.get(header.strip().lower())
         if field and field not in out:
             out[field] = value
-        else:
+        elif keep_unknown:
             out.setdefault(slug(header), value)
     return out
+
+
+def check_columns(kind: str, columns: dict, headers: list[str], file: str) -> dict:
+    """The owner's {Hunter name: header} map, checked against the file. "id" means the record's own id."""
+    fields = sorted("id" if f == "_id" else f for f in SYNONYMS[kind])
+    present = {h.strip().lower() for h in headers if h}
+    for field, header in columns.items():
+        if field not in fields:
+            raise ValueError(f"'{field}' is not a column name Hunter uses for {kind}. Use one of: {', '.join(fields)}.")
+        if str(header).strip().lower() not in present:
+            raise ValueError(f"{file} has no column called '{header}'. Its columns are: {', '.join(h for h in headers if h)}.")
+    return {("_id" if field == "id" else field): header for field, header in columns.items()}
+
+
+def csv_headers(path: Path) -> list[str]:
+    with path.open(newline="", encoding="utf-8-sig", errors="replace") as handle:
+        return next(csv.reader(handle, csv_dialect(path)), [])
 
 
 def csv_dialect(path: Path):
@@ -438,17 +484,21 @@ def csv_dialect(path: Path):
     return type("Sniffed", (csv.excel,), {"delimiter": delimiter})  # only the separator; quoting stays standard
 
 
-def import_csv(con, path: str | Path, kind: str | None = None, source: str | None = None) -> dict:
+def import_csv(con, path: str | Path, kind: str | None = None, source: str | None = None, columns: dict | None = None) -> dict:
     path = Path(path)
     with path.open(newline="", encoding="utf-8-sig", errors="replace") as handle:
         reader = csv.DictReader(handle, dialect=csv_dialect(path))
-        kind = kind or detect_kind(reader.fieldnames or [])
+        headers = list(reader.fieldnames or [])
+        kind = kind or detect_kind(headers, {"_id" if f == "id" else f for f in columns or {}})
         if kind not in SYNONYMS:
             raise ValueError(
-                f"Could not tell whether {path.name} holds deals, accounts or contacts. "
-                "Import it again with kind set to deal, account or contact."
+                f"Could not tell whether {path.name} holds deals, accounts, contacts or feedback. "
+                "Import it again with kind set to deal, account, contact or feedback, or name its columns."
             )
-        rows = [map_row(kind, raw) for raw in reader]
+        columns = check_columns(kind, columns or {}, headers, path.name)
+        rows = [map_row(kind, raw, columns, keep_unknown=kind != "feedback") for raw in reader]
+    if kind == "feedback":
+        return {"file": path.name, "kind": kind, **import_feedback_csv(con, rows, headers, columns, source or "feedback", path.name)}
     # The source does not depend on the file name, so next month's export updates the same deals.
     return {"file": path.name, "kind": kind, **import_rows(con, kind, rows, source or "csv")}
 
@@ -687,6 +737,86 @@ def import_product_doc_records(con, records: list[dict], source: str) -> dict:
                     con, source, ident, str(record.get("title") or ident), text, str(record["product"]), record.get("date"))
         log(con, "import", "hunter", source=source, kind="product_doc", **counts)
     return counts
+
+
+# --- customer feedback -------------------------------------------------------------------
+
+
+def _link_feedback(con, interaction: int, src_id: int, row: dict) -> bool:
+    """Link one piece of feedback, exactly, to objects that already exist. Never creates one.
+
+    1. the email, to a known contact and that contact's account; 2. the domain column, or the email's domain
+    unless it is free mail, to a known account; 3. the company name, normalised, to a known account; 4. the
+    product, to a known product, as well. Returns whether it reached an account or a contact.
+    """
+    email = str(row.get("email") or "").strip().lower()
+    contact = con.execute("SELECT id FROM object WHERE type='contact' AND key=?", (email,)).fetchone() if "@" in email else None
+    account = None
+    if contact:
+        add_link(con, "interaction_contact", interaction, contact["id"], src_id)
+        found = con.execute("SELECT to_id FROM link WHERE type='contact_account' AND from_id=?", (contact["id"],)).fetchone()
+        account = found["to_id"] if found else None
+    domain = norm_domain(row.get("account_domain") or email.rpartition("@")[2])
+    account = account or (find_alias(con, "account", f"d:{domain}") if domain else None)
+    name = norm_name(row.get("account_name"))
+    account = account or (find_alias(con, "account", f"n:{name}") if name else None)
+    if account:
+        con.execute("DELETE FROM link WHERE type='interaction_account' AND from_id=? AND to_id!=?", (interaction, account))
+        add_link(con, "interaction_account", interaction, account, src_id)
+    product = find_product(con, row.get("product"))
+    if product:
+        add_link(con, "interaction_product", interaction, product, src_id)
+    if account or contact:  # feedback facts sit on the account, else the contact; never on a deal
+        con.execute("UPDATE OR IGNORE fact SET object_id=? WHERE source_record_id=?", (account or contact["id"], src_id))
+    return bool(account or contact)
+
+
+def import_feedback(con, rows: list[dict], source: str, prefix: str = "", need_id: bool = False) -> dict:
+    """Store feedback rows (already mapped to Hunter's names) as interactions of kind feedback.
+
+    Its text is the subject and the text, nothing else. The email is used to link and is never stored. A row
+    with no text is kept for its score but never put in the reading queue. Without an id, a row is known by a
+    hash of its date, email or company, and text.
+    """
+    counts = {"rows": 0, "new_or_changed": 0, "linked": 0, "unlinked": 0, "no_text": 0, "skipped_no_identity": 0}
+    with all_or_nothing(con):
+        for row in rows:
+            row = {k: (v.strip() if isinstance(v, str) else v) for k, v in row.items()}
+            counts["rows"] += 1
+            subject, body = str(row.get("subject") or ""), str(row.get("text") or "")
+            ident = str(row.get("_id") or "")
+            if not ident and need_id:
+                counts["skipped_no_identity"] += 1
+                continue
+            if not ident:
+                who = row.get("email") or row.get("account_name") or ""
+                ident = "h" + hashlib.sha256("\x1f".join(map(str, (row.get("date") or "", who, subject, body))).encode()).hexdigest()[:16]
+            text = "\n\n".join(part for part in (subject, body) if part)
+            date = parse_date(row.get("date"))
+            payload = {"score": parse_number(row.get("score")), "feedback_type": row.get("feedback_type"), "date": date}
+            title = subject[:80] or f"Feedback{' ' + date if date else ''}"
+            interaction, src_id, changed = put_interaction(con, "feedback", source, f"{prefix}{ident}", title, text, payload,
+                                                           {**payload, "score_only": None if text else True})
+            counts["new_or_changed"] += changed
+            counts["no_text"] += not text
+            counts["linked" if _link_feedback(con, interaction, src_id, row) else "unlinked"] += 1
+        log(con, "import", "hunter", source=source, kind="feedback", **counts)
+    return counts
+
+
+def import_feedback_csv(con, rows: list[dict], headers: list[str], columns: dict, source: str, file: str) -> dict:
+    """A feedback CSV. Its rows are keyed under a short hash of its sorted headers, so next month's export from
+    the same tool updates the same rows. Columns that do not map are dropped and named."""
+    lookup = _lookup("feedback", columns)
+    mapped = {lookup.get(h.strip().lower()) for h in headers if h}
+    if not mapped & {"text", "score"}:
+        raise ValueError(
+            f"Hunter could not tell which column of {file} holds the feedback or the score. Its columns are: "
+            f"{', '.join(h for h in headers if h)}. Ask which is which, then import it again with columns, "
+            'for example {"text": "<header>", "score": "<header>"}.')
+    prefix = hashlib.sha256("\n".join(sorted(h.strip().lower() for h in headers if h)).encode()).hexdigest()[:8]
+    counts = import_feedback(con, rows, source, f"{prefix}:")
+    return {**counts, "columns_not_kept": [h for h in headers if h and h.strip().lower() not in lookup]}
 
 
 # --- Slack: the channel list --------------------------------------------------------
@@ -1230,12 +1360,17 @@ def import_slack_export(con, path: str | Path) -> dict:
 
 # --- folders and records from an agent ---------------------------------------------
 
-KIND_ORDER = {"account": 0, "deal": 1, "contact": 2}
+KIND_ORDER = {"account": 0, "deal": 1, "contact": 2, "feedback": 3}  # feedback last, so it links to the rest
+UNKNOWN_CSV = ("Could not tell what it holds. Import it alone with kind set to deal, account, contact or feedback, "
+               "or ask which column is which and import it again with columns.")
 MAX_RECORDS = 200
 
 
-def import_path(con, path: str | Path, kind: str | None = None, product: str | None = None) -> dict:
-    """Import one CSV, or a folder of CSV exports and conversation files, or product docs (kind product_doc)."""
+def import_path(con, path: str | Path, kind: str | None = None, product: str | None = None, columns: dict | None = None) -> dict:
+    """Import one CSV, a folder of CSV exports and conversation files, a Slack export, or product docs (kind product_doc).
+
+    columns names the header for each of Hunter's names in one CSV, and wins over the synonyms.
+    """
     refuse_in_demo(con)
     path = Path(path).expanduser()
     if not path.exists():
@@ -1253,17 +1388,21 @@ def import_path(con, path: str | Path, kind: str | None = None, product: str | N
     if path.is_file():
         if path.suffix.lower() != ".csv":
             raise ValueError("Give a .csv export, or a folder holding exports and conversation files.")
-        return {"imported": [import_csv(con, path, kind)], "not_imported": [], "conversations": None}
+        headers = csv_headers(path)
+        if not kind and not columns and not detect_kind(headers):
+            return {"imported": [], "not_imported": [{"file": path.name, "reason": UNKNOWN_CSV, "headers": headers}],
+                    "conversations": None}
+        return {"imported": [import_csv(con, path, kind, columns=columns)], "not_imported": [], "conversations": None}
+    if columns:
+        raise ValueError("Give columns with one CSV file, not a folder.")
     found, not_imported = [], []
     for file in sorted(p for p in path.rglob("*.csv") if not any(part.startswith(".") for part in p.relative_to(path).parts)):
-        with file.open(newline="", encoding="utf-8-sig", errors="replace") as handle:
-            detected = detect_kind(next(csv.reader(handle, csv_dialect(file)), []))
+        headers = csv_headers(file)
+        detected = detect_kind(headers)
         if detected:
             found.append((KIND_ORDER[detected], file, detected))
         else:
-            not_imported.append(
-                {"file": file.name, "reason": "Could not tell what it holds. Import it alone with kind set to deal, account or contact."}
-            )
+            not_imported.append({"file": file.name, "reason": UNKNOWN_CSV, "headers": headers})
     imported = [import_csv(con, file, detected) for _, file, detected in sorted(found)]
     has_text = any(p.suffix.lower() in (".md", ".txt") for p in path.rglob("*") if p.is_file())
     return {
@@ -1273,7 +1412,7 @@ def import_path(con, path: str | Path, kind: str | None = None, product: str | N
     }
 
 
-RECORD_KINDS = ("deal", "account", "contact", "slack_message", "product_doc")
+RECORD_KINDS = ("deal", "account", "contact", "slack_message", "product_doc", "feedback")
 STORED_AS = {"slack_message": "slack_thread"}  # the source record kind a record kind is kept under
 
 
@@ -1293,6 +1432,8 @@ def import_records(con, kind: str, records: list[dict], source: str = "agent") -
         source, counts = "slack", import_slack_records(con, flat)  # export and connector fill the same threads
     elif kind == "product_doc":
         counts = import_product_doc_records(con, flat, source)
+    elif kind == "feedback":  # a help desk or survey connector; each record needs its own id
+        counts = import_feedback(con, [map_row(kind, record, keep_unknown=False) for record in flat], source, need_id=True)
     else:
         rows = [map_row(kind, record) for record in flat]
         counts = import_rows(con, kind, rows, source)

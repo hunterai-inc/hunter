@@ -81,8 +81,8 @@ def kind_of(row) -> str:
 
 
 def readable(row) -> bool:
-    """Whether an interaction belongs in the reading queue. A product doc never does."""
-    return kind_of(row) != "product_doc"
+    """Whether an interaction belongs in the reading queue. A product doc never does, nor feedback with no text."""
+    return kind_of(row) != "product_doc" and not json.loads(row["props"]).get("score_only")
 
 
 def _about(con, interaction_id: int) -> int:

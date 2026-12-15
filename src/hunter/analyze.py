@@ -268,17 +268,17 @@ def patterns(con, min_n: int = MIN_N, goal: str = "won") -> dict:
 def fact_tallies(con) -> dict[str, list[dict]]:
     """For each fact type: how many won, lost and open deals each value appears in, with the quotes."""
     by_id = {d["id"]: d for d in deals(con)}
-    counted = evidence(con)[1]
+    counted = evidence(con)[1] | {r["id"] for r in con.execute("SELECT id FROM source_record WHERE kind='feedback'")}
     out: dict[str, dict[str, dict]] = {}
     seen = set()
     rows = con.execute(
-        "SELECT f.predicate, f.value, f.quote, f.object_id, f.source_record_id, s.source_id FROM fact f"
+        "SELECT f.predicate, f.value, f.quote, f.object_id, f.source_record_id, s.source_id, s.kind FROM fact f"
         " JOIN source_record s ON s.id = f.source_record_id WHERE f.status != 'rejected' ORDER BY f.id"
     )
     for r in rows:
         if r["source_record_id"] not in counted:
             continue
-        deal = by_id.get(r["object_id"])
+        deal = None if r["kind"] == "feedback" else by_id.get(r["object_id"])  # feedback never sits under a deal
         outcome = (deal["outcome"] or "open") if deal else "not a deal"
         tally = out.setdefault(r["predicate"], {}).setdefault(
             r["value"], {"value": r["value"], "won": 0, "lost": 0, "open": 0, "not a deal": 0, "quotes": []}

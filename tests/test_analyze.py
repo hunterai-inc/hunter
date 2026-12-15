@@ -214,11 +214,11 @@ def test_seller_text_never_changes_patterns_win_loss_or_tallies(con, tmp_path):
 
 # --- fix round 1: the fence is an allow-list ---------------------------------------------
 
-def _shot(con):
+def _shot(con, tallies=True):
     import json
 
     dims = analyze.win_loss(con)["dimensions"]
-    return json.dumps({"deals": analyze.deals(con), "patterns": analyze.patterns(con), "tallies": analyze.fact_tallies(con),
+    return json.dumps({"deals": analyze.deals(con), "patterns": analyze.patterns(con), "tallies": analyze.fact_tallies(con) if tallies else None,
                        "win_loss": {d: analyze.win_loss(con, d or None) for d in ["", *dims]}}, sort_keys=True, default=sorted)
 
 
@@ -274,10 +274,10 @@ def test_a_fact_on_an_orphaned_source_record_is_not_counted(world):
 
 
 def test_feedback_is_buyer_evidence_but_stays_out_of_won_versus_lost(world):
-    before = _shot(world)
+    before = _shot(world, tallies=False)
     obj, src = _extra_interaction(world, "feedback", "feedback:1", _won(world))
     _fact(world, _won(world), src)
     from hunter import store
     store.log(world, "interaction_read", "t", interaction_id=obj, saved=1, refused=0)
-    assert _shot(world) == before
+    assert _shot(world, tallies=False) == before  # the tallies do count feedback, under "not a deal"
     assert "feedback" in analyze.BUYER_EVIDENCE and obj not in analyze.evidence(world)[0]
