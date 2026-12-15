@@ -13,6 +13,7 @@ import json
 import os
 import secrets
 import sqlite3
+import time
 import tomllib
 from datetime import datetime, timezone
 from importlib import resources
@@ -111,16 +112,33 @@ def try_rewrite(con: sqlite3.Connection) -> bool:
         return False
 
 
+RETRY_SECONDS = 600
+
+
 def finish_forget(con: sqlite3.Connection) -> None:
-    """If the newest forget never finished clearing the file, try again, and log that it did as a new event."""
+    """If the newest forget never finished clearing the file, try again, and log that it did as a new event.
+
+    At most once in ten minutes, and never for long: a passive checkpoint first, then the rewrite only when no
+    reader was in the way, each waiting at most 100 ms.
+    """
     last = con.execute("SELECT MAX(id) FROM event WHERE type='forget'").fetchone()[0]
     if not last or con.execute("SELECT 1 FROM event WHERE type='forget_cleared' AND json_extract(payload, '$.forget_id')=?",
                                (last,)).fetchone():
         return
-    if con.in_transaction or not try_rewrite(con):
+    tried = con.execute("SELECT value FROM setting WHERE key='forget_retry_at'").fetchone()
+    if con.in_transaction or (tried and time.time() - float(tried["value"]) < RETRY_SECONDS):
         return
-    log(con, "forget_cleared", "hunter", forget_id=last)
-    con.commit()
+    con.execute("PRAGMA busy_timeout=100")
+    try:
+        con.execute("INSERT OR REPLACE INTO setting(key, value) VALUES ('forget_retry_at', ?)", (str(time.time()),))
+        con.commit()
+        if con.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()[0] == 0 and try_rewrite(con):
+            log(con, "forget_cleared", "hunter", forget_id=last)
+            con.commit()
+    except sqlite3.Error:
+        con.rollback()
+    finally:
+        con.execute("PRAGMA busy_timeout=5000")
 
 
 def connect_readonly(workspace: str | None = None) -> sqlite3.Connection:
