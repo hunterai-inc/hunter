@@ -670,7 +670,7 @@ def test_who_books_a_meeting_counts_inbound_leads_and_says_how_many_came_from_ea
     platforms.import_outbound(con, FIXTURES / "instantly.csv")
     platforms.import_inbound(con, FIXTURES / "inbound.csv")
     meeting = analyze.patterns(con, goal="meeting")
-    assert meeting["counted_by_source"] == {"inbound": 3, "instantly": 2}
+    assert meeting["counted_by_source"] == {"inbound": 3, "instantly (sequences)": 2}
     assert meeting["won"] + meeting["lost"] == 5
 
 
@@ -680,7 +680,7 @@ def test_who_replies_leaves_inbound_leads_out(con):
     platforms.import_outbound(con, FIXTURES / "instantly.csv")
     platforms.import_inbound(con, FIXTURES / "inbound.csv")
     replied = analyze.win_loss(con, goal="replied")
-    assert replied["counted_by_source"] == {"instantly": 6} and (replied["won"], replied["lost"]) == (2, 4)
+    assert replied["counted_by_source"] == {"instantly (sequences)": 6} and (replied["won"], replied["lost"]) == (2, 4)
 
 
 def test_the_source_filter_counts_one_source_only_and_an_unknown_source_is_refused(con, tmp_path):

@@ -196,7 +196,7 @@ Everything that separates deals where a goal happened from deals where it did no
 |---|---|---|
 | `min_deals` | 5 | The fewest decided deals a value needs before it is tested |
 | `goal` | `won` | `won` (who buys), `meeting` (who books a meeting) or `replied` (who writes back) |
-| `source` | empty | Count deals from one source only, such as `hubspot`, `sellbird`, `instantly` or `inbound` |
+| `source` | empty | Count deals from one source only, such as `hubspot`, `sellbird`, `instantly (sequences)` or `inbound`. A CRM imported as `hubspot` and HubSpot sequences (`hubspot (sequences)`) are counted apart, by each deal's stored origin |
 
 Returns:
 
@@ -204,7 +204,7 @@ Returns:
 |---|---|
 | `goal`, `positive`, `negative` | The goal, and the words for each side |
 | `won`, `lost`, `open`, `closed`, `win_rate` | The overall counts. `won` counts deals where the goal happened |
-| `counted_by_source` | How many of the compared deals came from each source. Imported history is never mixed in silently: say it every time |
+| `counted_by_source` | How many of the compared deals came from each source; another tool's sequences read `<tool> (sequences)`. Imported history is never mixed in silently: say it every time |
 | `tested` | How many comparisons were made |
 | `patterns` | Every result labelled strong or preliminary, strongest first. Each has `dimension`, `value`, `won`, `lost`, `n`, `win_rate`, `rest_won`, `rest_lost`, `rest_win_rate`, `p_value`, `q_value`, `direction`, `label` and up to 25 `deals` |
 | `no_clear_difference` | How many comparisons showed none |

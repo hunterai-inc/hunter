@@ -58,8 +58,8 @@ def buyer_quotes(con) -> list[dict]:
     return _won_facts(con, limit=MAX_BUYER_QUOTES)
 
 
-# deals imported from other tools never feed drafting: only the CRM's and Hunter's own deals do
-IMPORTED = ("inbound", *platforms.TOOL_NAMES)
+# deals imported from other tools (by their stored origin, not their source name) never feed drafting
+IMPORTED = analyze.IMPORTED_ORIGINS
 
 
 def _person(con, account_id: int) -> dict | None:
@@ -104,7 +104,7 @@ def context(con, account_id: int, *, now: datetime | None = None) -> dict:
     s, detail, person = _ready(con, account_id)
     arm = plan.assign(con, account_id, now=now)  # None without a plan; refused when the company must wait
     angles = [{k: p[k] for k in ("dimension", "value", "won", "n", "label")}
-              for p in analyze.patterns(con, goal="won", exclude_sources=IMPORTED)["patterns"] if p["direction"] == "wins more"][:5]
+              for p in analyze.patterns(con, goal="won", exclude_origins=IMPORTED)["patterns"] if p["direction"] == "wins more"][:5]
     out = {
         "account_id": account_id, "company": detail["name"], "person": person,
         "fit": [{k: c.get(k) for k in ("question", "answer", "quote")} for c in detail["checks"]],

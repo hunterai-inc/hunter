@@ -124,10 +124,24 @@ def deals(con, goal: str = "won") -> list[dict]:
             dims["product"] = products[r["id"]]
         dims.update(fact_dims.get(r["id"], {}))
         out.append({
-            "id": r["id"], "name": r["name"], "source": r["key"].split(":", 1)[0], "outcome": _result(props, goal),
+            "id": r["id"], "name": r["name"], "source": _label(r["key"].split(":", 1)[0], props.get("origin")), "origin": props.get("origin") or "",
+            "outcome": _result(props, goal),
             "close_date": props.get("close_date"), "calls_read": r["id"] in calls_read, "dims": dims,
         })
     return out
+
+
+IMPORTED_ORIGINS = ("outbound", "inbound")
+
+
+def _label(source: str, origin) -> str:
+    """The source a deal is counted under. An imported deal is told apart by its stored origin, never by its source
+    name: another tool's sequences are "<tool> (sequences)", so a CRM imported under the same name stays "<name>"."""
+    if origin == "outbound":
+        return f"{source} (sequences)"
+    if origin == "inbound":
+        return "inbound"
+    return "inbound (CRM)" if source == "inbound" else source
 
 
 def fisher_exact(a: int, b: int, c: int, d: int) -> float:
@@ -181,11 +195,11 @@ def counted_by_source(all_deals: list[dict]) -> dict[str, int]:
     return dict(sorted(out.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
-def from_source(all_deals: list[dict], source: str | None, exclude_sources=()) -> list[dict]:
-    """Only the deals from one source, when one is named, and never those from an excluded source. Imported
-    history is never mixed in silently."""
-    if exclude_sources:
-        all_deals = [d for d in all_deals if d["source"] not in set(exclude_sources)]
+def from_source(all_deals: list[dict], source: str | None, exclude_origins=()) -> list[dict]:
+    """Only the deals from one source, when one is named, and never those whose stored origin is excluded (outbound
+    or inbound, the origins of imported history). Imported history is never mixed in silently."""
+    if exclude_origins:
+        all_deals = [d for d in all_deals if d["origin"] not in set(exclude_origins)]
     if not source:
         return all_deals
     known = sorted({d["source"] for d in all_deals})
@@ -204,9 +218,9 @@ def describe(p: dict, positive: str = "won") -> str:
 
 
 def win_loss(con, dimension: str | None = None, min_n: int = MIN_N, goal: str = "won", source: str | None = None,
-             exclude_sources=()) -> dict:
+             exclude_origins=()) -> dict:
     """Counts for a goal, overall or grouped by one dimension. 'won' counts deals where the goal happened."""
-    all_deals = from_source(deals(con, goal), source, exclude_sources)
+    all_deals = from_source(deals(con, goal), source, exclude_origins)
     result = _overall(all_deals, goal)
     result["dimensions"] = sorted({k for d in all_deals for k in d["dims"]})
     if not dimension:
@@ -232,9 +246,9 @@ def win_loss(con, dimension: str | None = None, min_n: int = MIN_N, goal: str = 
     return result
 
 
-def patterns(con, min_n: int = MIN_N, goal: str = "won", source: str | None = None, exclude_sources=()) -> dict:
+def patterns(con, min_n: int = MIN_N, goal: str = "won", source: str | None = None, exclude_origins=()) -> dict:
     """Every value that separates deals where the goal happened from deals where it did not."""
-    all_deals = from_source(deals(con, goal), source, exclude_sources)
+    all_deals = from_source(deals(con, goal), source, exclude_origins)
     spec = GOALS[goal]
     result = _overall(all_deals, goal)
     result.update(tested=0, patterns=[], no_clear_difference=0, insufficient=[], one_sided=[], skipped=[])

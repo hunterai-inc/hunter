@@ -301,8 +301,29 @@ def test_excluding_a_source_leaves_its_deals_out_and_excluding_none_discloses_ev
     everything = analyze.patterns(forty)
     assert everything["counted_by_source"]["inbound"] == 16 and "t" in everything["counted_by_source"]
     assert any(p["dimension"] == "channel" for p in everything["patterns"])
-    left = analyze.patterns(forty, exclude_sources=("inbound",))
+    left = analyze.patterns(forty, exclude_origins=("inbound",))
     assert "inbound" not in left["counted_by_source"] and left["counted_by_source"] == {"t": 40}
     assert not any(p["dimension"] == "channel" for p in left["patterns"])
-    assert "inbound" not in analyze.win_loss(forty, exclude_sources=("inbound",))["counted_by_source"]
+    assert "inbound" not in analyze.win_loss(forty, exclude_origins=("inbound",))["counted_by_source"]
     assert analyze.win_loss(forty)["counted_by_source"]["inbound"] == 16
+
+
+def test_a_crm_imported_as_hubspot_is_told_apart_from_hubspot_sequences_by_origin(con, tmp_path):
+    from hunter import platforms
+
+    rows = [{"_id": f"C{i}", "name": f"C{i}", "stage": "Closed Won" if i < 6 else "Closed Lost", "industry": "alpha" if i < 6 else "beta"}
+            for i in range(12)]
+    ingest.import_rows(con, "deal", rows, "hubspot")
+    lines = ["Email,Campaign,Status,Sent Date"] + [f"p{i}@co{i}.example,Spring,{'replied' if i < 8 else 'sent'},2026-10-01" for i in range(12)]
+    path = tmp_path / "hubspot-seq.csv"
+    path.write_text("\n".join(lines) + "\n")
+    platforms.import_outbound(con, path, "hubspot")
+    counted = analyze.win_loss(con, goal="replied")["counted_by_source"]
+    assert "hubspot (sequences)" in counted
+    both = analyze.win_loss(con)["counted_by_source"]
+    assert both == {"hubspot": 12}  # the default goal counts the CRM's deals; sequences count for replied
+    crm = analyze.win_loss(con, source="hubspot")["counted_by_source"]
+    assert crm == {"hubspot": 12}
+    kept = analyze.patterns(con, exclude_origins=analyze.IMPORTED_ORIGINS)
+    assert kept["counted_by_source"] == {"hubspot": 12}
+    assert any(p["value"] == "alpha" for p in kept["patterns"])

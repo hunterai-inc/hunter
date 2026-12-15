@@ -135,3 +135,20 @@ async def test_imported_won_deals_never_change_the_draft_context_s_patterns(con,
     platforms.import_inbound(con, path)
     assert any(p["dimension"] == "channel" for p in analyze.patterns(con)["patterns"])  # the leak, were it counted
     assert drafts.context(con, account)["won_patterns"] == before
+
+
+async def test_a_crm_imported_as_hubspot_stays_in_the_draft_patterns_while_hubspot_sequences_do_not(con, tmp_path):
+    from hunter import analyze, ingest, platforms
+
+    account, _ = await prepared(con)
+    rows = [{"_id": f"H{i}", "name": f"H{i}", "stage": "Closed Won" if i < 8 else "Closed Lost",
+             "industry": "alpha" if i < 8 else "beta"} for i in range(16)]
+    ingest.import_rows(con, "deal", rows, "hubspot")
+    patterns = drafts.context(con, account)["won_patterns"]
+    assert any(p["value"] == "alpha" for p in patterns)
+    lines = ["Email,Campaign,Status,Sent Date"] + [f"p{i}@co{i}.example,Spring,replied,2026-10-01" for i in range(12)]
+    path = tmp_path / "hubspot-seq.csv"
+    path.write_text("\n".join(lines) + "\n")
+    platforms.import_outbound(con, path, "hubspot")
+    assert drafts.context(con, account)["won_patterns"] == patterns
+    assert "hubspot (sequences)" in analyze.win_loss(con, goal="replied")["counted_by_source"]
