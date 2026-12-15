@@ -1,0 +1,37 @@
+[project]
+name = "hunter-outreach"
+version = "0.1.0"
+description = "Hunter's outreach: finds companies, checks fit, drafts with Claude, and sends only what the owner approved, from the owner's Gmail."
+readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11"
+dependencies = [
+    "hunter-ai",
+    "sellbird",
+    "httpx>=0.27,<1",
+    "beautifulsoup4>=4.12.3,<5",
+    "keyring>=24,<26",
+    "mcp>=2,<3",
+]
+
+[project.scripts]
+hunter-outreach = "hunter_outreach.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.23,<1"]
+
+[tool.uv.sources]
+hunter-ai = { path = "..", editable = true }
+sellbird = { git = "https://github.com/ethanplusai/sellbird", rev = "b9787e43dd06f75fb000b42aab8cd611fd93abb4" }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["hunter_outreach"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
