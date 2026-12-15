@@ -62,8 +62,10 @@ address to do-not-contact).
    `outreach_import_list` and the segment.
 3. **Check fit.** `outreach_next_company`, then `hunter_record_checks` with a word-for-word
    quote and url for each yes or no. Repeat until it says done.
-4. **Person.** `outreach_find_person` for each company that fits. One that cannot be emailed
-   waits, with its reason. If paid email-checking keys are saved, tell the owner before the first
+4. **Person.** `outreach_find_person` for each company that fits. When no named person's address
+   can be confirmed, it uses the address the company publishes on its own site; tell the owner
+   which (`source`, `chosen_because`). One that cannot be emailed waits, with its reason and what
+   would unblock it; pass that on in plain words. If paid email-checking keys are saved, tell the owner before the first
    lookup that each person found uses one paid check on those services, and go on only if they
    agree.
 5. **Write.** `outreach_draft_context`, then write three emails (60, 50 and 30 words at most),

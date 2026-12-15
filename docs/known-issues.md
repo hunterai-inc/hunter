@@ -90,6 +90,14 @@ Where an item says it is for the security review, that review has not been done 
   Cold email: that address could be written to again if it is found again later. Add it to your
   do-not-contact list in the outreach settings.
 
+- **A company's published address reaches whoever reads it.** When no named person's address can
+  be confirmed, Hunter emails the general address the company publishes on its own site
+  (`hello@`, `contact@`, `info@`). Someone else may read it first, and a published address can be
+  stale. Cold email: yes, to the company's own published inbox; a bounce cancels the follow-ups.
+- **A name with no Latin letters gives no guessed address.** Names are folded to plain letters
+  before an address is guessed (Ünlü becomes Unlu), but a name written only in, say, Cyrillic or
+  Chinese has none left, so Hunter guesses nothing for that person and falls back to the company's
+  published address. Cold email: no.
 - **Exported emails leave Hunter's checks.** Once another tool sends them, its own rules apply. A
   person who opts out there is protected in Hunter only after you import that tool's results. The
   do-not-contact file and the preview's words narrow this; they do not close it. Cold email: yes,

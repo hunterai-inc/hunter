@@ -152,7 +152,10 @@ Claude shows a preview of the settings, and saves them after your yes. The previ
 whether the SMTP check is on: to grade an address at a company with its own small mail server,
 Hunter asks that server from your computer's internet address whether the address exists.
 Nothing is sent, but that server sees your address. Say if you want it off; see
-[the SMTP check](outreach.md#find-the-person). Your do-not-contact list only grows when you save
+[the SMTP check](outreach.md#find-the-person). With the SMTP check off and no paid
+email-checking key, a named person's guessed address can almost never be confirmed. Hunter then
+emails the address the company publishes on its own site, such as `hello@` or `contact@`, and a
+company that publishes none waits. Your do-not-contact list only grows when you save
 settings; to take an entry off, name it, and the preview lists each one removed.
 
 ### The daily ramp

@@ -7,6 +7,40 @@ still change behaviour.
 
 ## [Unreleased]
 
+### Fixed (the live end-to-end run of 2026-12-15)
+
+- A company's own published address is emailed when no named person has a verified address or
+  one the site publishes as theirs. Before, a named person's unconfirmable guess won, and on live
+  data no fitting company could be emailed with the SMTP check off and no paid key. A general
+  contact address (`hello@`, `welcome@`, `contact@`, `info@`) comes before any other, a role
+  address such as `finance@` or `careers@` only when nothing else is published, and a no-reply
+  address never. The address is graded as before, one graded invalid is not used, and send check
+  2 applies the same rule. `outreach_find_person` gives the `source` (`own site` or `guessed from
+  the name`) and `chosen_because`.
+- Names are folded to plain ASCII before an address is guessed: Bora Ünlü is guessed as
+  `bora.unlu@`, not `bora.nl@` (NFKD with the accents dropped, and ß, æ, ø, ł, đ, þ and the like
+  spelled out). The email still greets the person as the site writes their name.
+- A Wikidata company with no English label is named by its label in another language, then by
+  its website's domain, never by its bare Q-id.
+- `outreach_draft_context` after a find that could not confirm an address repeats that reason and
+  says what would unblock it (a paid email-checking key, the SMTP check, or the next company),
+  instead of "Use outreach_find_person first". `outreach_find_person` says the same.
+- A check answer refused for a short quote says "quote too short (minimum 12 characters)", and one
+  citing an unsaved page says "page not saved for this company", not "quote not found on page".
+- `hunter_status` counts the rows outbound and inbound imports skipped in
+  `rows_skipped_on_import`, once per source.
+- The Claude Desktop extension file carries `.python-version` (3.12), so `uv run` uses the Python
+  the tests run on, not the newest one installed.
+- A SQL query that reads the private settings table says so, rather than "Only a single SELECT is
+  allowed". The export preview says "1 lead", not "1 leads".
+- `outreach_find_options` is marked read-only and as reaching outside, since it can send search
+  words to Wikidata. The docs name the tools that carry marks.
+- The docs say what "a batch under 5 is refused" means: the plan's `batch_size`, not how many
+  first emails a batch preview holds.
+- The test suites never touch the real `~/.hunter`: one test opened two workspaces there. Both
+  suites give every test its own `HUNTER_HOME` and fail a test that resolves the real one, and
+  the outreach suite fails a test that asks real DNS.
+
 ### Fixed (outreach send safety, from the outreach audit)
 
 - "Pause outreach" pauses the workspace the background sender sends from, which the sender and its

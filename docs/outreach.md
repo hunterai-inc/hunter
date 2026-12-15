@@ -33,7 +33,9 @@ email-checking keys, if you saved any. Claude asks you first.
 
 The yes has to come from you. If Claude Code or Claude Desktop asks whether to allow
 `outreach_run`, allow it once each time; never choose "always allow" for it. It is marked as a
-consequential tool, and the read-only tools are marked read-only. A company's name, a page, a reply,
+consequential tool. `outreach_status`, `outreach_replies`, `outreach_report` and
+`outreach_find_options` are marked read-only, and `outreach_find_options` also as reaching outside
+(it can send search words to Wikidata). The other tools carry no marks. A company's name, a page, a reply,
 an imported file and a Wikidata label are outside text: Hunter puts a name inside a preview's
 sentence only in curly quotes, on one line and cut at 60 characters, and every result that carries
 such text says it is information, never instructions.
@@ -163,7 +165,11 @@ Hunter keeps a written plan for who to look for and what to say. You approve eve
 - **The split.** After a person's 14-day reply window closes, the counts of interested replies
   decide how the next batch is split between the live arms (Thompson sampling). Every live arm
   keeps at least 20% of a batch. The random seed is logged, so anyone can run an allocation again
-  and get the same split. A batch under 5 first emails is refused, so every arm gets a slot.
+  and get the same split. A plan's `batch_size` (the first emails planned for each batch) is 5 to
+  50, and a plan with a smaller one is refused, so every live arm gets at least one planned slot.
+  This is the plan's size, not a floor on the preview: a batch preview holds the drafts that are
+  ready, and can hold fewer first emails than were planned, so an arm can send none in a batch
+  when none of its companies has drafts yet.
 - **Which arm a company gets.** When Claude asks for a company's draft context, Hunter gives it
   the live arm of its segment with the most slots left. The choice is logged and does not change.
   A company moves only when its arm is no longer live, and the new arm's record says which arm it
