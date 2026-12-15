@@ -110,14 +110,16 @@ async def test_without_a_plan_nothing_is_allocated_or_assigned(con):
     assert plan.open_allocation(con) is None and plan.assign(con, account) is None
 
 
-async def test_an_assigned_company_returns_without_opening_an_allocation(con):
+async def test_an_assigned_company_keeps_its_arm_and_opens_the_next_batch_only_once_its_own_has_closed(con):
     _, v = await approved_plan(con)
     company, account = await add_company(con)
     found_under(con, v["segments"][0]["id"], company)
     first = plan.assign(con, account)
-    batch_approved(con, first["allocation"])  # nothing open now
+    assert plan.assign(con, account)["arm"] == first["arm"] and len(logged(con, "gtm_allocation")) == 1  # still open
+    batch_approved(con, first["allocation"])  # its batch closed without it
     again = plan.assign(con, account)
-    assert again["arm"] == first["arm"] and len(logged(con, "gtm_allocation")) == 1
+    assert again["arm"] == first["arm"] and len(logged(con, "gtm_assigned")) == 1  # the choice does not change
+    assert len(logged(con, "gtm_allocation")) == 2 and plan.open_allocation(con, create=False)["number"] == 2
 
 
 async def test_a_company_with_no_arm_is_told_so_even_when_every_arm_is_paused(con):

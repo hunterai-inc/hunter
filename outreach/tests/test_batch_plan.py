@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from conftest import DRAFTED_AT, approved_plan, arm_emails, batch_approved, plan_inputs, planned_company, run_plan
 
@@ -108,3 +110,15 @@ async def test_with_no_plan_approved_drafts_made_under_a_retired_plan_are_refuse
     assert f"{ids[0]}" in str(no.value)
     with pytest.raises(ValueError, match="no longer approved"):
         batch.preview(con, ids[1:])  # a follow-up alone is refused too
+
+
+async def test_a_company_drafted_but_left_out_of_an_approved_batch_goes_in_the_next_one(con):
+    await approved_plan(con)
+    ids = await drafted_under_plan(con, n=1)
+    batch_approved(con, plan.open_allocation(con, create=False)["allocation"])  # approved without it
+    with pytest.raises(ValueError, match="No batch is open"):
+        batch.preview(con)
+    account = json.loads(con.execute("SELECT payload FROM event WHERE type='gtm_assigned'").fetchone()[0])["account"]
+    arm = drafts.context(con, account)["arm"]  # asking again opens the next batch
+    shown = batch.preview(con)
+    assert sorted(e["id"] for e in shown["emails"]) == sorted(ids) and {e["arm"] for e in shown["emails"]} == {arm["id"]}

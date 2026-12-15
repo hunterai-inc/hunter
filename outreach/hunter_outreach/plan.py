@@ -508,7 +508,8 @@ def assign(con, account_id: int, *, now: datetime | None = None) -> dict | None:
 
     Among the live arms of the company's segment, the one with the most slots left in the open
     allocation; a tie is drawn from the allocation's seed and the company's id. With no slot left,
-    the company waits for the next batch.
+    the company waits for the next batch. A company that keeps its arm opens the next batch when its
+    own has closed, so its drafts can go in that one.
     """
     v = current(con)
     if not v:
@@ -516,6 +517,7 @@ def assign(con, account_id: int, *, now: datetime | None = None) -> dict | None:
     live_arms = {a["id"]: a for a in live(con, v)}
     mine = assignments(con).get(account_id)
     if mine and mine["arm"] in live_arms:
+        open_allocation(con, now=now)  # a draft context is a batch step: if its batch closed, the next one opens
         return _arm_view(v, live_arms[mine["arm"]], mine["allocation"])
     name = con.execute("SELECT name FROM object WHERE id=?", (account_id,)).fetchone()
     name = name["name"] if name else f"Company {account_id}"
