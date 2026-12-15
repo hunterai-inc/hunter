@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
+from . import store
 from .store import log, now, secret
 
 # Column names seen in HubSpot, Salesforce and hand-made exports -> Hunter's property names.
@@ -77,6 +78,8 @@ SYNONYMS = {
     },
 }
 FEEDBACK_IDS = {"ticket id", "response id", "review id"}
+CRM_SIGNALS = {"first name", "firstname", "last name", "lastname", "account name", "industry", "number of employees",
+               "annual revenue", "lead source", "lead status"}
 DATE_FORMATS = ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%m/%d/%Y", "%d/%m/%Y", "%m/%d/%y", "%b %d, %Y")
 COMPANY_SUFFIX = re.compile(r"\b(inc|llc|ltd|limited|corp|corporation|co|gmbh|plc|sa|bv|pty)\b\.?", re.I)
 FREE_MAIL = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "proton.me", "aol.com"}
@@ -420,7 +423,9 @@ def detect_kind(headers: list[str], named=()) -> str | None:
     has = lambda kind, field: bool(lowered & set(SYNONYMS[kind][field])) or field in named
     # A ticket export's Status column is not a deal stage, so only the other stage names rule feedback out.
     deal_only = has("deal", "close_date") or bool(lowered & (set(SYNONYMS["deal"]["stage"]) - {"status"}))
-    if has("feedback", "text") and not deal_only and (
+    # A lead or account export with a Rating and a Description is not feedback: people or account columns and no feedback id.
+    crm_like = bool(lowered & CRM_SIGNALS) and not (lowered & FEEDBACK_IDS) and "_id" not in named
+    if has("feedback", "text") and not deal_only and not crm_like and (
             has("feedback", "score") or has("feedback", "subject") or lowered & FEEDBACK_IDS or "_id" in named):
         return "feedback"
     if has("deal", "stage") or has("deal", "close_date"):
@@ -872,21 +877,24 @@ def clean_slack_channels(con, inputs: dict) -> dict:
 
 
 def approved_slack(con) -> dict | None:
-    """The newest approved channel list, less any channel forgotten since. None until the owner names channels."""
+    """The newest approved channel list, less any channel forgotten since. None until the owner names channels.
+
+    A channel leaves the list through its forget event, which commits with the deletion, so a failure after the
+    deletion cannot bring the channel back.
+    """
     approved = None
     rows = con.execute(
-        "SELECT payload FROM event WHERE type='action'"
-        " AND json_extract(payload, '$.action') IN ('set_slack_channels', 'forget_source') ORDER BY id"
+        "SELECT type, payload FROM event WHERE (type='action' AND json_extract(payload, '$.action')='set_slack_channels')"
+        " OR type='forget' ORDER BY id"
     )
     for row in rows:
         payload = json.loads(row["payload"])
-        result = payload.get("result")
-        if not result:  # an action that failed changed nothing
-            continue
-        if payload["action"] == "set_slack_channels":
-            approved = result["approved"]
-        elif approved and result.get("channel"):
-            approved = {**approved, "channels": [c for c in approved["channels"] if c["name"] != result["channel"]]}
+        if row["type"] == "action":
+            if payload.get("result"):  # an action that failed changed nothing
+                approved = payload["result"]["approved"]
+        elif approved:
+            gone = set(payload.get("channels") or ([payload["channel"]] if payload.get("channel") else []))
+            approved = {**approved, "channels": [c for c in approved["channels"] if c["name"] not in gone]}
     return approved
 
 
@@ -1422,7 +1430,7 @@ def forget_target(con, inputs: dict) -> dict:
         listed = channel in {c["name"] for c in (approved_slack(con) or {}).get("channels", [])}
         if not ids and not listed:
             raise ValueError(f"Hunter holds nothing from #{channel}, and it is not on the channel list.")
-        what = {"channel": channel}
+        what, channels = {"channel": channel}, [channel]
     else:
         source, kind = str(inputs.get("source") or "").strip(), str(inputs.get("kind") or "").strip()
         if kind not in FORGET_KINDS:
@@ -1431,8 +1439,13 @@ def forget_target(con, inputs: dict) -> dict:
         if not ids:
             raise ValueError(f"Hunter holds no {FORGET_KINDS[kind]} from {source}.")
         what, listed = {"source": source, "kind": kind}, False
-    facts = con.execute(f"SELECT COUNT(*) FROM fact WHERE source_record_id IN {IN_LIST}", (json.dumps(ids),)).fetchone()[0]
-    return {**what, "ids": ids, "facts": facts, "listed": listed}
+        names = {json.loads(r["payload"]).get("channel") for r in con.execute(
+            f"SELECT payload FROM source_record WHERE kind='slack_thread' AND id IN {IN_LIST}", (json.dumps(ids),))}
+        on_list = {c["name"] for c in (approved_slack(con) or {}).get("channels", [])}
+        channels = sorted(n for n in names if n and n in on_list)  # the listed channels these threads came from
+    fact_ids = [r["id"] for r in con.execute(f"SELECT id FROM fact WHERE source_record_id IN {IN_LIST} ORDER BY id", (json.dumps(ids),))]
+    digest = hashlib.sha256(json.dumps([sorted(ids), fact_ids, channels]).encode()).hexdigest()[:16]
+    return {**what, "ids": ids, "facts": len(fact_ids), "listed": listed, "channels": channels, "digest": digest}
 
 
 def forget_sentence(con, inputs: dict) -> tuple[str, str]:
@@ -1444,7 +1457,10 @@ def forget_sentence(con, inputs: dict) -> tuple[str, str]:
         sentence += f", and take #{t['channel']} off the channel list." if t["listed"] else "."
     else:
         target = f"source:{t['source']}:{t['kind']}"
-        sentence = f"Hunter will delete {_plural(len(t['ids']), FORGET_KINDS[t['kind']])} from {t['source']} {quoted}."
+        sentence = f"Hunter will delete {_plural(len(t['ids']), FORGET_KINDS[t['kind']])} from {t['source']} {quoted}"
+        if t["channels"]:
+            sentence += f", and take {_listed(['#' + c for c in t['channels']])} off the channel list"
+        sentence += "."
     return target, sentence + " This cannot be undone. The log keeps one line saying it happened, with these counts."
 
 
@@ -1456,28 +1472,39 @@ def forget(con, inputs: dict) -> dict:
     """
     t = forget_target(con, inputs)
     ids = json.dumps(t["ids"])
+    secure = con.execute("PRAGMA secure_delete").fetchone()[0]
     con.execute("PRAGMA secure_delete=ON")
-    interactions = [r["id"] for r in con.execute(
-        f"SELECT id FROM object WHERE type='interaction' AND json_extract(prop_source, '$.file') IN {IN_LIST}", (ids,))]
-    roles = 0
-    for row in con.execute("SELECT key, prop_source FROM object WHERE type='contact'").fetchall():
-        if json.loads(row["prop_source"]).get("role") in t["ids"]:
-            clear_props(con, "contact", row["key"], ["role"])
-            roles += 1
-    counts = {"records": len(t["ids"]), "interactions": len(interactions), "roles_cleared": roles}
-    counts["facts"] = con.execute(f"DELETE FROM fact WHERE source_record_id IN {IN_LIST}", (ids,)).rowcount
-    con.execute(f"DELETE FROM link WHERE source_record_id IN {IN_LIST} OR from_id IN {IN_LIST} OR to_id IN {IN_LIST}",
-                (ids, json.dumps(interactions), json.dumps(interactions)))
-    con.execute(f"DELETE FROM object WHERE id IN {IN_LIST}", (json.dumps(interactions),))
-    con.execute(f"DELETE FROM source_record WHERE id IN {IN_LIST}", (ids,))
-    for interaction in interactions:  # a later object that reuses the id starts unread
-        log(con, "interaction_changed", "hunter", interaction_id=interaction)
-    what = {k: t[k] for k in ("channel", "source", "kind") if k in t}
-    log(con, "forget", "hunter", **what, **counts)
-    con.commit()
-    con.execute("VACUUM")  # no deleted text left in the file's free pages
-    busy = con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
-    return {**what, **counts, "file_rewritten": busy == 0}
+    try:
+        interactions = [r["id"] for r in con.execute(
+            f"SELECT id FROM object WHERE type='interaction' AND json_extract(prop_source, '$.file') IN {IN_LIST}", (ids,))]
+        roles = 0
+        for row in con.execute("SELECT key, prop_source FROM object WHERE type='contact'").fetchall():
+            if json.loads(row["prop_source"]).get("role") in t["ids"]:
+                clear_props(con, "contact", row["key"], ["role"])
+                roles += 1
+        counts = {"records": len(t["ids"]), "interactions": len(interactions), "roles_cleared": roles}
+        counts["facts"] = con.execute(f"DELETE FROM fact WHERE source_record_id IN {IN_LIST}", (ids,)).rowcount
+        con.execute(f"DELETE FROM link WHERE source_record_id IN {IN_LIST} OR from_id IN {IN_LIST} OR to_id IN {IN_LIST}",
+                    (ids, json.dumps(interactions), json.dumps(interactions)))
+        con.execute(f"DELETE FROM object WHERE id IN {IN_LIST}", (json.dumps(interactions),))
+        con.execute(f"DELETE FROM source_record WHERE id IN {IN_LIST}", (ids,))
+        for interaction in interactions:  # a later object that reuses the id starts unread
+            log(con, "interaction_changed", "hunter", interaction_id=interaction)
+        what = {k: t[k] for k in ("channel", "source", "kind") if k in t}
+        log(con, "forget", "hunter", **what, channels=t["channels"], **counts)  # the channels leave the list with this event
+        forget_id = con.execute("SELECT MAX(id) FROM event WHERE type='forget'").fetchone()[0]
+        con.commit()
+        done = store.try_rewrite(con)  # no deleted text left in the file's free pages
+        if done:
+            log(con, "forget_cleared", "hunter", forget_id=forget_id)
+            con.commit()
+    finally:
+        con.execute(f"PRAGMA secure_delete={int(secure)}")
+    result = {**what, **counts, "file_rewritten": done}
+    if not done:
+        result["note"] = ("The data is deleted. Hunter could not finish clearing it from the file yet; "
+                          "it will try again next time it opens.")
+    return result
 
 
 # --- folders and records from an agent ---------------------------------------------

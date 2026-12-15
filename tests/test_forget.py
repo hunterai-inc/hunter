@@ -16,7 +16,7 @@ def run(con, inputs):
 
 def db_bytes() -> bytes:
     path = store.db_path()
-    return b"".join(p.read_bytes() for p in (path, path.with_name("hunter.db-wal")) if p.exists())
+    return b"".join(p.read_bytes() for p in (path, path.with_name("hunter.db-wal"), path.with_name("hunter.db-shm")) if p.exists())
 
 
 @pytest.fixture
@@ -41,7 +41,7 @@ def test_forgetting_a_channel_deletes_its_threads_and_facts_from_the_file(loaded
     assert b"DEALS-SENTINEL-4c4c" not in db_bytes() and b"offered a pilot" not in db_bytes()
     assert [c["name"] for c in ingest.approved_slack(loaded)["channels"]] == ["ext-northwind", "ext-blueharbor"]
     [event] = loaded.execute("SELECT payload FROM event WHERE type='forget'").fetchall()
-    assert json.loads(event["payload"]) == {"channel": "deals", "records": 1, "interactions": 1, "roles_cleared": 0, "facts": 1}
+    assert json.loads(event["payload"]) == {"channel": "deals", "channels": ["deals"], "records": 1, "interactions": 1, "roles_cleared": 0, "facts": 1}
     assert b"Budget is approved for the pilot." in db_bytes()
 
 
@@ -82,3 +82,50 @@ def test_an_object_that_reuses_a_forgotten_id_starts_unread(loaded):
     reviews = [r["id"] for r in loaded.execute("SELECT id FROM object WHERE type='interaction'")]
     assert set(reviews) & set(threads)  # SQLite gave the new rows ids the forgotten threads had
     assert {r["id"] for r in facts.unread(loaded)} == set(reviews)
+
+
+def test_a_preview_is_refused_when_what_it_would_delete_has_changed(loaded):
+    shown = actions.preview(loaded, "forget_source", inputs={"channel": "deals"})
+    new = {"channel": "deals", "channel_id": "C03", "ts": "1769000000.000100", "text": "A brand new thread.", "author_email": "x@gmail.com"}
+    ingest.import_records(loaded, "slack_message", [new], "slack")
+    with pytest.raises(ValueError, match="changed since it was shown. Preview it again."):
+        actions.run(loaded, shown["preview_id"], "chat")
+    assert b"DEALS-SENTINEL-4c4c" in db_bytes()
+
+
+def test_a_failed_rewrite_still_forgets_the_channel_and_is_retried_on_the_next_connect(loaded, monkeypatch):
+    import sqlite3
+
+    def locked(con):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as m:
+        m.setattr(store, "rewrite_file", locked)
+        shown, done = run(loaded, {"channel": "deals"})
+    assert done["file_rewritten"] is False
+    assert "The data is deleted. Hunter could not finish clearing it from the file yet; it will try again next time it opens." in done["note"]
+    assert [c["name"] for c in ingest.approved_slack(loaded)["channels"]] == ["ext-northwind", "ext-blueharbor"]
+    assert loaded.execute("SELECT COUNT(*) FROM source_record WHERE json_extract(payload, '$.channel')='deals'").fetchone()[0] == 0
+    store.connect().close()
+    assert loaded.execute("SELECT COUNT(*) FROM event WHERE type='forget_cleared'").fetchone()[0] == 1
+    store.connect().close()
+    assert loaded.execute("SELECT COUNT(*) FROM event WHERE type='forget_cleared'").fetchone()[0] == 1
+    assert b"DEALS-SENTINEL-4c4c" not in db_bytes()
+
+
+def test_forgetting_all_threads_of_a_source_takes_their_channels_off_the_list(loaded):
+    shown = actions.preview(loaded, "forget_source", inputs={"source": "slack", "kind": "slack_thread"})
+    assert "take #deals, #ext-blueharbor and #ext-northwind off the channel list" in shown["will_happen"]
+    done = actions.run(loaded, shown["preview_id"], "chat")
+    assert ingest.approved_slack(loaded)["channels"] == []
+    assert done["records"] == 4
+
+
+def test_forgetting_leaves_secure_delete_as_it_was_and_no_dangling_links(loaded):
+    before = loaded.execute("PRAGMA secure_delete").fetchone()[0]
+    run(loaded, {"channel": "ext-northwind"})
+    assert loaded.execute("PRAGMA secure_delete").fetchone()[0] == before
+    assert loaded.execute("SELECT COUNT(*) FROM link WHERE from_id NOT IN (SELECT id FROM object) OR to_id NOT IN"
+                          " (SELECT id FROM object) OR (source_record_id IS NOT NULL AND source_record_id NOT IN"
+                          " (SELECT id FROM source_record))").fetchone()[0] == 0
+    assert loaded.execute("SELECT COUNT(*) FROM fact WHERE source_record_id NOT IN (SELECT id FROM source_record)").fetchone()[0] == 0

@@ -94,7 +94,33 @@ def connect(workspace: str | None = None) -> sqlite3.Connection:
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA foreign_keys=ON")
     con.executescript(SCHEMA)
+    finish_forget(con)
     return con
+
+
+def rewrite_file(con: sqlite3.Connection) -> bool:
+    """Rewrite the file so deleted text is not left in its free pages or its log. True when the log was emptied."""
+    con.execute("VACUUM")
+    return con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+
+
+def try_rewrite(con: sqlite3.Connection) -> bool:
+    try:
+        return bool(rewrite_file(con))
+    except sqlite3.Error:
+        return False
+
+
+def finish_forget(con: sqlite3.Connection) -> None:
+    """If the newest forget never finished clearing the file, try again, and log that it did as a new event."""
+    last = con.execute("SELECT MAX(id) FROM event WHERE type='forget'").fetchone()[0]
+    if not last or con.execute("SELECT 1 FROM event WHERE type='forget_cleared' AND json_extract(payload, '$.forget_id')=?",
+                               (last,)).fetchone():
+        return
+    if con.in_transaction or not try_rewrite(con):
+        return
+    log(con, "forget_cleared", "hunter", forget_id=last)
+    con.commit()
 
 
 def connect_readonly(workspace: str | None = None) -> sqlite3.Connection:

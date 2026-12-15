@@ -151,6 +151,8 @@ def preview(con, name: str, target_id: int = 0, inputs: dict | None = None) -> d
                 (cutoff,))
     created = now()
     payload = {"action": name, "target_id": target_id, "target": target, "inputs": inputs, "sentence": sentence}
+    if name == "forget_source":  # what will be deleted is bound to the preview, by the ids of its records and facts
+        payload["bind"] = ingest.forget_target(con, inputs)["digest"]
     cur = con.execute(
         "INSERT INTO proposal(kind, title, payload, status, created_at, created_by) VALUES ('action_preview', ?, ?, 'pending', ?, 'hunter')",
         (name, json.dumps(payload), created),
@@ -179,6 +181,8 @@ def run(con, preview_id: str, actor: str) -> dict:
     describe, apply = ACTIONS[payload["action"]]
     if payload["action"] == "set_slack_channels" and describe(con, 0, payload["inputs"])[1] != payload["sentence"]:
         raise ValueError("The Slack channel list or its approvals changed since this preview. Preview it again.")
+    if payload["action"] == "forget_source" and ingest.forget_target(con, payload["inputs"])["digest"] != payload.get("bind"):
+        raise ValueError("This changed since it was shown. Preview it again.")
     record = {"action": payload["action"], "target": payload["target"], "inputs": payload["inputs"], "preview_id": preview_id}
     claimed = con.execute(
         "UPDATE proposal SET status='used', decided_at=?, decided_by=? WHERE id=? AND status='pending'",

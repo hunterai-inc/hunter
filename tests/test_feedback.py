@@ -151,3 +151,18 @@ def test_a_feedback_fact_forced_onto_a_deal_is_tallied_as_not_a_deal_and_stays_o
     assert (tally["won"], tally["lost"], tally["open"], tally["not a deal"]) == (0, 0, 0, 1)
     assert tally["quotes"][0]["deal"] is None
     assert "driver texts" not in before
+
+
+def test_account_and_lead_exports_with_a_rating_and_description_are_not_feedback():
+    leads = ["First Name", "Last Name", "Company", "Rating", "Description"]
+    accounts = ["Account Name", "Industry", "Rating", "Description"]
+    assert ingest.detect_kind(leads) != "feedback" and ingest.detect_kind(accounts) != "feedback"
+    assert ingest.detect_kind(["Ticket ID", "First Name", "Rating", "Description"]) == "feedback"
+    assert ingest.detect_kind(["Rating", "Review", "Company"]) == "feedback"
+
+
+def test_a_wrong_quote_on_feedback_is_refused(known):
+    ingest.import_path(known, FEEDBACK / "tickets.csv")
+    ticket = [r for r in feedback(known) if r["name"] == "Driver texts"][0]["id"]
+    out = facts.record(known, ticket, [{"type": "feature_request", "value": "texts", "quote": "please add an invented sentence"}])
+    assert not out["saved"] and out["refused"]
