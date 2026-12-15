@@ -372,3 +372,85 @@ def test_a_prospect_emailed_again_later_waits_for_the_last_email(con):
     assert predict.prospect_units(con, "2026-02-01")[0][0].outcome == 0
     assert predict.prospect_units(con, "2026-03-10")[0][0].outcome is None
     assert predict.prospect_units(con, "2026-03-15")[0][0].decided_at == "2026-03-15"
+
+
+# --- choosing the tier and estimating -------------------------------------------------------------
+
+
+def unit(i, y, start="2025-01-01", decided="2025-06-01", **values):
+    features = [predict.Feature(k, v, None, "record_snapshot") for k, v in values.items()]
+    return predict.Unit(str(i), f"Deal {i}", start, decided if y is not None else None, y, features)
+
+
+def history(n, yes, **fields):
+    """n decided units, the first `yes` of them won. Each field maps to a function of (index, outcome)."""
+    return [unit(i, int(i < yes), **{k: f(i, int(i < yes)) for k, f in fields.items()}) for i in range(n)]
+
+
+def leaning(i, y):
+    """Won units mostly in a, lost units mostly in b, without separating them completely."""
+    return "a" if (y and i % 5) or (not y and i % 3 == 0) else "b"
+
+
+AT = "2025-07-01"
+
+
+def test_under_twenty_decided_is_not_enough_data():
+    assert predict.fit_tiers(history(19, 9), AT).allowed == "none"
+    assert predict.fit_tiers(history(20, 9), AT).allowed == "T0"
+
+
+def test_segment_rates_need_ten_of_the_rarer_outcome():
+    assert predict.fit_tiers(history(30, 9, industry=leaning), AT).allowed == "T0"
+    fitted = predict.fit_tiers(history(30, 10, industry=leaning), AT)
+    assert fitted.allowed == "T1" and fitted.segments.dimension == "industry"
+
+
+@pytest.mark.parametrize("n, yes, allowed", [(99, 30, "T1"), (100, 24, "T1"), (100, 25, "T2")])
+def test_the_model_needs_a_hundred_decided_and_twenty_five_of_the_rarer(n, yes, allowed):
+    assert predict.fit_tiers(history(n, yes, industry=leaning), AT).allowed == allowed
+
+
+def test_the_model_keeps_within_its_column_cap():
+    region = lambda i, y: ("north" if i % 4 else "east") if y else ("south" if i % 2 else "west")  # 3 columns
+    fitted = predict.fit_tiers(history(100, 25, region=region, plan=leaning), AT)  # 25 of the rarer: a cap of 2
+    assert fitted.allowed == "T2" and fitted.model.fields == ["plan"] and len(fitted.model.columns) <= 2
+    assert predict.MAX_COLUMNS == 20
+
+
+def test_a_rare_value_is_pooled_into_other():
+    rare = lambda i, y: "tiny" if i in (0, 50, 51, 52) else leaning(i, y)
+    fitted = predict.fit_tiers(history(60, 25, industry=rare), AT)
+    assert "tiny" not in fitted.kept["industry"]
+    preds = predict.predict_unit(fitted, unit(99, None, industry="tiny"), AT)
+    assert preds["segment"]["value"] == "other"
+
+
+def test_a_unit_with_no_value_for_the_segment_field_gets_the_base_rate():
+    fitted = predict.fit_tiers(history(30, 10, industry=leaning), AT)
+    preds = predict.predict_unit(fitted, unit(99, None), AT)
+    assert preds["T1"] == fitted.base and preds["segment"] == {"dimension": "industry", "value": "unknown", "yes": None, "of": None}
+
+
+def test_one_outcome_only_gives_the_base_rate_and_says_why():
+    fitted = predict.fit_tiers(history(30, 30, industry=leaning), AT)
+    assert fitted.allowed == "T0" and fitted.base[2] == 1.0
+    assert "Every decided deal was won" in fitted.notes[0]
+
+
+def test_a_model_that_does_not_settle_falls_back_and_says_so(monkeypatch):
+    monkeypatch.setattr(predict, "fit_logistic", lambda *args, **kwargs: None)
+    fitted = predict.fit_tiers(history(100, 25, industry=leaning), AT)
+    assert fitted.allowed == "T1" and "The model fit did not settle." in fitted.notes
+
+
+def test_estimate_gives_every_target_each_tier_it_can():
+    fitted, preds = predict.estimate(history(100, 25, industry=leaning), [unit(99, None, industry="a")], AT)
+    (target, pred), = preds
+    assert set(pred) >= {"T0", "T1", "T2"} and pred["segment"]["value"] == "a"
+    assert pred["T1"][0] > fitted.base[0]
+
+
+def test_a_field_with_more_than_thirty_values_is_skipped():
+    fitted = predict.fit_tiers(history(200, 60, industry=leaning, note=lambda i, y: f"note {i % 40}"), AT)
+    assert {"dimension": "note", "reason": "40 distinct values, more than 30"} in fitted.skipped

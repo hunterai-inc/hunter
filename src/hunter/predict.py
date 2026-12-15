@@ -674,3 +674,273 @@ def _add_days(day: str, days: int) -> str:
 def units(con, kind: str, as_of: str) -> tuple[list[Unit], dict]:
     """Deals or outreach prospects as of a day, and the counts of those left out."""
     return deal_units(con, as_of) if kind == "deal" else prospect_units(con, as_of)
+
+
+# --- choosing the tier and estimating ------------------------------------------------------------
+
+TIER_NAMES = {"T0": "base rate", "T1": "segment rate", "T2": "model"}
+UNKNOWN, OTHER = "unknown", "other"
+
+
+def _edges(values: list[float]) -> list[float]:
+    """The quartile cut points of some numbers, without repeats."""
+    ordered = sorted(values)
+    if not ordered:
+        return []
+    return sorted({ordered[min(int(len(ordered) * q), len(ordered) - 1)] for q in (0.25, 0.5, 0.75)})
+
+
+def _band_label(value: float, edges: list[float]) -> str:
+    for i, edge in enumerate(edges):
+        if value < edge:
+            return f"under {edge:g}" if i == 0 else f"{edges[i - 1]:g} to under {edge:g}"
+    return f"{edges[-1]:g} and over" if edges else "any"
+
+
+@dataclass
+class Model:
+    fit: Fit
+    columns: list[tuple[str, str]]  # (field, value) for a category; (field, "log") and (field, "unknown") for a number
+    fields: list[str]
+    lam: float
+    decided: int
+
+
+@dataclass
+class Fitted:
+    """Everything fitted on one training set: the counts, the tier the counts allow, and each tier's fit."""
+
+    kind: str
+    decided: int
+    yes: int
+    allowed: str  # none, T0, T1 or T2
+    base: tuple[float, float, float]
+    segments: Segments | None = None
+    model: Model | None = None
+    bands: dict[str, list[float]] = field(default_factory=dict)
+    kept: dict[str, set[str]] = field(default_factory=dict)
+    numbers: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    skipped: list[dict] = field(default_factory=list)
+    known_from: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def minority(self) -> int:
+        return min(self.yes, self.decided - self.yes)
+
+
+def _categories(row: dict, fitted: Fitted) -> dict[str, str]:
+    """A row's category values after banding and pooling: a value too rare in training reads other."""
+    out = {}
+    for name, keep in fitted.kept.items():
+        value = row.get(name)
+        if value is None:
+            out[name] = UNKNOWN
+            continue
+        if name in fitted.bands:
+            value = _band_label(float(value), fitted.bands[name])
+        out[name] = value if value in keep or value == UNKNOWN else OTHER
+    return out
+
+
+def _row_times(unit: Unit, kind: str, at: str) -> list[str]:
+    """When a decided unit is seen in training: a deal at its start and each month start before its
+    decision (the latest three), a prospect once, at its first send."""
+    end = unit.decided_at or at
+    if kind == "prospect" or not unit.start:
+        return [unit.start or end]
+    times, month = [unit.start], _month_after(unit.start)
+    while month < end:
+        times.append(month)
+        month = _month_after(month)
+    return times[-ROWS_PER_DEAL:]
+
+
+def _month_after(day: str) -> str:
+    d = date.fromisoformat(day)
+    return date(d.year + d.month // 12, d.month % 12 + 1, 1).isoformat()
+
+
+def _encode(row: dict, model: Model, fitted: Fitted) -> Row:
+    cats = _categories(row, fitted)
+    out: Row = [(0, 1.0)]
+    for j, (name, value) in enumerate(model.columns, start=1):
+        if name in fitted.numbers:
+            number = row.get(name)
+            if value == "log" and number is not None:
+                out.append((j, math.log1p(max(float(number), 0.0))))
+            elif value == UNKNOWN and number is None:
+                out.append((j, 1.0))
+        elif cats.get(name) == value:
+            out.append((j, 1.0))
+    return out
+
+
+def _columns(fitted: Fitted, rows_of: list[list[dict]], gains: dict[str, float]) -> list[tuple[str, str]]:
+    """Columns for the fields that beat the base rate, best first, while the count stays within the cap.
+
+    A category gives one column per value but its most common; a number gives log(1 + x), and a 0/1
+    column when it is sometimes unknown. A field that would pass the cap is skipped.
+    """
+    cap = min(fitted.minority // 10, MAX_COLUMNS)
+    columns: list[tuple[str, str]] = []
+    for name in sorted((n for n, g in gains.items() if g > 0), key=lambda n: (-gains[n], n)):
+        if name in fitted.numbers:
+            unknown = any(name not in r for rows in rows_of for r in rows)
+            extra = [(name, "log")] + ([(name, UNKNOWN)] if unknown else [])
+        else:
+            weight: dict[str, float] = {}
+            for rows in rows_of:
+                for r in rows:
+                    value = _categories(r, fitted)[name]
+                    weight[value] = weight.get(value, 0.0) + 1.0 / len(rows)
+            common = max(sorted(weight), key=lambda v: weight[v])
+            extra = [(name, v) for v in sorted(weight) if v != common]
+        if extra and len(columns) + len(extra) <= cap:
+            columns += extra
+    return columns
+
+
+def _fit_model(fitted: Fitted, train: list[Unit], at: str, kind: str, gains: dict[str, float]) -> Model | None:
+    """T2: ridge logistic regression on the fields that beat the base rate.
+
+    Columns are standardised by giving each one the penalty lam times its weighted variance, which is
+    the same fit as standardising the columns, while the rows stay sparse. The penalty is chosen by
+    log loss on the latest 25% of the training units, then the model is refitted on all of them.
+    """
+    recent = sorted(train, key=lambda u: u.decided_at or at)[-MAX_T2_UNITS:]
+    rows_of = [[row_at(u, t) for t in _row_times(u, kind, at)] for u in recent]
+    model = Model(Fit([], []), _columns(fitted, rows_of, gains), [], 0.0, len(recent))
+    data: list[tuple[Row, float, float, int]] = []
+    spread: list[float] = []
+    while True:  # encode again after dropping a column that never varies
+        data = [(_encode(r, model, fitted), float(u.outcome), 1.0 / len(rows), i)
+                for i, (u, rows) in enumerate(zip(recent, rows_of)) for r in rows]
+        size, total = len(model.columns) + 1, sum(d[2] for d in data)
+        sums, squares = [0.0] * size, [0.0] * size
+        for row, _, w, _ in data:
+            for j, v in row:
+                sums[j] += w * v
+                squares[j] += w * v * v
+        spread = [max(squares[j] / total - (sums[j] / total) ** 2, 0.0) for j in range(size)]
+        flat = [j for j in range(1, size) if spread[j] <= 1e-12]
+        if not flat:
+            break
+        model.columns = [c for j, c in enumerate(model.columns, start=1) if j not in flat]
+    model.fields = list(dict.fromkeys(name for name, _ in model.columns))
+    if not model.columns:
+        fitted.notes.append("No field predicted past outcomes better than the overall rate, so the model was not fitted.")
+        return None
+    split = int(len(recent) * 0.75)
+    early, late = [d for d in data if d[3] < split], [d for d in data if d[3] >= split]
+    best, best_loss, start = None, math.inf, None
+    for lam in LAMBDAS:
+        penalty = [0.0] + [lam * s for s in spread[1:]]
+        fit = fit_logistic([d[0] for d in early], [d[1] for d in early], [d[2] for d in early], penalty, start)
+        if fit is None:
+            continue
+        start = fit.coef
+        weight = sum(d[2] for d in late)
+        loss = sum(d[2] * _log_loss_one(_sigmoid(_eta(d[0], fit.coef)), int(d[1])) for d in late) / weight if weight else 0.0
+        if loss < best_loss:
+            best, best_loss = (lam, fit.coef), loss
+    fit = None
+    if best is not None:
+        penalty = [0.0] + [best[0] * s for s in spread[1:]]
+        fit = fit_logistic([d[0] for d in data], [d[1] for d in data], [d[2] for d in data], penalty, best[1])
+    if fit is None:
+        fitted.notes.append("The model fit did not settle.")
+        return None
+    model.fit, model.lam = fit, best[0]
+    return model
+
+
+def fit_tiers(train: list[Unit], at: str, kind: str = "deal", excluded: frozenset[str] | set[str] = frozenset()) -> Fitted:
+    """Fit every tier the counts allow on decided units. Units must all be decided before `at`."""
+    yes_word, no_word = WORDS[kind]
+    k, n = sum(u.outcome for u in train), len(train)
+    fitted = Fitted(kind, n, k, "none", jeffreys(k, n))
+    if n < MIN_DECIDED:
+        fitted.notes.append(f"Not enough data: {n} decided, and Hunter needs {MIN_DECIDED} before it gives an estimated chance.")
+        return fitted
+    fitted.allowed = "T0"
+    if fitted.minority == 0:
+        fitted.notes.append(f"Every decided {kind} was {yes_word if k else no_word}, so only the overall rate can be given.")
+        return fitted
+    if fitted.minority < MIN_MINORITY_T1:
+        fitted.notes.append(f"Only {fitted.minority} {kind}s were {yes_word if k < n - k else no_word}; segment rates "
+                            f"need {MIN_MINORITY_T1}.")
+        return fitted
+    rows = [row_at(u, u.decided_at or at) for u in train]
+    ys = [u.outcome for u in train]
+    kinds: dict[str, str] = {}
+    for u in train:
+        for f in u.features:
+            if f.name not in excluded:
+                kinds.setdefault(f.name, f.kind)
+                fitted.known_from.setdefault(f.name, f.known_from)
+    fitted.numbers = sorted(nm for nm, kd in kinds.items() if kd in (DAYS_OPEN, "recent"))
+    for name, kd in sorted(kinds.items()):
+        if kd == "band" or kd in (DAYS_OPEN, "recent"):
+            fitted.bands[name] = _edges([float(r[name]) for r in rows if r.get(name) is not None])
+    for name, kd in sorted(kinds.items()):
+        counts: dict[str, int] = {}
+        for r in rows:
+            value = r.get(name)
+            if value is not None:
+                label = _band_label(float(value), fitted.bands[name]) if name in fitted.bands else value
+                counts[label] = counts.get(label, 0) + 1
+        keep = {v for v, c in counts.items() if c >= MIN_SEGMENT and v != UNKNOWN}
+        pooled = len(keep) + (1 if len(keep) < len(counts) else 0)
+        if pooled > MAX_VALUES:
+            fitted.skipped.append({"dimension": name, "reason": f"{pooled} distinct values, more than {MAX_VALUES}"})
+            continue
+        fitted.kept[name] = keep
+    table = {}
+    for name in fitted.kept:
+        values = [_categories(r, fitted)[name] for r in rows]
+        table[name] = [None if v == UNKNOWN else v for v in values]
+    t1_table = {nm: vs for nm, vs in table.items() if nm not in fitted.numbers}
+    fitted.segments, gains = choose_segments(t1_table, ys)
+    for name in fitted.numbers:
+        number_fit = fit_segments(name, table[name], ys)
+        if number_fit:
+            gains[name] = number_fit.gain
+    if fitted.segments:
+        fitted.allowed = "T1"
+    else:
+        fitted.notes.append(f"No field predicted past {kind}s better than the overall rate.")
+    if n >= MIN_DECIDED_T2 and fitted.minority >= MIN_MINORITY_T2:
+        fitted.model = _fit_model(fitted, train, at, kind, gains)
+        if fitted.model:
+            fitted.allowed = "T2"
+    return fitted
+
+
+def predict_unit(fitted: Fitted, unit: Unit, when: str) -> dict:
+    """Each tier's estimate for one unit as of a day: {tier: (estimate, low, high)}, and its T1 segment."""
+    out: dict = {"T0": fitted.base, "segment": None}
+    if fitted.allowed == "none":
+        return out
+    row = row_at(unit, when)
+    seg = fitted.segments
+    if seg:
+        value = _categories(row, fitted).get(seg.dimension)
+        if value in seg.counts:
+            k, n = seg.counts[value]
+            out["T1"] = segment_rate(seg.alpha, seg.beta, k, n)
+            out["segment"] = {"dimension": seg.dimension, "value": value, "yes": k, "of": n}
+        else:
+            out["T1"] = fitted.base
+            out["segment"] = {"dimension": seg.dimension, "value": value, "yes": None, "of": None}
+    if fitted.model:
+        out["T2"] = model_interval(fitted.model.fit, _encode(row, fitted.model, fitted))
+    out["row"] = row
+    return out
+
+
+def estimate(train: list[Unit], targets: list[Unit], at: str, kind: str = "deal",
+             excluded: frozenset[str] | set[str] = frozenset()) -> tuple[Fitted, list[tuple[Unit, dict]]]:
+    """Fit on the decided units in `train` and estimate each target as of day `at`."""
+    fitted = fit_tiers(train, at, kind, excluded)
+    return fitted, [(u, predict_unit(fitted, u, at)) for u in targets]
