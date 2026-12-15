@@ -25,6 +25,7 @@ USER_AGENT = "hunter-bench/0.1 (+https://github.com/hunterai-inc/hunter/tree/mai
 CATEGORIES = ("job", "marital", "education", "default", "housing", "loan", "contact", "poutcome")
 NUMBERS = ("age", "balance", "campaign", "pdays", "previous")
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+MAX_DOWNLOAD = 20_000_000  # bytes the download may hold; the zip is about 1 MB
 MAX_MEMBER = 50_000_000  # bytes a zip member may hold once unpacked
 MAX_NESTING = 1  # a zip inside the downloaded zip
 FIRST_YEAR = 2008  # the calls run from May 2008 to November 2010
@@ -54,9 +55,12 @@ def fetch(url: str, name: str, pinned: str, opener=urllib.request.urlopen) -> Pa
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         try:
             with opener(request, timeout=60) as response:
-                body = response.read()
+                body = response.read(MAX_DOWNLOAD + 1)  # one byte past the cap is enough to know it is over
         except OSError as error:
             raise Refused(f"Could not download {url}: {error}.") from error
+        if len(body) > MAX_DOWNLOAD:
+            raise Refused(f"{name} from {url} is larger than {MAX_DOWNLOAD // 1_000_000} MB, so it is not used. "
+                          "Nothing was saved.")
         if hashlib.sha256(body).hexdigest() != pinned:
             raise Refused(f"{name} from {url} does not match its pinned SHA-256. Nothing was saved or used.")
         path.write_bytes(body)

@@ -170,3 +170,12 @@ def test_a_probability_column_is_not_listed_as_a_pattern(con):
     assert not {p["dimension"] for p in result["patterns"]} & {"deal_probability", "weighted_amount", "forecast_category"}
     skipped = {s["dimension"] for s in result["skipped"]}
     assert {"deal_probability", "weighted_amount", "forecast_category"} <= skipped
+
+
+def test_a_lifecycle_stage_column_is_named_as_skipped(con):
+    rows = [{"_id": f"D{i}", "name": f"D{i}", "stage": "Closed Won" if i % 2 else "Closed Lost",
+             "lifecycle_stage": "customer" if i % 2 else "lead", "industry": "alpha" if i < 10 else "beta"} for i in range(20)]
+    ingest.import_rows(con, "deal", rows, "t")
+    skipped = {s["dimension"] for s in analyze.patterns(con)["skipped"]}
+    assert "lifecycle_stage" in skipped and "industry" not in skipped
+    assert analyze.OUTCOME_LIKE.search("lifecyclestage") and not analyze.OUTCOME_LIKE.search("industry")

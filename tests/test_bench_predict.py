@@ -140,3 +140,21 @@ def test_a_zip_nested_more_than_one_level_is_refused(bench, tmp_path):
     path.write_bytes(deep)
     with pytest.raises(data.Refused, match="nested"):
         data.bank_rows(path)
+
+
+def test_a_download_over_the_cap_is_refused_and_not_saved(bench, monkeypatch):
+    data = bench["data"]
+    monkeypatch.setattr(data, "MAX_DOWNLOAD", 10)
+    asked = []
+
+    class Response(io.BytesIO):
+        def read(self, size=-1):
+            asked.append(size)
+            return super().read(size)
+
+    big, fits = b"x" * 11, b"y" * 10
+    with pytest.raises(data.Refused, match="larger than"):
+        data.fetch("https://example.invalid/x.zip", "x.zip", hashlib.sha256(big).hexdigest(), lambda r, timeout: Response(big))
+    assert asked == [11] and not (data.cache() / "x.zip").exists()
+    path = data.fetch("https://example.invalid/y.zip", "y.zip", hashlib.sha256(fits).hexdigest(), lambda r, timeout: Response(fits))
+    assert path.read_bytes() == fits

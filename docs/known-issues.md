@@ -66,8 +66,9 @@ Where an item says it is for the security review, that review has not been done 
 ## Estimated chances
 
 - **Fields with no date are taken as known from the day a deal opened.** A CRM field filled in
-  during a deal, on open deals too, passes every guard rule; the replay shows it only as a tier
-  that fails. Each result lists the undated fields it used. Cold email: no.
+  during a deal, on open deals too, passes every guard rule, and makes the replay look better
+  than live estimates, because past months are scored with today's final values. Each result
+  lists the undated fields it used. Cold email: no.
 - **The amount is the value at close.** Hunter keeps one amount per deal, so a decided deal's
   amount band is its final amount, not what it was while the deal was open. Cold email: no.
 - **For segment rates, a decided deal's fact types are taken as of its close, and an open deal's
@@ -77,13 +78,18 @@ Where an item says it is for the security review, that review has not been done 
   the overall rate as exact. Cold email: no.
 - **`backtested` can happen by chance.** The label needs the lower end of a 90% interval above 0,
   a one-sided 95% bound, so about 1 in 20 histories with no real signal could still be labelled
-  `backtested`. Cold email: no.
+  `backtested`. The label is worked out again each day, so it can change from one day to the
+  next. Cold email: no.
+- **Queued follow-ups are not visible to estimates.** A person emailed is counted as no 14 days
+  after their last sent email, even while a follow-up waits in the queue. Cold email: no.
 - **The calibration table counts predictions, not deals.** A deal scored in several months can
   appear in more than one of its rows. Cold email: no.
 - **The guard's name rule leaves out some ordinary fields.** Any field whose name says outcome,
-  won, lost, closed, probability, forecast or weighted is excluded, so a name such as
-  `forecasting_tool_used` is left out of patterns and estimates too. Excluding is the safe side
-  for a leakage guard, and each one is listed with its reason. Cold email: no.
+  won, lost, closed, probability, forecast, weighted or lifecycle is excluded, so a name such as
+  `forecasting_tool_used` is left out of patterns and estimates too. For estimates, so is a field
+  with a value such as customer, churned or won, even when it describes something else.
+  Excluding is the safe side for a leakage guard, and each one is listed with its reason. Cold
+  email: no.
 - **Reply estimates need volume.** Until 20 people emailed from Hunter have a decided answer,
   `hunter_predict` with kind `prospect` says "Not enough data". Cold email: no.
 

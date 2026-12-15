@@ -22,14 +22,24 @@ of a field, and never says a deal will close.
 
 ## Decided, open and left out
 
-- **A deal** is decided when it is won or lost. Its date is the close date.
+- **A deal** is decided when it is won or lost. Its date is the close date. A decided deal with
+  no close date counts as decided before today; as of a past day it is left out, because Hunter
+  cannot tell whether it was decided by then. A deal with no create date can be estimated today,
+  but the replay cannot place it in time, and as of a past day it is left out.
 - **A person emailed from Hunter** is decided yes when their reply is sorted interested, and
-  decided no when it is sorted not now or no, when they opt out, or when there is no reply 14
+  decided no when it is sorted not now or no, when they opt out, or when there is no answer 14
   days after the last email sent to them, the same wait outreach uses before it counts a person
-  as not replying. An opt-out at any point is a no, even after an interested reply. A reply that
-  is out of office, not sorted yet, or seen only in the Gmail thread is still open. Someone whose
-  address bounced was never reached and is left out. People synced from Sellbird without send
-  dates are not used.
+  as not replying. A reply sorted out of office, or seen only in the Gmail thread, is no answer:
+  once the 14 days close, it is a no, the same way the GTM plan counts it. An opt-out at any
+  point is a no, even after an interested reply. A reply not sorted yet keeps the answer open.
+  Someone whose address bounced was never reached and is left out. People synced from Sellbird
+  without send dates are not used.
+- **Queued follow-ups are not visible.** Hunter's estimates read only emails already sent, so a
+  person can be counted as no 14 days after their last sent email while a follow-up still waits
+  in the queue. The GTM plan, which reads the queue, waits for it.
+
+The decided counts shown are the deals or people every tier is fitted on, and the plain sentence
+of a result with no estimate says how many were left out and why.
 
 ## What it uses
 
@@ -85,8 +95,11 @@ the deal opened, and every result that uses one says so (`record_snapshot`).
 A guard leaves out fields that give the answer away, and lists each with its reason:
 
 1. A field that names the outcome, such as the stage, the close date or a lost reason, and any
-   field whose name says probability, forecast or weighted, which a CRM works out from the stage.
-   Hunter keeps only a deal's final stage, so the stage restates the outcome.
+   field whose name says probability, forecast or weighted, which a CRM works out from the stage,
+   or lifecycle, which a CRM moves to customer when a deal is won. Hunter keeps only a deal's
+   final stage, so the stage restates the outcome. So does a field with any of the values
+   customer, client, former customer, churned, won, lost, closed won or closed lost (in any
+   case), such as an account's type, which a CRM sets when a deal is won.
 2. A field filled in on at least five deals decided by today and on no deal open today, as a
    field filled in at close would be. This looks at today's record even when you ask about a past
    day, because a deal decided since then already carries the fields filled in at its close.
@@ -111,7 +124,8 @@ each tier it reports:
   otherwise the reason it is absent.
 
 The first call of either tool on new data runs the replay and stores it in Hunter's log as a
-`backtest` event, with counts and scores only. Later calls reuse it until your data changes.
+`backtest` event, with counts and scores only. Later calls reuse it until your data changes or the
+day changes.
 
 ## The labels
 
@@ -140,9 +154,10 @@ the tier below and says why.
 
 ## What it cannot tell you
 
-- **Fields filled in during a deal**, on open deals too, pass every guard rule. The replay shows
-  their effect only as a tier that fails, not as a named field. Each result lists the undated
-  fields it used.
+- **Fields filled in during a deal**, on open deals too, pass every guard rule. They make the
+  replay look better than live estimates, because past months are scored with today's final
+  values, which were not known then. The replay cannot see this, and no field is named. Each
+  result lists the undated fields it used.
 - **The amount is the value at close.** Hunter keeps one amount per deal, so a decided deal's
   amount band is its final amount, not what it was while the deal was open.
 - **Fact types gather over a deal's life.** For segment rates, a decided deal's fact types are
@@ -151,11 +166,13 @@ the tier below and says why.
   your overall rate as exact.
 - **`backtested` can happen by chance.** The label needs the lower end of a 90% interval above 0,
   a one-sided 95% bound, so about 1 in 20 histories with no real signal could still be labelled
-  `backtested`.
+  `backtested`. The label is worked out again each day, so it can change from one day to the
+  next.
 - **The calibration table counts predictions, not deals.** A deal scored in several months can
   appear in more than one of its rows.
 - **The guard leaves out some ordinary fields.** Its name rule also catches names such as
-  `forecasting_tool_used`, which do not restate the outcome. Each one is listed in `excluded`.
+  `forecasting_tool_used`, and its value rule a field such as a previous vendor's status with
+  the value churned, which do not restate the outcome. Each one is listed in `excluded`.
 - **History drifts.** If your market or offer changed, old deals are a poor guide, and the replay
   sees that only after it has happened.
 - **Reply estimates need volume.** At a 3% reply rate, 1,000 emails give about 30 replies. Until

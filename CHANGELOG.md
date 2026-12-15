@@ -15,9 +15,13 @@ still change behaviour.
   estimate carries its interval, tier, label and counts. Pure Python, no new dependency. A
   leakage guard leaves out fields that restate the outcome (including probability, forecast and
   weighted fields), fields filled in only on decided deals as of today's record, and values dated
-  on or after the day of the estimate. A person emailed is decided no 14 days after their last
-  email, the same wait outreach uses, and an opt-out at any point is a no. The first call on new
-  data stores the replay as a `backtest` event, with counts and scores only.
+  on or after the day of the estimate, and fields with an account value set at a win or loss,
+  such as customer or churned, or a name saying lifecycle. A person emailed is decided no 14 days
+  after their last email, the same wait outreach uses, also when their reply was out of office
+  or seen only in the thread, as the GTM plan counts it; an opt-out at any point is a no. The
+  decided count shown is the set the tiers are fitted on, and deals with no create date or close
+  date are still estimated today. The first call on new data stores the replay as a `backtest`
+  event, with counts and scores only.
 - Two MCP tools, `hunter_predict` and `hunter_backtest`, and the guide `docs/prediction.md`.
 - `bench/predict/`: invented deals with known chances, and UCI Bank Marketing, downloaded by hand
   with a pinned checksum.
@@ -84,6 +88,8 @@ still change behaviour.
 
 - The pattern finder no longer compares fields a CRM works out from the stage, such as a
   probability, a forecast category or a weighted amount: they restate whether the deal was won.
+- The pattern finder no longer compares a lifecycle field, such as a company's lifecycle stage,
+  which a CRM moves to customer when a deal is won.
 - Outreach reads each follow-up's Gmail thread before sending it, and holds the follow-up if
   anyone but the owner wrote there, so a reply that was archived or is over a week old still
   stops it. A thread that cannot be read holds the follow-up.

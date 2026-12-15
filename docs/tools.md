@@ -256,7 +256,7 @@ Returns:
 | Field | What it holds |
 |---|---|
 | `kind`, `as_of`, `question` | What was estimated, and as of which day |
-| `decided`, `open` | The decided counts (`yes`, `no`, `total`, and the words for each), and how many are open |
+| `decided`, `open` | The decided counts the tiers are fitted on (`yes`, `no`, `total`, and the words for each), and how many are open |
 | `tier_allowed`, `tier_used`, `label` | The highest tier the counts allow, the tier used after the replay, and its label |
 | `base_rate` | Your overall rate: `estimate`, `interval`, `yes`, `of` and `shown` |
 | `segment_field` | With T1 or T2: the field used for comparable deals, its `alpha` and `beta`, and its counts |
@@ -266,7 +266,7 @@ Returns:
 | `backtest` | The stored replay: months, scored, resolved, unresolved and undated counts, each tier's scores with intervals and verdict, the calibration table or why it is absent, and `stored_as_event` |
 | `excluded`, `skipped` | Fields the leakage guard left out, and fields with more than 30 values, each with its reason |
 | `notes`, `left_out` | Why a tier could not run, and counts of units left out |
-| `said` | A plain sentence when there is nothing to estimate, such as "No deals are loaded." or "Not enough data yet." |
+| `said` | A plain sentence when there is nothing to estimate, such as "No deals are loaded." or "Not enough data yet.", with how many were left out and why |
 | `snapshot_note`, `words` | That undated fields count from the day a deal opened, and that an estimate is not a forecast |
 
 ### `hunter_backtest`

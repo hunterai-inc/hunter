@@ -339,6 +339,8 @@ KINDS = ("deal", "prospect")
 WORDS = {"deal": ("won", "lost"), "prospect": ("interested", "not interested")}
 STRUCTURAL = {"name", "outcome", "amount", "close_date", "create_date"}  # used to build the unit itself
 OUTCOME_NAMES = {"outcome", "stage", "close_date", "replied", "meeting", "is_closed", "is_closed_won"}
+# values a CRM sets on an account when a deal is won or lost, such as HubSpot's lifecycle stage or Salesforce's Type
+OUTCOME_VALUES = {"customer", "client", "former customer", "churned", "won", "lost", "closed won", "closed lost"}
 RECENT = "conversations_last_30_days"
 DAYS_OPEN = "days_open"
 
@@ -371,6 +373,8 @@ class Unit:
     outcome: int | None
     features: list[Feature] = field(default_factory=list)
     open_now: bool | None = None  # still open in today's record; None means "open as of the as-of day"
+    close_known: bool = True  # False for a decided deal with no close date: decided_at is then the as-of day,
+    # and the replay cannot place it in time
 
 
 def _days(earlier: str, later: str) -> int:
@@ -455,13 +459,13 @@ def deal_units(con, as_of: str) -> tuple[list[Unit], dict]:
         if result not in ("won", "lost", "open"):
             continue  # a Sellbird person who never replied is not a deal
         start, closed = props.get("create_date"), props.get("close_date")
-        if not start:
+        if not start and not present_day:
             info["undated"] += 1
-            continue  # with no create date there is no telling whether it existed as of the day
+            continue  # with no create date there is no telling whether it existed as of a past day
         if start and start > as_of:
             info["created_after_as_of"] += 1
             continue
-        outcome, decided_at = (1 if result == "won" else 0) if result != "open" else None, None
+        outcome, decided_at, close_known = (1 if result == "won" else 0) if result != "open" else None, None, True
         if outcome is not None:
             if closed and closed <= as_of:
                 decided_at = closed
@@ -470,7 +474,9 @@ def deal_units(con, as_of: str) -> tuple[list[Unit], dict]:
                 info["close_date_after_today"] += 1
             elif closed:
                 outcome = None  # decided after as_of, so open as of then
-            elif not present_day:
+            elif present_day:
+                decided_at, close_known = as_of, False  # decided before today, on a day Hunter does not know
+            else:
                 info["left_out_no_close_date"] += 1
                 continue  # no telling whether it was decided by then
         features = [Feature("source", d["key"].split(":", 1)[0], None, "record_snapshot")]
@@ -502,7 +508,8 @@ def deal_units(con, as_of: str) -> tuple[list[Unit], dict]:
                     features.append(Feature(kind, "present", day, "conversation_date", "fact"))
                 elif record in read_records:
                     features.append(Feature(kind, "absent", day, "conversation_date", "fact"))
-        out.append(Unit(str(d["id"]), d["name"] or str(d["id"]), start, decided_at, outcome, features, result == "open"))
+        out.append(Unit(str(d["id"]), d["name"] or str(d["id"]), start or None, decided_at, outcome, features,
+                        result == "open", close_known))
     return out, info
 
 
@@ -519,9 +526,12 @@ def guard(units: list[Unit], kind: str = "deal") -> tuple[list[dict], list[str]]
     still_open = [u for u in units if (u.outcome is None if u.open_now is None else u.open_now)]
     closed_now = [u for u in units if u not in still_open]
     names: dict[str, Feature] = {}
+    values: dict[str, set[str]] = {}
     for u in units:
         for f in u.features:
             names.setdefault(f.name, f)
+            if f.kind == "category":
+                values.setdefault(f.name, set()).add(str(f.value).strip().lower())
     excluded, notes = [], []
     if not still_open:
         notes.append(f"There are no open {kind}s, so Hunter could not check for fields filled in only once a {kind} "
@@ -536,6 +546,11 @@ def guard(units: list[Unit], kind: str = "deal") -> tuple[list[dict], list[str]]
             continue
         if name in OUTCOME_NAMES or analyze.OUTCOME_LIKE.search(name):
             excluded.append({"dimension": name, "rule": 1, "reason": f"it restates whether the {kind} was {yes} or {no}"})
+            continue
+        said = sorted(values.get(name, set()) & OUTCOME_VALUES)
+        if f.kind == "category" and said:
+            excluded.append({"dimension": name, "rule": 1, "reason": f"it has the value {said[0]}, which a CRM sets once a "
+                                                                     f"{kind} is {yes} or {no}"})
             continue
         if f.known_at is not None:
             continue
@@ -587,8 +602,9 @@ def fit_at(con, account_id: int, at: str) -> str | None:
 
 def prospect_units(con, as_of: str) -> tuple[list[Unit], dict]:
     """Each person emailed from Hunter, as of a day. Yes is a reply sorted interested; no is a reply sorted
-    not now or no, an opt-out, or no reply 14 days after the last email sent.
-    A bounced address was never reached and is left out."""
+    not now or no, an opt-out, or no answer 14 days after the last email sent. A reply sorted out of office,
+    or seen only in the thread, is no answer, as outreach's plan.counts takes it; a reply not sorted yet keeps
+    the answer open. A bounced address was never reached and is left out."""
     cut = next_day(as_of)
     people: dict[str, dict] = {}
     sorts: dict[str, str] = {}
@@ -616,7 +632,7 @@ def prospect_units(con, as_of: str) -> tuple[list[Unit], dict]:
         elif r["type"] == "person_found":
             p["founds"].append((r["ts"], {**payload, "account": target.split(":", 1)[1] if target.startswith("account:") else None}))
     accounts = {r["id"]: json.loads(r["props"]) for r in con.execute("SELECT id, props FROM object WHERE type='account'")}
-    info = {"bounced": 0, "waiting": 0, "out_of_office": 0, "not_sorted": 0, "found_in_thread": 0}
+    info = {"bounced": 0, "waiting": 0, "not_sorted": 0}
     out = []
     for pid, p in sorted(people.items()):
         if not p["sends"]:
@@ -626,24 +642,23 @@ def prospect_units(con, as_of: str) -> tuple[list[Unit], dict]:
             continue
         first, last = p["sends"][0][1], p["sends"][-1][1]
         decisive = []
-        pending = []
+        unsorted = False
         for ts, conversation in p["replies"]:
             sort = sorts.get(conversation) if conversation else None
             if sort == "interested":
                 decisive.append((ts, 1))
             elif sort in ("not now", "no"):
                 decisive.append((ts, 0))
-            else:
-                pending.append("found_in_thread" if not conversation else "out_of_office" if sort == "out of office" else "not_sorted")
+            elif conversation and sort is None:
+                unsorted = True  # out of office, or seen only in the thread (no conversation), is no answer
         outcome = decided_at = None
         if p["opt_outs"]:  # an opt-out anywhere in the window is a no, whatever came before it
             outcome, decided_at = 0, min(p["opt_outs"])[:10]
         elif decisive:
             ts, outcome = min(decisive)
             decided_at = ts[:10]
-        elif pending:
-            for kind in set(pending):
-                info[kind] += 1
+        elif unsorted:
+            info["not_sorted"] += 1
         else:
             no_by = _add_days(last[:10], LAST_WAIT)
             if no_by <= as_of:
@@ -866,9 +881,14 @@ def _fit_model(fitted: Fitted, train: list[Unit], at: str, kind: str, gains: dic
     return model
 
 
+def trainable(found: list[Unit], at: str) -> list[Unit]:
+    """The units decided before `at`: the set every tier is fitted on, and the decided count shown."""
+    return [u for u in found if u.outcome is not None and u.decided_at and u.decided_at < at]
+
+
 def fit_tiers(train: list[Unit], at: str, kind: str = "deal", excluded: frozenset[str] | set[str] = frozenset()) -> Fitted:
     """Fit every tier the counts allow on the units in `train` decided before `at`; any other is left out."""
-    train = [u for u in train if u.outcome is not None and u.decided_at and u.decided_at < at]
+    train = trainable(train, at)
     yes_word, no_word = WORDS[kind]
     k, n = sum(u.outcome for u in train), len(train)
     fitted = Fitted(kind, n, k, "none", jeffreys(k, n))
@@ -1066,7 +1086,7 @@ def backtest_units(units: list[Unit], kind: str, as_of: str, excluded: frozenset
     """Replay the history month by month: train on what was decided before each origin, estimate what
     was live that month, and score every tier against what happened."""
     yes_word, no_word = WORDS[kind]
-    undated = {u.id for u in units if not u.start or (u.outcome is not None and not u.decided_at)
+    undated = {u.id for u in units if not u.start or (u.outcome is not None and not (u.decided_at and u.close_known))
                or (u.decided_at and u.decided_at < u.start)}  # a close date before the create date cannot be placed
     result: dict = {"kind": kind, "as_of": as_of, "origins": [], "tiers": {}, "scored_units": 0, "resolved": 0,
                     "unresolved": 0, "undated": len(undated), "notes": []}
@@ -1134,6 +1154,9 @@ def backtest_units(units: list[Unit], kind: str, as_of: str, excluded: frozenset
     return result
 
 
+DROPPED = "When the history was replayed,"  # how the note for a tier that did worse begins
+
+
 def tier_and_label(fitted: Fitted, bt: dict) -> tuple[str, str, list[str]]:
     """Counts choose the tier; the backtest chooses its label. A tier that did clearly worse drops to the one below."""
     tier, notes = fitted.allowed, []
@@ -1142,7 +1165,7 @@ def tier_and_label(fitted: Fitted, bt: dict) -> tuple[str, str, list[str]]:
         interval = entry.get("skill_interval")
         if interval and interval[1] < 0:
             lower = "T1" if tier == "T2" and fitted.segments else "T0"
-            notes.append(f"When the history was replayed, {TIER_NAMES[tier]}s did worse than your overall rate (Brier skill "
+            notes.append(f"{DROPPED} {TIER_NAMES[tier]}s did worse than your overall rate (Brier skill "
                          f"{entry['skill']}, 90% interval {interval[0]} to {interval[1]}), so Hunter uses {lower}.")
             tier = lower
             continue
@@ -1157,7 +1180,9 @@ def tier_and_label(fitted: Fitted, bt: dict) -> tuple[str, str, list[str]]:
 
 QUESTION = {"deal": "estimated chance of being won", "prospect": "estimated chance of replying interested"}
 ESTIMATE_WORDS = "An estimated chance from this company's own history. It is not a forecast."
-SNAPSHOT_NOTE = "Fields marked record_snapshot have no date. Hunter treats them as known when the {kind} opened."
+SNAPSHOT_NOTE = ("Fields marked record_snapshot have no date. Hunter treats them as known when the {kind} opened, so if "
+                 "one is filled in during a {kind}, the replay can look better than live estimates: past months are "
+                 "scored with its final value from today's record.")
 
 
 def _check(kind: str, as_of: str) -> str:
@@ -1177,7 +1202,7 @@ def _check(kind: str, as_of: str) -> str:
 def fingerprint(units: list[Unit], kind: str, as_of: str, origins: list[str], excluded: set[str]) -> str:
     """SHA-256 of the method, the origins and every unit's dated data: the same data gives the same fingerprint."""
     body = [METHOD, kind, as_of, origins, sorted(excluded), [
-        [u.id, u.outcome, u.start, u.decided_at, sorted(json.dumps([f.name, f.value, f.known_at, f.kind]) for f in u.features)]
+        [u.id, u.outcome, u.start, u.decided_at, u.close_known, sorted(json.dumps([f.name, f.value, f.known_at, f.kind]) for f in u.features)]
         for u in sorted(units, key=lambda u: u.id)]]
     return hashlib.sha256(json.dumps(body, default=str).encode()).hexdigest()
 
@@ -1199,15 +1224,22 @@ def _features_used(fitted: Fitted, row: dict, names: list[str]) -> list[dict]:
     return [{"name": n, "value": row.get(n, UNKNOWN), "known_from": fitted.known_from.get(n, "record_snapshot")} for n in names]
 
 
-def _one(fitted: Fitted, unit: Unit, preds: dict, tier: str, label: str, kind: str) -> dict:
-    """One open unit's estimate, in numbers and in words, with the counts behind it."""
+def _one(fitted: Fitted, unit: Unit, preds: dict, tier: str, label: str, kind: str, tier_notes: list[str] = ()) -> dict:
+    """One open unit's estimate, in numbers and in words, with the counts behind it.
+
+    tier_notes are tier_and_label's notes: when a tier dropped to T0 for doing worse, that note is the reason.
+    """
     segment = preds.get("segment")
-    why = {"T0": "T0: " + (fitted.notes[-1] if fitted.notes else "the overall rate.")}
+    dropped = [n for n in tier_notes if n.startswith(DROPPED)]
+    why = {"T0": "T0: " + (dropped[-1] if dropped else fitted.notes[-1] if fitted.notes else "the overall rate.")}
     used = tier
     if tier == "T1" and segment and segment["of"] is None:
         used, label = "T0", "base rate"
         why["T0"] = f"T0: {segment['reason']}, so Hunter gives your overall rate."
-    why["T1"] = f"T1: {segment['dimension'] if segment else ''} predicted past {kind}s better than the overall rate."
+    dimension = segment["dimension"] if segment else ""
+    why["T1"] = (f"T1: {dimension} predicted past {kind}s better than the overall rate." if label == "backtested" else
+                 f"T1: comparable {kind}s by {dimension}. The replay did not show segment rates clearly better than "
+                 "your overall rate.")
     if fitted.model:
         why["T2"] = (f"T2: ridge logistic regression on {len(fitted.model.fields)} fields "
                      f"({', '.join(fitted.model.fields)}), fitted on {fitted.model.decided} decided {kind}s.")
@@ -1243,11 +1275,28 @@ def _start(con, kind: str, as_of: str) -> tuple[list[Unit], dict, dict | None]:
     return found, info, empty
 
 
-def _decided(found: list[Unit], kind: str) -> dict:
+def _decided(found: list[Unit], kind: str, as_of: str) -> dict:
+    """The decided counts, from the same units the tiers are fitted on."""
     yes_word, no_word = WORDS[kind]
-    decided = [u for u in found if u.outcome is not None]
+    decided = trainable(found, next_day(as_of))
     k = sum(u.outcome for u in decided)
     return {"yes": k, "no": len(decided) - k, "total": len(decided), "yes_word": yes_word, "no_word": no_word}
+
+
+def _left_out_words(info: dict, kind: str, as_of: str) -> str:
+    """The units left out of the counts, and those still open for a reason, in words; empty when there are none."""
+    parts = {"deal": [("undated", "with no create date"), ("left_out_no_close_date", "decided with no close date"),
+                      ("created_after_as_of", f"created after {as_of}")],
+             "prospect": [("bounced", "whose address bounced")]}[kind]
+    out = ""
+    left = [f"{info[key]} {words}" for key, words in parts if info.get(key)]
+    if left:
+        out += f" Left out: {', '.join(left[:-1]) + ' and ' + left[-1] if len(left) > 1 else left[0]}."
+    if info.get("waiting"):
+        out += f" {info['waiting']} more were emailed too recently to count as no reply, so their answer is still open."
+    if info.get("not_sorted"):
+        out += f" {info['not_sorted']} more have a reply not sorted yet, so their answer is still open."
+    return out
 
 
 def predict(con, kind: str = "deal", ids: list[str] | None = None, as_of: str = "", limit: int = 50, offset: int = 0) -> dict:
@@ -1273,7 +1322,7 @@ def predict(con, kind: str = "deal", ids: list[str] | None = None, as_of: str = 
     train = [u for u in found if u.outcome is not None]
     fitted, preds = estimate(train, targets, next_day(as_of), kind, names)
     tier, label, tier_notes = tier_and_label(fitted, bt)
-    decided = _decided(found, kind)
+    decided = _decided(found, kind, as_of)
     result: dict = {
         "kind": kind, "as_of": as_of, "question": QUESTION[kind], "decided": decided,
         "open": sum(u.outcome is None for u in found), "tier_allowed": fitted.allowed, "tier_used": tier, "label": label,
@@ -1283,10 +1332,7 @@ def predict(con, kind: str = "deal", ids: list[str] | None = None, as_of: str = 
     if tier == "none":
         result["said"] = (f"Not enough data yet. {decided['total']} {kind}s have a decided answer: {decided['yes']} "
                           f"{yes_word} and {decided['no']} {no_word}. Hunter needs {MIN_DECIDED} decided before it gives "
-                          "an estimated chance.")
-        if info.get("waiting"):
-            result["said"] += (f" {info['waiting']} more were emailed too recently to count as no reply, so their answer "
-                               "is still open.")
+                          "an estimated chance.") + _left_out_words(info, kind, as_of)
         result["estimates"] = []
         result["backtest"] = _summary(bt, event_id, tier)
         return result
@@ -1301,11 +1347,11 @@ def predict(con, kind: str = "deal", ids: list[str] | None = None, as_of: str = 
     if fitted.model:
         result["model"] = {"fields": fitted.model.fields, "columns": len(fitted.model.columns),
                            "penalty": fitted.model.lam, "decided": fitted.model.decided}
-    rows = sorted((_one(fitted, u, pr, tier, label, kind) for u, pr in preds), key=lambda e: (-e["estimate"], e["id"]))
+    rows = sorted((_one(fitted, u, pr, tier, label, kind, tier_notes) for u, pr in preds), key=lambda e: (-e["estimate"], e["id"]))
     result["total"] = len(rows)
     result["estimates"] = rows[max(offset, 0):max(offset, 0) + max(limit, 1)]
     if not targets and not wanted:
-        result["said"] = f"No open {kind}s to estimate."
+        result["said"] = f"No open {kind}s to estimate." + _left_out_words(info, kind, as_of)
     if any(f["known_from"] == "record_snapshot" for e in result["estimates"] for f in e["features"]):
         result["snapshot_note"] = SNAPSHOT_NOTE.format(kind=kind)
     result["backtest"] = _summary(bt, event_id, tier)
@@ -1321,5 +1367,5 @@ def backtest(con, kind: str = "deal", as_of: str = "") -> dict:
     excluded, guard_notes = guard(found, kind)
     bt, event_id = stored_backtest(con, found, kind, as_of, {e["dimension"] for e in excluded})
     return {**{k: v for k, v in bt.items() if k != "fingerprint"}, "question": QUESTION[kind],
-            "decided": _decided(found, kind), "excluded": excluded, "notes": guard_notes + bt["notes"], "left_out": info,
+            "decided": _decided(found, kind, as_of), "excluded": excluded, "notes": guard_notes + bt["notes"], "left_out": info,
             "stored_as_event": event_id, "words": ESTIMATE_WORDS}

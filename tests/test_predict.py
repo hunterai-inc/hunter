@@ -171,7 +171,7 @@ def test_deal_units_follow_the_as_of_day(con):
     assert "Deal 3" not in units and "Deal 4" not in units
     assert info["created_after_as_of"] == 1 and info["left_out_no_close_date"] == 1
     now = by_name(predict.deal_units(con, predict.today())[0])
-    assert (now["Deal 4"].outcome, now["Deal 4"].decided_at) == (1, None)  # decided, date unknown
+    assert (now["Deal 4"].outcome, now["Deal 4"].decided_at, now["Deal 4"].close_known) == (1, predict.today(), False)
     assert now["Deal 1"].outcome == 0
 
 
@@ -307,13 +307,17 @@ def outreach(con):
 def test_prospects_are_decided_by_the_reply_rules(outreach):
     found, info = predict.prospect_units(outreach, "2026-03-31")
     units = {u.id: u for u in found}
-    assert (units["p-quiet"].outcome, units["p-quiet"].decided_at) == (0, "2026-01-26")  # 21 after the first, 14 after the last
+    assert (units["p-quiet"].outcome, units["p-quiet"].decided_at) == (0, "2026-01-26")  # 14 days after the last email
     assert units["p-recent"].outcome is None
     assert (units["p-yes"].outcome, units["p-yes"].decided_at) == (1, "2026-01-07")
     assert (units["p-later"].outcome, units["p-out"].outcome) == (0, 0)
     assert "p-bounce" not in units
-    assert all(units[p].outcome is None for p in ("p-away", "p-unsorted", "p-thread"))
-    assert info == {"bounced": 1, "waiting": 1, "out_of_office": 1, "not_sorted": 1, "found_in_thread": 1}
+    # out of office, or seen only in the thread: a no once the 14 days close, as the GTM plan counts it
+    assert [(units[p].outcome, units[p].decided_at) for p in ("p-away", "p-thread")] == [(0, "2026-01-19")] * 2
+    assert units["p-unsorted"].outcome is None  # a reply nobody has sorted yet keeps the answer open
+    assert info == {"bounced": 1, "waiting": 1, "not_sorted": 1}
+    early = {u.id: u.outcome for u in predict.prospect_units(outreach, "2026-01-18")[0]}
+    assert early["p-away"] is None and early["p-thread"] is None
     assert units["p-yes"].start == "2026-01-05"
 
 
@@ -725,8 +729,9 @@ def test_no_open_deals_still_gives_the_counts_and_the_backtest(con):
 
 def test_too_few_decided_prospects_is_not_enough_data(outreach):
     result = predict.predict(outreach, "prospect", as_of="2026-03-31")
-    assert result["label"] == "insufficient data" and result["said"].startswith("Not enough data yet. 4 prospects")
-    assert "1 more were emailed too recently" in result["said"]
+    assert result["label"] == "insufficient data" and result["said"].startswith("Not enough data yet. 6 prospects")
+    assert "1 more were emailed too recently" in result["said"] and "1 whose address bounced" in result["said"]
+    assert "1 more have a reply not sorted yet" in result["said"]
 
 
 def test_no_tool_result_says_will(con, tmp_path, outreach):
@@ -802,10 +807,10 @@ def test_an_opt_out_after_an_interested_reply_is_a_no(con):
 
 def test_the_counters_count_each_prospect_once(con):
     sent(con, "p-1", "2026-01-05")
-    replied(con, "p-1", "2026-01-06", "c1", "out of office")
-    replied(con, "p-1", "2026-01-07", "c2", "out of office")
+    replied(con, "p-1", "2026-01-06", "c1")
+    replied(con, "p-1", "2026-01-07", "c2")
     con.commit()
-    assert predict.prospect_units(con, "2026-02-01")[1]["out_of_office"] == 1
+    assert predict.prospect_units(con, "2026-02-01")[1]["not_sorted"] == 1
 
 
 def test_a_prospect_carries_no_person_fields(outreach):
@@ -869,3 +874,81 @@ def test_a_deal_closed_before_it_was_created_is_left_out_of_training_too():
     plain = predict.backtest_units(found, "deal", as_of)["origins"]
     odd = predict.Unit("odd", "Odd deal", "2025-06-01", "2024-03-01", 1)
     assert predict.backtest_units(found + [odd], "deal", as_of)["origins"] == plain
+
+
+# --- final review fixes ----------------------------------------------------------------------------
+
+
+def test_an_export_with_no_create_date_column_still_estimates_today(con):
+    rows = [{"_id": f"D{i}", "name": f"Deal {i}", "stage": "Closed Won" if i % 3 == 0 else "Closed Lost",
+             "close_date": f"2025-{1 + i % 12:02d}-15", "industry": "retail"} for i in range(30)]
+    rows += [{"_id": f"D{i}", "name": f"Deal {i}", "stage": "Proposal", "industry": "retail"} for i in range(30, 33)]
+    add_deals(con, rows)
+    result = predict.predict(con, "deal")
+    assert result["label"] != "insufficient data" and len(result["estimates"]) == 3
+    assert result["decided"]["total"] == result["base_rate"]["of"] == 30
+    assert result["backtest"]["notes"] == ["No deal has a create date, so the history cannot be replayed."]
+    assert predict.predict(con, "deal", as_of="2025-12-31")["left_out"]["undated"] == 33  # a past day cannot place them
+
+
+def test_the_decided_count_shown_is_the_count_fitted(con):
+    crm(con)
+    add_deals(con, [deal(700 + i, "Closed Won" if i % 2 else "Closed Lost", "2025-02-01") for i in range(8)])  # no close date
+    now = predict.predict(con, "deal")
+    assert now["decided"]["total"] == now["base_rate"]["of"] == 68
+    assert now["backtest"]["undated"] == 8  # decided today as far as Hunter knows, but the replay cannot place them
+    past = predict.predict(con, "deal", as_of=AS_OF)
+    assert past["decided"]["total"] == past["base_rate"]["of"] == 60 and past["left_out"]["left_out_no_close_date"] == 8
+    assert predict.backtest(con, "deal", as_of=AS_OF)["decided"]["total"] == 60
+
+
+def test_not_enough_data_never_quotes_twenty_or_more(con):
+    add_deals(con, [deal(i, "Closed Won" if i % 2 else "Closed Lost", "2025-02-01") for i in range(25)]
+              + [deal(99, "Proposal", "2025-03-01")])
+    labels = []
+    for as_of in ("", "2025-12-31"):
+        result = predict.predict(con, "deal", as_of=as_of)
+        labels.append(result["label"])
+        if result["label"] == "insufficient data":
+            quoted = re.match(r"Not enough data yet\. (\d+) ", result["said"])
+            assert int(quoted.group(1)) == result["decided"]["total"] < predict.MIN_DECIDED
+            assert "25 decided with no close date" in result["said"]
+    assert labels == ["base rate", "insufficient data"]
+
+
+def test_account_fields_set_at_a_win_are_excluded(con):
+    accounts = [{"name": f"Co {i}", "domain": f"co{i}.example", "type": " Customer " if i % 2 else "Prospect",
+                 "lifecycle_stage": "evangelist" if i % 2 else "opportunity",
+                 "industry": "retail" if i % 3 else "logistics"} for i in range(14)]
+    ingest.import_rows(con, "account", accounts, "crm")
+    rows = [deal(i, "Closed Won" if i % 2 else "Closed Lost", "2025-01-10", "2025-03-01", account_domain=f"co{i}.example")
+            for i in range(12)]
+    rows += [deal(i, "Proposal", "2025-02-01", account_domain=f"co{i}.example") for i in (12, 13)]
+    add_deals(con, rows)
+    excluded, _ = predict.guard(predict.deal_units(con, "2025-06-01")[0])
+    rules = {e["dimension"]: e["rule"] for e in excluded}
+    assert rules["type"] == 1 and rules["lifecycle_stage"] == 1 and "industry" not in rules
+
+
+def test_the_snapshot_note_says_the_replay_can_look_better_than_live_estimates():
+    note = predict.SNAPSHOT_NOTE.format(kind="deal")
+    assert "look better than" in note and "final value" in note and "worse" not in note
+
+
+def test_why_this_tier_says_predicted_better_only_when_the_replay_backed_it():
+    fitted = predict.fit_tiers(history(30, 10, industry=leaning), AT)
+    target = unit(99, None, industry="a")
+    preds = predict.predict_unit(fitted, target, AT)
+    estimate = predict._one(fitted, target, preds, "T1", "estimate", "deal", [])
+    backed = predict._one(fitted, target, preds, "T1", "backtested", "deal", [])
+    assert "predicted past" not in estimate["why_this_tier"] and "industry" in estimate["why_this_tier"]
+    assert "predicted past deals better" in backed["why_this_tier"]
+
+
+def test_a_model_dropped_to_the_base_rate_gives_the_drop_as_its_reason():
+    fitted = predict.fit_tiers(history(100, 25, industry=leaning), AT)
+    fitted.segments = None  # no segment field to fall back to
+    tier, label, notes = predict.tier_and_label(fitted, {"tiers": {"T2": {"skill": -0.1, "skill_interval": [-0.2, -0.05]}}})
+    target = unit(99, None, industry="a")
+    one = predict._one(fitted, target, predict.predict_unit(fitted, target, AT), tier, label, "deal", notes)
+    assert tier == "T0" and one["why_this_tier"] == "T0: " + notes[0] and "did worse" in notes[0]
