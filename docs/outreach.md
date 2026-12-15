@@ -111,7 +111,10 @@ Hunter keeps a written plan for who to look for and what to say. You approve eve
   can be shown.
 - **Guardrails.** An arm pauses itself when its opt-outs are over 2% of 50 or more first emails,
   or its bounces are over 5% of 10 or more. A pause cancels that arm's emails that are not yet
-  sent and gives it no slots. Only a new plan version sets it live again.
+  sent and gives it no slots. Its counts cannot improve while it sends nothing, so a paused arm
+  whose counts still break the rule cannot go live again: to try again, change its segment or
+  angle, which makes a new arm, or start a new plan. An arm whose counts do not break the rule,
+  such as one you paused yourself, can go live in a new plan version.
 - **Retiring an arm.** Hunter suggests it only after 100 counted first emails and under a 5% chance
   of being best, from these counts. You can retire any arm yourself with a preview.
 - **What it can show.** At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm.
