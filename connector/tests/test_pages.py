@@ -41,10 +41,10 @@ async def test_follows_a_redirect_to_another_host_and_reads_links_there():
 
 
 @pytest.mark.parametrize("site, why", [
-    ({"robots": "", "type": "application/pdf", "pages": {"/": b"%PDF-1.7"}}, "did not answer with a web page"),
-    ({"robots": "", "pages": {"/": "<html>" + "x" * (pages.MAX_BYTES + 10) + "</html>"}}, "did not answer with a web page"),
+    ({"robots": "", "type": "application/pdf", "pages": {"/": b"%PDF-1.7"}}, "is not a web page, or is larger than 2 MB"),
+    ({"robots": "", "pages": {"/": "<html>" + "x" * (pages.MAX_BYTES + 10) + "</html>"}}, "is not a web page, or is larger than 2 MB"),
     ({"robots": "", "pages": {"/": "<html><body><div id='root'></div><script>app()</script></body></html>"}}, "almost no text"),
-    ({"robots": "", "pages": {}}, "did not answer with a web page"),
+    ({"robots": "", "pages": {}}, "answered with status 404"),
 ])
 async def test_a_site_that_cannot_be_read_says_why(site, why):
     web = Web({"lakeview.example": site})
@@ -55,7 +55,7 @@ async def test_a_site_that_cannot_be_read_says_why(site, why):
 
 def test_reads_at_most_six_pages():
     links = "".join(f'<a href="/services-{i}">Services {i}</a>' for i in range(10))
-    assert len(pages.likely_links(f"<html><body>{links}</body></html>", "https://lakeview.example/")) == pages.MAX_PAGES - 1
+    assert len(pages.likely_links(f"<html><body>{links}</body></html>", "https://lakeview.example/", "lakeview.example")) == pages.MAX_PAGES - 1
 
 
 def test_text_leaves_out_scripts_and_styles():
@@ -113,7 +113,7 @@ async def test_a_body_that_trickles_ends_at_the_deadline(monkeypatch):
     web = Web({"lakeview.example": {"robots": "", "trickle": True, "pages": {"/": "x"}}})
     start = time.monotonic()
     async with web.client() as client:
-        with pytest.raises(pages.Unreadable, match="did not answer with a web page"):
+        with pytest.raises(pages.Unreadable, match="could not be reached"):
             await pages.read_site("lakeview.example", client, sleep=Sleeps())
     assert time.monotonic() - start < 2
 
@@ -132,3 +132,69 @@ async def test_the_user_agent_is_sent_even_when_the_client_sets_none():
     async with web.client(agent=False) as client:
         await pages.read_site("lakeview.example", client, sleep=Sleeps())
     assert web.agents == {pages.USER_AGENT}
+
+
+def test_likely_links_follow_the_other_host_skip_legal_pages_and_put_booking_first():
+    html = ('<a href="https://www.smile.example/terms-of-service">Terms of service</a>'
+            '<a href="https://smile.example/about">About us</a>'
+            '<a href="/privacy">Privacy</a>'
+            '<a href="https://www.smile.example/book">Book now</a>'
+            '<a href="https://other.example/contact">Contact</a>')
+    assert pages.likely_links(html, "https://www.smile.example/", "smile.example") == [
+        "https://www.smile.example/book", "https://smile.example/about"]
+
+
+async def test_a_subpage_on_a_host_whose_robots_txt_fails_is_skipped_not_fatal():
+    site = dental()
+    site["pages"]["/"] = site["pages"]["/"].replace('href="/team"', 'href="https://www.smile.example/team"')
+    web = Web({"smile.example": site, "www.smile.example": {"robots_raises": True, "pages": {}}})
+    async with web.client() as client:
+        found = await pages.read_site("smile.example", client, sleep=Sleeps())
+    assert [p["url"] for p in found] == ["https://smile.example/", "https://smile.example/booking"]
+
+
+async def test_too_many_redirects_says_so():
+    hops = {"/": "/a", "/a": "/b", "/b": "/c", "/c": "/d"}
+    web = Web({"smile.example": {"robots": "", "redirects": hops, "pages": {}}})
+    async with web.client() as client:
+        with pytest.raises(pages.Unreadable, match="redirects too many times"):
+            await pages.read_site("smile.example", client, sleep=Sleeps())
+
+
+@pytest.mark.parametrize("anchor, kept", [
+    ('<a href="/accounting">Accounting services</a>', True),
+    ('<a href="/legal">Legal services</a>', True),
+    ('<a href="/team/dr-carter">Dr. Carter</a>', True),
+    ('<a href="/tos">Terms of service</a>', False),
+    ('<a href="/steam-cleaning">Steam cleaning</a>', False),
+    ('<a href="/my-account">Your page</a>', False),
+])
+def test_link_words_match_whole_so_useful_pages_are_not_dropped(anchor, kept):
+    assert bool(pages.likely_links(anchor, "https://lakeview.example/", "lakeview.example")) is kept
+
+
+def test_a_link_to_the_parent_of_a_subdomain_company_is_refused():
+    html = '<a href="https://acme.example/contact">Contact</a><a href="https://shop.acme.example/contact">Contact</a>'
+    assert pages.likely_links(html, "https://shop.acme.example/", "shop.acme.example") == ["https://shop.acme.example/contact"]
+
+
+def test_a_company_accepts_links_to_www_and_its_subdomains():
+    html = '<a href="https://www.acme.example/contact">Contact</a><a href="https://shop.acme.example/book">Book</a>'
+    assert len(pages.likely_links(html, "https://acme.example/", "acme.example")) == 2
+
+
+async def test_a_redirect_from_a_subdomain_company_to_its_parent_is_refused():
+    web = Web({"shop.acme.example": {"robots": None, "redirects": {"/": "https://acme.example/"}}, "acme.example": dental()})
+    async with web.client() as client:
+        with pytest.raises(pages.Unreadable):
+            await pages.read_site("shop.acme.example", client, sleep=Sleeps())
+
+
+async def test_a_redirect_to_www_still_finds_bare_host_links():
+    site = dental()
+    site["pages"]["/"] = site["pages"]["/"].replace('href="/booking"', 'href="https://acme.example/booking"')
+    web = Web({"acme.example": {"robots": None, "redirects": {"/": "https://www.acme.example/"}}, "www.acme.example": site, })
+    web.sites["acme.example"]["pages"] = {"/booking": site["pages"]["/booking"]}
+    async with web.client() as client:
+        found = await pages.read_site("acme.example", client, sleep=Sleeps())
+    assert "https://acme.example/booking" in [p["url"] for p in found]

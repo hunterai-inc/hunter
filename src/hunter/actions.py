@@ -75,8 +75,9 @@ def _suggestion(con, proposal_id: int) -> tuple:
 def _accept_describe(con, target_id, inputs):
     _, suggestion = _suggestion(con, target_id)
     return f"proposal:{target_id}", (
-        f"This changes the checks: {suggestion['why']} Every company is checked again, "
-        "and its cold email waits until it has been. A lead you released keeps getting cold email. Nothing is sent."
+        f"This changes the checks: {suggestion['why']} Each company keeps its last reading, "
+        "so no cold email waits because of this change, and companies that were waiting only because of this check "
+        "may now get cold email. Nothing is sent."
     )
 
 
@@ -87,6 +88,7 @@ def _accept_apply(con, target_id, inputs, actor):
         raise ValueError("The checks have changed since this was suggested, so it no longer applies.")
     changed = checks.apply_change(current["checks"], suggestion["slug"], suggestion["change"])
     set_id = checks.save_set(con, changed, current.get("offer", ""), actor)
+    checks.carry_readings(con, current["id"], set_id)
     con.execute("UPDATE proposal SET status='accepted', decided_at=?, decided_by=? WHERE id=?", (now(), actor, target_id))
     return {"check_set": set_id}
 
@@ -121,6 +123,9 @@ def preview(con, name: str, target_id: int = 0, inputs: dict | None = None) -> d
         raise ValueError(f"'{name}' is not an action. Use one of: {', '.join(ACTIONS)}.")
     inputs = inputs or {}
     target, sentence = ACTIONS[name][0](con, target_id, inputs)
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=PREVIEW_MINUTES)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    con.execute("UPDATE proposal SET status='expired' WHERE kind='action_preview' AND status='pending' AND created_at < ?",
+                (cutoff,))
     created = now()
     payload = {"action": name, "target_id": target_id, "target": target, "inputs": inputs, "sentence": sentence}
     cur = con.execute(
@@ -141,6 +146,8 @@ def run(con, preview_id: str, actor: str) -> dict:
     payload = json.loads(row["payload"]) if row else None
     if not row or _digest(row["id"], row["created_at"], payload) != digest:
         raise ValueError("No preview has that id. Preview the action again.")
+    if row["status"] == "expired":
+        raise ValueError("That preview has expired. Preview the action again.")
     if row["status"] != "pending":
         raise ValueError("That preview was already used. Preview the action again.")
     made = datetime.strptime(row["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)

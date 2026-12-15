@@ -26,7 +26,7 @@ def normalise_value(value) -> str:
 
 def quote_problem(quote: str, text: str, where: str = "source") -> str | None:
     """Why a quote cannot be stored against this text, or None when it can."""
-    if len(quote) < MIN_QUOTE:
+    if len(" ".join(quote.split())) < MIN_QUOTE:
         return f"The quote must be at least {MIN_QUOTE} characters, copied from the {where}."
     if _flat(quote) not in _flat(text):
         return f"The quote does not appear word for word in the {where}."
@@ -56,9 +56,14 @@ def read_ids(con) -> set[int]:
 
 
 def unread(con) -> list:
+    """Conversations not read yet, the ones whose facts were refused last, fewest refusals first."""
     done = read_ids(con)
+    tries: dict[int, int] = {}
+    for row in con.execute("SELECT payload FROM event WHERE type='interaction_refused'"):
+        interaction = json.loads(row["payload"])["interaction_id"]
+        tries[interaction] = tries.get(interaction, 0) + 1
     rows = con.execute("SELECT * FROM object WHERE type='interaction' ORDER BY id").fetchall()
-    return [row for row in rows if row["id"] not in done]
+    return sorted((row for row in rows if row["id"] not in done), key=lambda row: tries.get(row["id"], 0))
 
 
 def _about(con, interaction_id: int) -> int:
@@ -122,6 +127,8 @@ def record(con, interaction_id: int, items: list[dict], actor: str = "agent") ->
         saved.append({"type": kind, "value": value})
     if saved or not items:  # a conversation whose facts were all refused comes back for another try
         log(con, "interaction_read", actor, interaction_id=interaction_id, saved=len(saved), refused=len(refused))
+    else:  # every fact was refused: it comes back for another try, after the others
+        log(con, "interaction_refused", actor, interaction_id=interaction_id, refused=len(refused))
     con.commit()
     return {"saved": saved, "refused": refused, "vocabulary": vocabulary(con), "remaining": len(unread(con))}
 

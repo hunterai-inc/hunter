@@ -22,11 +22,15 @@ MIN_CHECKS, MAX_CHECKS = 3, 8
 ANSWERS = ("yes", "no", "unclear")
 FITS = ("fits", "unclear", "does not fit", "not checked")
 PAGE_DAYS = 90
+MAX_QUESTION = 150  # with the quote shown, a held email's reason stays within Sellbird's 300 characters
+SELLBIRD_REASON = 300
 SLUG = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 
 
 def validate(checks: list[dict]) -> list[dict]:
     """A clean copy of a check set, or a ValueError that says what to fix."""
+    if not isinstance(checks, list) or not all(isinstance(c, dict) for c in checks):
+        raise ValueError("Give the checks as a list of objects, each with slug, question and role.")
     if not MIN_CHECKS <= len(checks) <= MAX_CHECKS:
         raise ValueError(f"A check set has {MIN_CHECKS} to {MAX_CHECKS} checks; this one has {len(checks)}.")
     out, seen = [], set()
@@ -40,13 +44,19 @@ def validate(checks: list[dict]) -> list[dict]:
             raise ValueError(f"Two checks use the id '{slug}'.")
         if len(question) < 10 or not question.endswith("?"):
             raise ValueError(f"Check '{slug}' needs a question a website can answer, ending with '?'.")
+        if len(question) > MAX_QUESTION:
+            raise ValueError(f"Check '{slug}' has a question over {MAX_QUESTION} characters. Keep it shorter: "
+                             "Sellbird shows at most 300 characters of reason for a held email.")
         if role not in ROLES:
             raise ValueError(f"Check '{slug}' must have role must or nice.")
         if source not in SOURCES:
             raise ValueError(f"Check '{slug}' must have source offer or pattern.")
         item = {"slug": slug, "question": question, "role": role, "source": source}
         if source == "pattern":
-            item["pattern"] = dict(check.get("pattern") or {})  # the pattern's counts, shown beside the check
+            pattern = check.get("pattern")
+            if not isinstance(pattern, dict) or not pattern.get("dimension") or not pattern.get("value"):
+                raise ValueError(f"Check '{slug}' comes from a pattern, so give its pattern's dimension and value.")
+            item["pattern"] = dict(pattern)  # the pattern's counts, shown beside the check
         seen.add(slug)
         out.append(item)
     if not any(c["role"] == "must" for c in out):
@@ -195,7 +205,45 @@ def recheck_pending(con, account_id: int) -> bool:
     return not done or asked[0] > done
 
 
+def carry_readings(con, old_id: int, new_id: int) -> int:
+    """After a check is dropped or eased, each company's last reading still answers every check left.
+
+    Logs a new reading for the new set; the answers themselves are stored per check, not per set.
+    A company waiting for a recheck is left waiting. Does not commit.
+    """
+    latest: dict[str, dict] = {}
+    for row in con.execute(
+        "SELECT payload FROM event WHERE type='lead_checked' AND json_extract(payload, '$.check_set')=? ORDER BY id", (old_id,)
+    ):
+        reading = json.loads(row["payload"])
+        latest[reading["target"]] = reading
+    carried = 0
+    for target, reading in latest.items():
+        if recheck_pending(con, int(target.split(":")[1])):
+            continue
+        extra = {"domain": reading["domain"]} if "domain" in reading else {}  # older readings have no domain
+        log(con, "lead_checked", "hunter", target=target, check_set=new_id, carried_from=old_id, **extra)
+        carried += 1
+    return carried
+
+
 # --- answers -------------------------------------------------------------------------
+
+def _url_key(url: str) -> str:
+    return str(url).split("#")[0].rstrip("/")
+
+
+def on_site(url: str, domain: str) -> bool:
+    """True when a page is on this website: the domain or one of its subdomains. Any page counts when there is no domain."""
+    if not domain:
+        return True
+    host = ingest.norm_domain(url)
+    return host == domain or host.endswith("." + domain)
+
+
+def _answer(got: dict | None, slug: str) -> str:
+    return ((got or {}).get(slug) or {}).get("answer") or "unclear"
+
 
 def record_answers(con, account_id: int, answers: list[dict], actor: str) -> dict[str, dict]:
     """Store one full reading of a company against the active check set, and commit.
@@ -208,7 +256,7 @@ def record_answers(con, account_id: int, answers: list[dict], actor: str) -> dic
         raise ValueError("There are no checks yet. Save a check set first.")
     if not con.execute("SELECT 1 FROM object WHERE id=? AND type='account'", (account_id,)).fetchone():
         raise ValueError(f"No company has id {account_id}.")
-    by_url = {p["url"]: p for p in pages(con, account_id)}
+    by_url = {_url_key(p["url"]): p for p in pages(con, account_id)}
     given = {str(a.get("slug")): a for a in answers if isinstance(a, dict)}
     slugs = [c["slug"] for c in current["checks"]]
     facts.clear_checks(con, account_id, slugs)
@@ -221,7 +269,7 @@ def record_answers(con, account_id: int, answers: list[dict], actor: str) -> dic
             reason = "no usable answer"
         elif answer == "unclear":
             reason = " ".join(str(item.get("reason") or "not enough on the website").split())[:200]
-        elif url not in by_url or facts.record_check(con, account_id, slug, answer, quote, by_url[url]["page_id"], actor):
+        elif _url_key(url) not in by_url or facts.record_check(con, account_id, slug, answer, quote, by_url[_url_key(url)]["page_id"], actor):
             reason = "quote not found on page"
         else:
             reason = None
@@ -256,14 +304,16 @@ def answers(con, account_id: int, current: dict) -> dict[str, dict] | None:
     reading = json.loads(checked["payload"])
     if "domain" in reading and reading["domain"] != _domain(con, account_id):  # older readings have no domain, and count
         return None
+    domain = ingest.norm_domain(_domain(con, account_id))
     out = {}
     for check in current["checks"]:
-        fact = con.execute(
+        facts_found = con.execute(
             "SELECT f.value, f.quote, s.source_id url FROM fact f JOIN source_record s ON s.id=f.source_record_id"
             " WHERE f.object_id=? AND f.predicate=? AND f.status != 'rejected'"
-            " ORDER BY f.status = 'confirmed' DESC, f.id DESC LIMIT 1",
+            " ORDER BY f.status = 'confirmed' DESC, f.id DESC",
             (account_id, f"check:{check['slug']}"),
-        ).fetchone()
+        )
+        fact = next((f for f in facts_found if on_site(f["url"], domain)), None)
         if fact:
             out[check["slug"]] = {"answer": fact["value"], "quote": fact["quote"], "url": fact["url"]}
             continue
@@ -279,7 +329,7 @@ def answers(con, account_id: int, current: dict) -> dict[str, dict] | None:
 def fit(current: dict | None, got: dict | None) -> str:
     if not current or got is None:
         return "not checked"
-    must = [got[c["slug"]]["answer"] for c in current["checks"] if c["role"] == "must"]
+    must = [_answer(got, c["slug"]) for c in current["checks"] if c["role"] == "must"]
     if "no" in must:
         return "does not fit"
     return "fits" if all(a == "yes" for a in must) else "unclear"
@@ -307,7 +357,11 @@ def set_checking_status(con, state: str, reason: str = "") -> None:
 
 # --- the gate and the ranking --------------------------------------------------------
 
-QUOTE_SHOWN = 120
+QUOTE_SHOWN = 100
+
+
+def _short(reason: str) -> str:
+    return reason if len(reason) <= SELLBIRD_REASON else reason[: SELLBIRD_REASON - 1] + "…"
 
 
 def showing_sample(con) -> bool:
@@ -349,11 +403,11 @@ def gate(con, company_id: str) -> tuple[str, str]:
         return "hold", "Waiting to be checked"
     musts = [c for c in current["checks"] if c["role"] == "must"]
     if verdict == "does not fit":
-        check = next(c for c in musts if got[c["slug"]]["answer"] == "no")
+        check = next(c for c in musts if _answer(got, c["slug"]) == "no")
         quote = got[check["slug"]]["quote"][:QUOTE_SHOWN]
-        return "hold", f"Doesn't fit: {check['question']} The site says: \"{quote}\""
-    check = next(c for c in musts if got[c["slug"]]["answer"] == "unclear")
-    return "hold", f"Couldn't confirm: {check['question']}"
+        return "hold", _short(f"Doesn't fit: {check['question']} The site says: \"{quote}\"")
+    check = next(c for c in musts if _answer(got, c["slug"]) == "unclear")
+    return "hold", _short(f"Couldn't confirm: {check['question']}")
 
 
 def matched_patterns(props: dict, wins: list[dict]) -> list[str]:
@@ -544,6 +598,7 @@ def lead_detail(con, account_id: int) -> dict:
         raise ValueError(f"No company from Sellbird has id {account_id}.")
     current = active_set(con)
     got = answers(con, account_id, current) if current else None
+    domain = ingest.norm_domain(lead["domain"])
     people = [replied for account, replied in _emailed(con) if account == account_id]
     history = [
         {"ts": r["ts"], "actor": r["actor"], "type": r["type"], **json.loads(r["payload"])}
@@ -558,7 +613,7 @@ def lead_detail(con, account_id: int) -> dict:
         "checks": [{**c, **((got or {}).get(c["slug"]) or {"answer": "not checked"})} for c in (current or {}).get("checks", [])],
         "pages": [{"url": p["url"], "fetched_at": p["fetched_at"], "text": p["text"][:PAGE_TEXT_SHOWN],
                    "text_cut_at": PAGE_TEXT_SHOWN if len(p["text"]) > PAGE_TEXT_SHOWN else None}
-                  for p in pages(con, account_id)],
+                  for p in pages(con, account_id) if on_site(p["url"], domain)],
         "emailed": len(people), "replied": sum(people),
         "history": [h for h in history if h["type"] == "action" and h.get("actor") != "hunter" or h["type"] == "lead_checked"],
     }

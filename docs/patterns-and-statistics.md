@@ -118,7 +118,7 @@ A result also lists what Hunter did not test.
 |---|---|
 | `insufficient` | Values with fewer than five decided deals. The 40 largest are listed |
 | `one_sided` | A field recorded for only one outcome, such as a lost reason, when at least three deals have it. It is tallied, not compared, because there is no other side |
-| `skipped` | A dimension with more than 30 distinct values, such as a free-text field |
+| `skipped` | A dimension not compared, with its reason: more than 30 distinct values, such as a free-text field, or a column that restates whether the deal was won or lost, such as "Closed Reason" |
 
 A value that every known deal has is not tested either, because there is nothing to compare
 it with.

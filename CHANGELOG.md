@@ -23,9 +23,21 @@ still change behaviour.
 - Issue forms, a pull request template, a tests workflow for Linux and macOS on Python 3.11
   and 3.12, Dependabot settings and a code owners file.
 - The Hunter wordmark and mark as SVG files in `docs/brand/`.
+- Trial tools for a real-data run: `scripts/trial.py` writes a local review sheet and
+  rechecks quotes, and each heartbeat logs how long it took. The plan is in
+  `docs/trial-2026-12.md`.
+- A test that keeps the version number the same in every place it is written, and the server
+  now reports its version.
+- `docs/known-issues.md`, the problems that are known and not fixed.
 
 ### Fixed
 
+- Reading a company's website stays on its own domain and its subdomains. A link or redirect to
+  the parent of a subdomain company's domain is no longer followed.
+- A company still running at the end of a heartbeat is held as unclear only if it was the first
+  one started; a later one gets no reading and is first in line next heartbeat.
+- The accept-suggestion preview says that companies held only by the check may now get cold email.
+- The `hunter_preview_action` description lists the fields of a check.
 - A page read again with the same text counts as read today, so a recheck or new checks after
   30 days no longer leaves every check unclear. Claude is never asked about a site with no text.
 - Cold email goes only to a company whose own website Hunter checked. A company merged with
@@ -43,6 +55,43 @@ still change behaviour.
 - Previews say that a released lead keeps getting cold email.
 - The docs say that Sellbird's autopilot sends without asking, and that Sellbird records
   usage when the connector asks Claude.
+- A company that takes too long to check no longer stalls checking. At 100 seconds it is
+  recorded as unclear and the next heartbeat moves on. A stuck company or an error in one
+  company affects that company only, and a paused status clears when checking runs again.
+- A website that cannot be read says why: it could not be reached, it redirects too many
+  times, it answered with an error status, or it is not a web page or is over 2 MB. One page
+  that cannot be read no longer spoils the others.
+- Hunter reads the pages most likely to answer a check first (booking, contact, team, hours,
+  services), skips privacy, login and similar pages, and matches link words whole, so a useful
+  page is not dropped for containing "terms" inside a longer word.
+- Check answers survive a trailing slash in a page address. A check question over 150
+  characters is refused with a reason, because Sellbird shows at most 300 characters of a
+  held email's reason, and that reason is cut to fit. Pages from outside the company's own
+  website are not used as evidence.
+- Each lead's rank is worked out once per call, and a malformed row reference is refused with
+  a sentence saying what is wrong.
+- Accepting a suggestion to drop a check or make it a nice-to-have keeps each company's last
+  reading, so no company waits because of the change.
+- Import reads CSV files in subfolders, files separated by semicolons, numbers written
+  12.000,50 or 12,000.50, and dates with a timezone. "1.500" and "1,500" are read as fifteen
+  hundred.
+- In a CRM export's stage column, `closedwon` and `closed won` count as won. In Sellbird, a lead
+  with the stage `closed` counts as contacted.
+- The Sellbird brief's preview id covers both the text and the knowledge file, so a file
+  edited between preview and apply is refused.
+- A conversation whose facts were all refused goes to the back of the queue, so reading does
+  not stall on it.
+- A quote's length is checked after its spacing is tidied.
+- A column that restates whether a deal was won or lost, such as "Closed Reason", is listed
+  as skipped, and matched by whole word. The report's count columns are headed Lost, Won and
+  Open, and its text says how many quotes came from conversations with no deal.
+- "Rows skipped on import" counts only the latest import for each source and kind, not every
+  import ever run. Every CSV file has the source "csv", so with two deal exports only the
+  later file's skipped rows are counted.
+- The send rule runs off Sellbird's event loop, so a slow lookup does not hold up other
+  work. An action preview past its 30 minutes is marked expired and says so. A heartbeat
+  that changed nothing adds no event to the log.
+- The `hunter-hunt` skill lists a check's fields and explains Sellbird's setup step.
 
 ### Changed
 

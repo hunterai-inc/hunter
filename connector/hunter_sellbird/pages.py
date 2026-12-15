@@ -24,7 +24,6 @@ PER_DOMAIN_GAP = 1.0
 MAX_ROBOTS_BYTES = 500_000
 MAX_REDIRECTS = 3
 REDIRECTS = (301, 302, 303, 307, 308)
-LIKELY = re.compile(r"contact|book|appointment|schedul|about|team|hours|service|pricing|price", re.I)
 
 
 class Unreadable(Exception):
@@ -39,19 +38,36 @@ def text_of(html: str) -> str:
     return "\n".join(line for line in lines if line)[:MAX_TEXT]
 
 
-def likely_links(html: str, base: str) -> list[str]:
-    """Links on the same host whose words or path suggest booking, contact, team, hours, services or prices."""
-    host, home = urlparse(base).hostname, base.rstrip("/")
-    seen, out = set(), []
+# Pages most likely to answer the checks, best first. A link matches the first group its words or path fit.
+PRIORITY = [re.compile(p, re.I) for p in (
+    r"\b(book|appointment|schedul|reserv)", r"\b(contact)", r"\b(team|staff|about|doctor|dentist|people)",
+    r"\b(hours|location|visit)", r"\b(service|pricing|price|fees|menu)")]
+NOT_USEFUL = re.compile(r"\b(privacy|terms|cookies?|login|log-?in|sign-?in|sign-?up|my-?account|cart|checkout|careers|jobs)\b", re.I)
+
+
+def on_site(host: str, domain: str) -> bool:
+    """True when a host is the company's domain or one of its subdomains (www counts as one). Never a parent."""
+    host, domain = host.lower(), domain.lower()
+    return bool(host) and bool(domain) and (host == domain or host.endswith("." + domain))
+
+
+def likely_links(html: str, base: str, domain: str) -> list[str]:
+    """Links on the company's site whose words or path suggest booking, contact, team, hours, services or prices, best first."""
+    seen, scored = set(), []
     for anchor in BeautifulSoup(html, "html.parser").find_all("a", href=True):
         url = urljoin(base, anchor["href"]).split("#")[0]
         parsed = urlparse(url)
-        if parsed.scheme not in ("http", "https") or parsed.hostname != host or url in seen or url.rstrip("/") == home:
+        if parsed.scheme not in ("http", "https") or not on_site(parsed.hostname or "", domain) \
+                or parsed.path in ("", "/") or url in seen:
             continue
         seen.add(url)
-        if LIKELY.search(anchor.get_text(" ")) or LIKELY.search(parsed.path):
-            out.append(url)
-    return out[: MAX_PAGES - 1]
+        words = f"{anchor.get_text(' ')} {parsed.path}"
+        if NOT_USEFUL.search(words):
+            continue
+        rank = next((i for i, pattern in enumerate(PRIORITY) if pattern.search(words)), None)
+        if rank is not None:
+            scored.append((rank, len(scored), url))
+    return [url for _, _, url in sorted(scored)][: MAX_PAGES - 1]
 
 
 class _Skip(Exception):
@@ -67,7 +83,7 @@ class _Reply:
 
 
 class _Reader:
-    """One read_site call: spaces every request, checks robots.txt per host, stays within the site's family of hosts."""
+    """One read_site call: spaces every request, checks robots.txt per host, stays on the company's domain and its subdomains."""
 
     def __init__(self, domain, client, sleep):
         self.domain, self.client, self.sleep = domain.lower(), client, sleep
@@ -76,9 +92,7 @@ class _Reader:
 
     def in_family(self, url: str) -> bool:
         parsed = urlparse(url)
-        host = (parsed.hostname or "").lower()
-        return parsed.scheme in ("http", "https") and bool(host) and (
-            host == self.domain or host.endswith("." + self.domain) or self.domain.endswith("." + host))
+        return parsed.scheme in ("http", "https") and on_site(parsed.hostname or "", self.domain)
 
     async def send(self, url: str, limit: int, html_only: bool) -> _Reply | None:
         """One request, spaced from the last, under an overall deadline. None when it fails, or is too big."""
@@ -102,7 +116,8 @@ class _Reader:
             return None
 
     async def follow(self, url: str, limit: int, html_only: bool, check: bool) -> _Reply | None:
-        """GET with redirects followed by hand: only within the site's family, each target checked against robots.txt."""
+        """GET with redirects followed by hand: only on the company's domain or its subdomains, each target checked against robots.txt."""
+        reply = None
         for _ in range(MAX_REDIRECTS + 1):
             if check and not (await self.robots(url)).can_fetch(USER_AGENT, url):
                 raise _Skip("its robots.txt asks robots not to read it")
@@ -112,7 +127,7 @@ class _Reader:
             url = urljoin(url, reply.location)
             if not self.in_family(url):
                 raise _Skip("the website sends visitors to another site")
-        return None
+        return reply
 
     async def robots(self, url: str) -> RobotFileParser:
         parsed = urlparse(url)
@@ -129,11 +144,17 @@ class _Reader:
             self.rules[origin] = parser
         return self.rules[origin]
 
-    async def page(self, url: str) -> tuple[str, str] | None:
-        """(final url, html), or None when the answer is not a web page under the size cap. Raises _Skip."""
+    async def page(self, url: str) -> tuple[str, str]:
+        """(final url, html). Raises _Skip with the reason when the answer is not a readable web page."""
         reply = await self.follow(url, MAX_BYTES, True, check=True)
-        if reply is None or reply.status != 200 or reply.body is None:
-            return None
+        if reply is None:
+            raise _Skip("the website could not be reached")
+        if reply.status in REDIRECTS and reply.location:
+            raise _Skip("the website redirects too many times")
+        if reply.status != 200:
+            raise _Skip(f"the website answered with status {reply.status}")
+        if reply.body is None:
+            raise _Skip("the page is not a web page, or is larger than 2 MB")
         return reply.url, reply.body
 
 
@@ -141,20 +162,16 @@ async def read_site(domain: str, client: httpx.AsyncClient, sleep=asyncio.sleep)
     """Up to six pages of one site as [{url, text}]. Raises Unreadable when not even the home page can be read."""
     reader = _Reader(domain, client, sleep)
     try:
-        home = await reader.page(f"https://{domain}/")
+        final, html = await reader.page(f"https://{domain}/")
     except _Skip as skip:
         raise Unreadable(skip.why) from None
-    if home is None:
-        raise Unreadable("the website did not answer with a web page")
-    final, html = home
     found = [{"url": final, "text": text_of(html)}]
-    for url in likely_links(html, final):
+    for url in likely_links(html, final, reader.domain):
         try:
-            page = await reader.page(url)
-        except _Skip:
+            page_url, page_html = await reader.page(url)
+        except (_Skip, Unreadable):  # one page we may not or cannot read does not spoil the rest
             continue
-        if page:
-            found.append({"url": page[0], "text": text_of(page[1])})
+        found.append({"url": page_url, "text": text_of(page_html)})
     if sum(len(p["text"]) for p in found) < MIN_TEXT:
         raise Unreadable("it shows almost no text without JavaScript")
     return found

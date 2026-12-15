@@ -126,12 +126,14 @@ empty and Hunter says so. Nothing is written.
 ### Preview, approve, apply
 
 1. **Preview.** Hunter returns the exact text, the file it would change, whether it would
-   replace an earlier section, and a preview id worked out from the text. Nothing changes.
+   replace an earlier section, and a preview id worked out from the text and from Sellbird's
+   knowledge file as it is now. Nothing changes.
 2. **You read it.** Claude is told to show you the whole text and to tell you that the buyer
    quotes in it will be sent to the model provider Sellbird uses.
 3. **Apply.** Only on a clear yes. Claude sends the preview id back. Hunter builds the text
    again and writes it only if the id still matches, so the text written is the text you
-   saw. If the data changed in between, Hunter refuses and asks for a new preview.
+   saw. The id covers both the text and the knowledge file as it was when previewed. If
+   either changed in between, Hunter refuses and asks for a new preview.
 
 When it applies, Hunter:
 
@@ -175,8 +177,11 @@ With Hunter's connector installed, Sellbird runs Hunter inside it.
 4. **Replies are counted against the checks.** Hunter compares reply rates and suggests changes,
    which you accept or decline.
 
-Saving new checks pauses cold email until every company has been checked again. A lead you
-released keeps getting cold email. Replies to people who wrote back are never held.
+Saving new checks pauses cold email until every company has been checked again. Accepting a
+suggestion to drop a check or make it a nice-to-have keeps each company's last reading, so no
+company waits because of the change. A company already waiting for a recheck, or never
+checked, still waits. A lead you released keeps getting cold email. Replies to people who
+wrote back are never held.
 
 A company's email goes only when Hunter checked that company's own website. These always wait:
 
@@ -205,16 +210,21 @@ Hunter itself never sends anything and never writes to a CRM. Sellbird sends the
 - Hunter obeys robots.txt for every site it reads, including a site a redirect leads to. If
   robots.txt cannot be loaded (a server error, a network error or a timeout), the site is not
   read. If it is missing (a 4xx answer), there are no rules.
-- Hunter follows redirects itself, at most three, and only within the same site: the domain,
-  its subdomains or its parent. A home page that sends visitors to another site is not read.
+- Hunter follows redirects itself, at most three, and only within the company's site: its
+  domain or its subdomains, never its parent. A home page that sends visitors to another site is not read.
 - The request names Hunter and its repository, never you.
 
 ### How a heartbeat goes
 
 - Up to five new companies a heartbeat. New companies stop starting after 40 seconds, and the
   whole step stops at 100 seconds.
+- Only the first company of a heartbeat gets the full 100 seconds. If it is still running at
+  100 seconds it is recorded as unclear, with the reason "Hunter could not finish checking this
+  company in time", and waits for your recheck. A later company that is still running at 100
+  seconds gets no reading and is first in line on the next heartbeat.
 - If one company goes wrong, its answers are recorded as unclear: "Hunter could not check this
-  company (<error type>)". It waits for your recheck, and the others are still checked.
+  company (<error type>)". It waits for your recheck, and the others are still checked. An
+  error inside one company's check, including a timeout inside it, affects that company only.
 - If Hunter cannot bring Sellbird's results in, it logs that and goes on with what it already
   has.
 - If Claude does not reply, checking pauses and says so in `hunter_leads`.

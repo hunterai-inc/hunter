@@ -95,6 +95,10 @@ def parse_date(value) -> str | None:
     text = str(value).strip()
     if text.isdigit() and len(text) >= 12:  # HubSpot sends milliseconds since 1970
         return datetime.fromtimestamp(int(text) / 1000, timezone.utc).strftime("%Y-%m-%d")
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).strftime("%Y-%m-%d")  # the date as written
+    except ValueError:
+        pass
     text = text.replace("Z", "").split(".")[0]
     for fmt in DATE_FORMATS:
         try:
@@ -105,9 +109,22 @@ def parse_date(value) -> str | None:
 
 
 def parse_number(value) -> float | None:
-    cleaned = re.sub(r"[^0-9.\-]", "", str(value or ""))
+    """A number written either way: 12,000.50 or 12.000,50. With one kind of separator, once, one or two digits after
+    it are a decimal; exactly three are thousands (unless the whole part is 0). Several of the same mean thousands."""
+    text = re.sub(r"[^0-9.,\-]", "", str(value or ""))
+    if "," in text and "." in text:
+        decimal = "," if text.rfind(",") > text.rfind(".") else "."
+        text = text.replace("." if decimal == "," else ",", "").replace(",", ".")
+    elif "," in text:
+        whole, _, tail = text.rpartition(",")
+        decimal = text.count(",") == 1 and (len(tail) in (1, 2) or (len(tail) == 3 and whole in ("0", "-0")))
+        text = text.replace(",", ".") if decimal else text.replace(",", "")
+    elif "." in text:
+        whole, _, tail = text.rpartition(".")
+        if text.count(".") > 1 or (len(tail) == 3 and whole not in ("0", "-0")):
+            text = text.replace(".", "")  # a dot before exactly three digits is a thousands separator
     try:
-        return float(cleaned) if cleaned not in ("", "-", ".") else None
+        return float(text) if text not in ("", "-", ".") else None
     except ValueError:
         return None
 
@@ -123,7 +140,7 @@ def outcome_of(row: dict) -> str:
     if closed == "true":
         return "lost"
     stage = str(row.get("stage", "")).lower()
-    if "won" in stage:
+    if re.search(r"(?<![a-z])(?:closed)?won\b(?!['’]t)", stage):
         return "won"
     if "lost" in stage:
         return "lost"
@@ -386,10 +403,21 @@ def map_row(kind: str, raw: dict) -> dict:
     return out
 
 
+def csv_dialect(path: Path):
+    """The separator an export uses: comma, semicolon or tab."""
+    with path.open(newline="", encoding="utf-8-sig", errors="replace") as handle:
+        sample = handle.read(8192)
+    try:
+        delimiter = csv.Sniffer().sniff(sample, delimiters=",;\t").delimiter
+    except csv.Error:
+        return csv.excel
+    return type("Sniffed", (csv.excel,), {"delimiter": delimiter})  # only the separator; quoting stays standard
+
+
 def import_csv(con, path: str | Path, kind: str | None = None, source: str | None = None) -> dict:
     path = Path(path)
     with path.open(newline="", encoding="utf-8-sig", errors="replace") as handle:
-        reader = csv.DictReader(handle)
+        reader = csv.DictReader(handle, dialect=csv_dialect(path))
         kind = kind or detect_kind(reader.fieldnames or [])
         if kind not in SYNONYMS:
             raise ValueError(
@@ -483,9 +511,9 @@ def import_path(con, path: str | Path, kind: str | None = None) -> dict:
             raise ValueError("Give a .csv export, or a folder holding exports and conversation files.")
         return {"imported": [import_csv(con, path, kind)], "not_imported": [], "conversations": None}
     found, not_imported = [], []
-    for file in sorted(path.glob("*.csv")):
+    for file in sorted(p for p in path.rglob("*.csv") if not any(part.startswith(".") for part in p.relative_to(path).parts)):
         with file.open(newline="", encoding="utf-8-sig", errors="replace") as handle:
-            detected = detect_kind(next(csv.reader(handle), []))
+            detected = detect_kind(next(csv.reader(handle, csv_dialect(file)), []))
         if detected:
             found.append((KIND_ORDER[detected], file, detected))
         else:

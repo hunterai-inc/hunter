@@ -1,5 +1,5 @@
 import pytest
-from conftest import COMPLEX
+from conftest import COMPLEX, write_csv
 
 from hunter import analyze, facts, ingest
 
@@ -139,3 +139,22 @@ def test_patterns_for_another_goal_and_an_unknown_goal(outreach):
     assert analyze.describe(alpha, result["positive"]) == "alpha (segment): 18 of 20 replied (90%), against 2 of 20 elsewhere (10%)."
     with pytest.raises(ValueError, match="not a goal"):
         analyze.patterns(outreach, goal="happy")
+
+
+def test_a_column_that_restates_the_outcome_is_not_a_pattern(con, tmp_path):
+    rows = [{"Deal Name": f"D{i}", "Deal Stage": "Closed Won" if i % 2 else "Closed Lost",
+             "Closed Reason": "Good fit" if i % 2 else "Chose a rival"} for i in range(20)]
+    ingest.import_csv(con, write_csv(tmp_path / "deals.csv", rows))
+    found = analyze.patterns(con, goal="won")
+    assert "closed_reason" not in {p["dimension"] for p in found["patterns"]}
+
+
+def test_a_column_that_restates_the_outcome_is_named_as_skipped_and_others_stay(con, tmp_path):
+    rows = [{"Deal Name": f"D{i}", "Deal Stage": "Closed Won" if i % 2 else "Closed Lost",
+             "Closed Reason": "Good fit" if i % 2 else "Chose a rival",
+             "Funding Stage": "seed" if i % 4 < 2 else "series a",
+             "Reason for evaluating": "cost" if i % 3 else "speed"} for i in range(40)]
+    ingest.import_csv(con, write_csv(tmp_path / "deals.csv", rows))
+    found = analyze.patterns(con, goal="won")
+    assert {"dimension": "closed_reason", "reason": "it restates whether the deal was won or lost"} in found["skipped"]
+    assert not {"funding_stage", "reason_for_evaluating"} & {s["dimension"] for s in found["skipped"]}

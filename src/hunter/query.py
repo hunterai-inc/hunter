@@ -32,12 +32,16 @@ def status(con) -> dict:
     events = [(r["type"], json.loads(r["payload"])) for r in con.execute(
         "SELECT type, payload FROM event WHERE type IN ('possible_duplicate', 'import') ORDER BY id"
     )]
+    skipped = {}
+    for kind, payload in events:
+        if kind == "import":
+            skipped[(payload.get("source"), payload.get("kind"))] = payload.get("skipped_no_identity", 0)
     gaps = {
         "conversations_not_read": len(facts.unread(con)),
         "conversations_not_linked": unlinked,
         "deals_without_account": no_account,
         "possible_duplicate_accounts": [payload for kind, payload in events if kind == "possible_duplicate"],
-        "rows_skipped_on_import": sum(payload.get("skipped_no_identity", 0) for kind, payload in events if kind == "import"),
+        "rows_skipped_on_import": sum(skipped.values()),
     }
     return {
         "workspace": str(store.workspace_dir()),
@@ -151,6 +155,8 @@ def _lead_rows(con, filters: dict) -> list[dict]:
         found = [r for r in found if (r["state"] == "released") == (filters["released"] == "yes")]
     if "check" in filters:
         current = checks.active_set(con)
+        if filters["check"] not in {c["slug"] for c in (current or {}).get("checks", [])}:
+            raise ValueError(f"'{filters['check']}' is not one of the current checks.")
         found = [r for r in found if current and (
             ((checks.answers(con, r["account_id"], current) or {}).get(filters["check"]) or {}).get("answer") == filters.get("answer"))]
     return found
@@ -185,14 +191,25 @@ def _parse(reference: str) -> tuple[str, dict]:
     for key in parsed:
         if key not in ROW_FILTERS:
             raise ValueError(f"'{key}' is not a filter. Use one of: {', '.join(sorted(ROW_FILTERS))}.")
+    if "fit" in parsed and parsed["fit"] not in checks.FITS:
+        raise ValueError(f"'{parsed['fit']}' is not a fit. Use one of: {', '.join(checks.FITS)}.")
+    if "released" in parsed and parsed["released"] not in ("yes", "no"):
+        raise ValueError("released is yes or no.")
+    if ("check" in parsed) != ("answer" in parsed):
+        raise ValueError("Give check and answer together.")
+    if "answer" in parsed and parsed["answer"] not in checks.ANSWERS:
+        raise ValueError(f"'{parsed['answer']}' is not an answer. Use one of: {', '.join(checks.ANSWERS)}.")
     return name, parsed
 
 
+def counted(name: str, value: int, **filters) -> dict:
+    """A metric whose count is already known, with the reference that opens its rows."""
+    return {"value": value, "shown": str(value), "label": METRICS[name][0], "rows": checks.ref(name, **filters)}
+
+
 def metric(con, name: str, **filters) -> dict:
-    reference = checks.ref(name, **filters)
-    _, parsed = _parse(reference)
-    n = len(METRICS[name][1](con, parsed))
-    return {"value": n, "shown": str(n), "label": METRICS[name][0], "rows": reference}
+    _, parsed = _parse(checks.ref(name, **filters))
+    return counted(name, len(METRICS[name][1](con, parsed)), **filters)
 
 
 def rate(con, numerator: str, denominator: str, **filters) -> dict:

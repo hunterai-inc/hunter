@@ -314,7 +314,7 @@ The full list, including what has never been tried: [Roadmap](docs/roadmap.md).
 | [Tools](docs/tools.md) | All twenty-one tools, with parameters and return values |
 | [Privacy and data](docs/privacy-and-data.md) | Where files live, what Hunter reads and writes, and what leaves your computer |
 | [Benchmark](docs/benchmark.md) | How the pattern finder is graded, the measured results, and what they do not show |
-| [Troubleshooting](docs/troubleshooting.md) · [Roadmap](docs/roadmap.md) | Fixing common problems, and what is built, untried and not built |
+| [Troubleshooting](docs/troubleshooting.md) · [Known issues](docs/known-issues.md) · [Roadmap](docs/roadmap.md) | Fixing common problems, what is known to be wrong, and what is built, untried and not built |
 | [How Hunter differs](docs/competition.md) · [What Hunter reuses](docs/open-source-reuse.md) | Other products as their public sites described them, and credits |
 | [Design](docs/superpowers/specs/2026-12-13-hunter-v1-design.md) | The version 1 design document |
 

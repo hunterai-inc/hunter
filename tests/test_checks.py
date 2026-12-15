@@ -1,7 +1,7 @@
 import pytest
-from conftest import BOOKING, CHECKS, TEAM
+from conftest import BOOKING, CHECKS, TEAM, save_page
 
-from hunter import checks, store
+from hunter import checks, ingest, store
 
 BOOKING_URL, TEAM_URL = "https://lakeview.example/booking", "https://lakeview.example/team"
 PHONE = {"slug": "phone_only_booking", "answer": "yes", "quote": "We take appointments by phone only.", "url": BOOKING_URL}
@@ -146,3 +146,61 @@ def test_reading_an_expired_page_again_brings_its_text_back(con, lead):
     checks.expire_pages(con, days=90)
     checks.save_page(con, lead, BOOKING_URL, BOOKING)
     assert checks.pages(con, lead)[0]["text"] == BOOKING
+
+
+def test_an_answer_whose_url_differs_only_by_a_trailing_slash_counts(con, lead):
+    checks.save_set(con, CHECKS, "offer", "t")
+    con.commit()
+    save_page(con, lead, "https://lakeview.example/", BOOKING + " " + TEAM)
+    got = checks.record_answers(con, lead, [{"slug": "phone_only_booking", "answer": "yes",
+                                            "quote": "We take appointments by phone only.", "url": "https://lakeview.example"}], "t")
+    assert got["phone_only_booking"]["answer"] == "yes"
+
+
+def test_a_question_over_150_characters_is_refused():
+    long = [{**CHECKS[0], "question": "Is " + "very " * 40 + "true?"}, *CHECKS[1:]]
+    with pytest.raises(ValueError, match="150"):
+        checks.validate(long)
+
+
+def test_every_hold_reason_fits_in_sellbird_s_300_characters(con, lead):
+    question = "Is " + "a" * 146 + "?"
+    quote = "We do not take bookings by phone, only online. " * 3
+    checks.save_set(con, [{"slug": "long_one", "question": question, "role": "must"}, *CHECKS[1:]], "offer", "t")
+    save_page(con, lead, "https://lakeview.example/", quote)
+    checks.record_answers(con, lead, [{"slug": "long_one", "answer": "no", "quote": quote.strip(),
+                                      "url": "https://lakeview.example/"}], "t")
+    verdict, reason = checks.gate(con, "c1")
+    assert verdict == "hold" and reason.startswith("Doesn't fit:") and len(reason) <= checks.SELLBIRD_REASON
+
+
+@pytest.mark.parametrize("bad", [[1, 2, 3], "abc", None])
+def test_a_malformed_check_set_is_a_sentence_not_a_crash(bad):
+    with pytest.raises(ValueError):
+        checks.validate(bad)
+
+
+def test_fit_treats_a_missing_answer_as_unclear():
+    assert checks.fit({"checks": CHECKS}, {"phone_only_booking": {"answer": "yes"}}) == "unclear"
+
+
+def test_a_pattern_check_must_name_its_pattern():
+    with pytest.raises(ValueError, match="dimension and value"):
+        checks.validate([{**CHECKS[0], "source": "pattern", "pattern": {"won": 5, "n": 9}}, *CHECKS[1:]])
+
+
+def test_answers_and_pages_come_from_the_company_s_current_website_only(con, lead):
+    checks.save_set(con, CHECKS, "offer", "t")
+    con.commit()
+    save_page(con, lead, "https://lakeview.example/", BOOKING + " " + TEAM)
+    checks.record_answers(con, lead, [{"slug": "phone_only_booking", "answer": "yes",
+                                      "quote": "We take appointments by phone only.", "url": "https://lakeview.example/"}], "t")
+    con.execute("UPDATE fact SET status='confirmed'")
+    ingest.import_rows(con, "account", [{"_id": "c1", "name": "Lakeview Dental", "domain": "lakeview-dental.example"}], "sellbird")
+    save_page(con, lead, "https://lakeview-dental.example/", "Book online any time with our online booking. " + TEAM)
+    checks.record_answers(con, lead, [{"slug": "phone_only_booking", "answer": "no",
+                                      "quote": "Book online any time with our online booking.",
+                                      "url": "https://lakeview-dental.example/"}], "t")
+    got = checks.answers(con, lead, checks.active_set(con))
+    assert got["phone_only_booking"]["answer"] == "no"
+    assert [p["url"] for p in checks.lead_detail(con, lead)["pages"]] == ["https://lakeview-dental.example/"]

@@ -1,7 +1,7 @@
 import pytest
-from conftest import COMPLEX
+from conftest import CHECKS, COMPLEX
 
-from hunter import facts, query
+from hunter import checks, facts, query
 
 
 def test_status_counts_objects_and_names_the_gaps(world):
@@ -53,3 +53,28 @@ def test_sql_reads_and_truncates(world):
 def test_sql_refuses_anything_but_one_select(world, statement):
     with pytest.raises(ValueError, match="Query refused"):
         query.sql(statement)
+
+
+@pytest.mark.parametrize("reference, words", [
+    ("leads?fit=maybe", "not a fit"),
+    ("leads?released=perhaps", "released"),
+    ("leads?check=phone_only_booking", "together"),
+    ("leads?answer=yes", "together"),
+    ("leads?check=phone_only_booking&answer=perhaps", "answer"),
+    ("leads?check=nope&answer=yes", "current checks"),
+])
+def test_a_malformed_row_reference_says_what_is_wrong(con, lead, reference, words):
+    checks.save_set(con, CHECKS, "offer", "t")
+    con.commit()
+    with pytest.raises(ValueError, match=words):
+        query.rows(con, reference)
+
+
+def test_rows_skipped_counts_only_the_latest_import_of_each_kind(con, tmp_path):
+    from conftest import DEALS, write_csv
+    from hunter import ingest
+
+    path = write_csv(tmp_path / "deals.csv", [*DEALS, {k: "" for k in DEALS[0]}])
+    ingest.import_csv(con, path)
+    ingest.import_csv(con, path)
+    assert query.status(con)["gaps"]["rows_skipped_on_import"] == 1

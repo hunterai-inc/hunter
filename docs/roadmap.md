@@ -60,12 +60,14 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 
 ## Known limits of what is built
 
+The smaller problems are in [Known issues](known-issues.md).
+
 - Hunter compares deals as if each were independent, and does not untangle fields that move
   together.
 - In Sellbird, a deal you mark lost for someone who never replied is not counted as a loss,
   because Sellbird also uses that stage for bounces and opt-outs.
 - Sellbird's table layout was checked against one version, 0.5.0.
-- A date with slashes is read month first.
+- A date with slashes is read month first, and "1.500" is read as fifteen hundred.
 - Hunter has no user accounts, no permissions and no encryption of its own.
 
 ## Not planned
