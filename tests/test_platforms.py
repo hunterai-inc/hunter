@@ -367,3 +367,91 @@ def test_one_person_in_two_campaigns_is_one_contact_with_two_deals_and_counted_o
     assert (out["people"], out["campaigns"], out["sent"], out["replied"]) == (1, 2, 2, 1)
     assert set(deals(con, "generic")) == {"generic:spring:a@aspen.example", "generic:winter:a@aspen.example"}
     assert con.execute("SELECT COUNT(*) FROM object WHERE type='contact'").fetchone()[0] == 1
+
+# --- stops, history and exports -----------------------------------------------------------
+
+
+def test_an_unsubscribe_goes_on_do_not_contact_once_however_often_it_is_imported(con, tmp_path):
+    first = platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    renamed = tmp_path / "again.csv"
+    renamed.write_bytes((FIXTURES / "instantly.csv").read_bytes())
+    again = platforms.import_outbound(con, renamed)
+    assert (first["do_not_contact_added"], again["do_not_contact_added"]) == (1, 0)
+    logged = [json.loads(r[0]) for r in con.execute("SELECT payload FROM event WHERE type='do_not_contact_added'")]
+    assert logged == [{"value": "eli@maple.example", "kind": "address", "source": "instantly", "reason": "opted_out"}]
+
+
+def test_blocked_holds_every_opt_out_and_bounce_with_its_tool(con):
+    platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    platforms.import_outbound(con, FIXTURES / "smartlead.csv")
+    assert platforms.blocked(con) == {
+        "eli@maple.example": {"reason": "opted_out", "source": "instantly"},
+        "fe@vale.example": {"reason": "opted_out", "source": "smartlead"},
+        "dev@cedar.example": {"reason": "bounced", "source": "instantly"},
+        "cy@sage.example": {"reason": "bounced", "source": "smartlead"},
+    }
+    assert platforms.why(platforms.blocked(con)["dev@cedar.example"]) == "bounced in Instantly's results"
+
+
+def test_an_unsubscribe_or_bounce_with_an_unreadable_status_still_stops_the_address(con, tmp_path):
+    path = write_csv(tmp_path / "odd.csv", [
+        {"email": "kim@kite.example", "campaign": "c", "status": "archived", "unsubscribed": "yes", "bounced": "no"},
+        {"email": "lee@lark.example", "campaign": "c", "status": "archived", "unsubscribed": "no", "bounced": "yes"}])
+    platforms.import_outbound(con, path, "generic")
+    assert set(platforms.blocked(con)) == {"kim@kite.example", "lee@lark.example"}
+
+
+def test_history_is_one_row_per_person_per_campaign_and_never_hunter_s_own_sends(con):
+    from hunter import ingest
+
+    ingest.import_rows(con, "deal", [{"_id": "p1", "name": "Someone", "replied": "yes", "contact_email": "x@y.example"}],
+                       "sellbird")
+    platforms.import_outbound(con, FIXTURES / "smartlead.csv")
+    rows = platforms.history(con)
+    assert {r["source"] for r in rows} == {"smartlead"} and len(rows) == 9
+    ana = next(r for r in rows if r["email"] == "ana@quill.example")
+    assert (ana["sent"], ana["replied"], ana["steps_sent"], ana["via_export"]) == (True, True, 2, None)
+
+
+def exported_on(con, ts, layout, leads):
+    """A campaign_exported event on a given day, as export_campaign logs one."""
+    payload = {"plan": 3, "version": 1, "layout": layout, "files": [], "preview_id": "1-x",
+               "leads": [{"email": email, "arm": arm} for email, arm in leads]}
+    con.execute("INSERT INTO event(ts, type, actor, payload) VALUES (?, 'campaign_exported', 'chat', ?)",
+                (ts, json.dumps(payload)))
+    con.commit()
+
+
+def test_results_after_an_export_are_linked_to_its_plan_and_arm(con):
+    exported_on(con, "2026-04-01T08:00:00Z", "smartlead", [("ana@quill.example", "arm-1"), ("ben@reed.example", "arm-2")])
+    platforms.import_outbound(con, FIXTURES / "smartlead.csv")
+    by = {r["email"]: r["via_export"] for r in platforms.history(con)}
+    assert by["ana@quill.example"] == {"tool": "smartlead", "plan": 3, "version": 1, "arm": "arm-1"}
+    assert by["ben@reed.example"] == {"tool": "smartlead", "plan": 3, "version": 1, "arm": "arm-2"}
+    assert by["di@teal.example"] is None
+
+
+def test_results_from_another_tool_or_sent_before_the_export_are_not_linked(con):
+    exported_on(con, "2026-04-01T08:00:00Z", "instantly", [("ana@quill.example", "arm-1")])
+    exported_on(con, "2026-05-01T08:00:00Z", "smartlead", [("ben@reed.example", "arm-2")])
+    platforms.import_outbound(con, FIXTURES / "smartlead.csv")
+    assert all(r["via_export"] is None for r in platforms.history(con))
+
+
+def test_contacted_lists_who_another_tool_emailed(con):
+    platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    got = platforms.contacted(con)
+    assert got["ben@northwind.example"] == [{"tool": "Instantly", "campaign": "Spring clinics",
+                                             "first_sent": "2026-03-02", "replied": True}]
+    assert "jo@birch.example" not in got
+
+
+def test_an_address_in_another_case_or_with_spaces_is_the_same_person(con, tmp_path):
+    from hunter import ingest
+
+    ingest.import_rows(con, "deal", [{"_id": "p1", "name": "Ben", "replied": "no", "contact_email": "ben@northwind.example"}],
+                       "sellbird")
+    path = write_csv(tmp_path / "x.csv", [{"email": "  Ben@NorthWind.example ", "campaign": "c", "status": "unsubscribed"}])
+    out = platforms.import_outbound(con, path, "generic")
+    assert out["also_emailed_by_hunter"] == 1 and "ben@northwind.example" in platforms.blocked(con)
+    assert con.execute("SELECT COUNT(*) FROM object WHERE type='contact'").fetchone()[0] == 1

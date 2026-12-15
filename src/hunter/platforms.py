@@ -448,6 +448,7 @@ def import_outbound(con, path: str | Path, layout: str | None = None) -> dict:
             rebuild(con, name, campaign, email)
         summary = [combine(reads) for reads in people.values()]
         reads = [row for _, row in merged.values()]
+        counts["do_not_contact_added"] = _stops(con, name, reads)
         counts.update(
             people=len({email for _, email in people}), campaigns=len({campaign for campaign, _ in people}),
             sent=sum(p["sent"] for p in summary), replied=sum(p["replied"] for p in summary),
@@ -457,7 +458,7 @@ def import_outbound(con, path: str | Path, layout: str | None = None) -> dict:
             not_sent=sum(not p["sent"] and not p["unreadable"] for p in summary),
             unreadable_rows=sum(r["unreadable"] for r in reads),
         )
-        if counts["new_or_changed"]:
+        if counts["new_or_changed"] or counts["do_not_contact_added"]:
             log(con, "platform_import", "hunter", kind="outbound", layout=name, **counts)
     result = {"file": path.name, "kind": "outbound", "layout": name, **counts,
               "unreadable": _counted([u for r in reads for u in r["unread"]]),
@@ -473,3 +474,81 @@ def import_outbound(con, path: str | Path, layout: str | None = None) -> dict:
     if notes:
         result["notes"] = notes
     return result
+
+
+# --- stops, history and exports: what outreach and the other modules read ------------------
+
+
+def _stops(con, source: str, reads: list[dict]) -> int:
+    """Put each address that unsubscribed or opted out in an import on do-not-contact, for good. Logged once per
+    address, ever, however often the file is imported. Hunter's own sends honour it at check 2."""
+    added = 0
+    for email in sorted({r["email"] for r in reads if r["unsubscribed"]}):
+        if not con.execute("SELECT 1 FROM event WHERE type='do_not_contact_added' AND json_extract(payload, '$.value')=?",
+                           (email,)).fetchone():
+            log(con, "do_not_contact_added", "hunter", value=email, kind="address", source=source, reason="opted_out")
+            added += 1
+    return added
+
+
+def blocked(con) -> dict[str, dict]:
+    """Addresses other tools' exports stopped: {address: {"reason": "opted_out" or "bounced", "source": tool}}.
+
+    An opt-out comes from a do_not_contact_added event; a bounce from a stored row. An opt-out wins over a bounce.
+    """
+    out: dict[str, dict] = {}
+    for r in con.execute("SELECT payload FROM event WHERE type='do_not_contact_added' ORDER BY id"):
+        p = json.loads(r["payload"])
+        out.setdefault(p["value"], {"reason": "opted_out", "source": p["source"]})
+    for r in con.execute("SELECT source, payload FROM source_record WHERE kind='outbound' AND "
+                         "json_extract(payload, '$.read.bounced') ORDER BY id"):
+        out.setdefault(json.loads(r["payload"])["read"]["email"], {"reason": "bounced", "source": r["source"]})
+    return out
+
+
+def why(entry: dict) -> str:
+    """A stop in words, for check 2 and the previews."""
+    tool = TOOL_NAMES.get(entry["source"], entry["source"])
+    return f"opted out in {tool}'s results" if entry["reason"] == "opted_out" else f"bounced in {tool}'s results"
+
+
+def exported(con) -> dict[str, list[dict]]:
+    """Every address Hunter exported to another tool: {email: [{tool, plan, version, arm, day}]}."""
+    out: dict[str, list[dict]] = {}
+    for r in con.execute("SELECT ts, payload FROM event WHERE type='campaign_exported' ORDER BY id"):
+        p = json.loads(r["payload"])
+        for lead in p["leads"]:
+            out.setdefault(lead["email"], []).append({"tool": p["layout"], "plan": p["plan"], "version": p["version"],
+                                                      "arm": lead["arm"], "day": r["ts"][:10]})
+    return out
+
+
+def history(con) -> list[dict]:
+    """Imported touches, one row per person per campaign per tool. Never Hunter's own sends, which stay in the
+    outreach_sent events. via_export names the plan and arm when Hunter exported the person to that tool and a
+    send date in the results is on or after the export's day; the send still counts as that tool's, not Hunter's."""
+    sent_to = exported(con)
+    groups: dict[tuple, list[dict]] = {}
+    for r in con.execute("SELECT source, source_id, payload FROM source_record WHERE kind='outbound' ORDER BY id"):
+        campaign, rest = r["source_id"].split(":", 1)
+        groups.setdefault((r["source"], campaign, rest.rsplit(":", 1)[0]), []).append(json.loads(r["payload"])["read"])
+    out = []
+    for (source, campaign, email), reads in sorted(groups.items()):
+        p = combine(reads)
+        link = next((e for e in sent_to.get(email, []) if e["tool"] == source and p["last_sent"]
+                     and p["last_sent"] >= e["day"]), None)
+        out.append({"source": source, "campaign": _latest(reads, "campaign") or UNNAMED, "email": email,
+                    **{k: p[k] for k in ("sent", "replied", "interested", "meeting", "bounced", "unsubscribed",
+                                         "steps_sent", "template", "first_sent", "last_sent")},
+                    "via_export": {k: link[k] for k in ("tool", "plan", "version", "arm")} if link else None})
+    return out
+
+
+def contacted(con) -> dict[str, list[dict]]:
+    """Who another tool emailed, by address: [{tool, campaign, first_sent, replied}], for 'also contacted by'."""
+    out: dict[str, list[dict]] = {}
+    for h in history(con):
+        if h["sent"]:
+            out.setdefault(h["email"], []).append({"tool": TOOL_NAMES[h["source"]], "campaign": h["campaign"],
+                                                   "first_sent": h["first_sent"], "replied": h["replied"]})
+    return out

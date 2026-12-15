@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from hunter import checks
+from hunter import checks, platforms
 
 from . import batch, people, sb, settings, setup
 
@@ -99,6 +99,9 @@ async def person(ctx: Context, item: dict) -> tuple[str, str]:
         return "cancel", f"The address is on do-not-contact ({suppressed})"
     if sb.do_not_contact_match(item["to_email"], ctx.settings["do_not_contact"]):
         return "cancel", "The address is on your do-not-contact list"
+    stopped = stop_reason(ctx.con, item["to_email"])
+    if stopped:
+        return "cancel", stopped
     found = ctx.con.execute("SELECT payload FROM event WHERE type='person_found' AND json_extract(payload, '$.prospect')=?"
                             " ORDER BY id DESC LIMIT 1", (item["prospect_id"],)).fetchone()
     if not found:
@@ -109,6 +112,15 @@ async def person(ctx: Context, item: dict) -> tuple[str, str]:
     # the source comes from the latest find: the prospect's own source can be stale
     ok, why = people.address_ok(p.email, p.email_status, latest.get("source"))
     return ("send", "") if ok else ("hold", why)
+
+
+def stop_reason(con, email: str) -> str:
+    """Why an opt-out or bounce found in another tool's results stops Hunter emailing this address; "" when none does.
+    The address or its whole domain may be blocked (platforms.blocked)."""
+    address = str(email or "").strip().lower()
+    stops = platforms.blocked(con)
+    entry = stops.get(address) or stops.get(address.rpartition("@")[2])
+    return f"The address {platforms.why(entry)}" if entry else ""
 
 
 async def timing(ctx: Context, item: dict) -> tuple[str, str]:

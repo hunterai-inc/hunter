@@ -235,3 +235,34 @@ async def test_check_2_holds_an_unknown_status_and_allows_contacted_in_stage_new
         assert verdict == expect, (status, reason)
         if expect == "hold":
             assert reason == "The person's status is mystery, which Hunter does not send to"
+
+
+def import_results(con, tmp_path, status, **flags):
+    """Another tool's export naming Ana, imported into the brain as hunter_import would."""
+    from hunter import platforms
+
+    path = tmp_path / "results.csv"
+    names = ["unsubscribed", "bounced"]
+    path.write_text("email,campaign,status," + ",".join(names) + "\n"
+                    f"ana@lakeview.example,Spring,{status}," + ",".join(flags.get(n, "no") for n in names) + "\n")
+    return platforms.import_outbound(con, path, "generic")
+
+
+async def test_check_2_cancels_an_email_to_an_address_that_opted_out_in_another_tool_s_results(con, tmp_path):
+    _, ids = await sendable(con)
+    import_results(con, tmp_path, "unsubscribed", unsubscribed="yes")
+    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == (
+        "cancel", "The address opted out in another tool's results")
+
+
+async def test_check_2_cancels_an_email_to_an_address_that_bounced_in_another_tool_s_results(con, tmp_path):
+    _, ids = await sendable(con)
+    import_results(con, tmp_path, "bounced", bounced="yes")
+    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == (
+        "cancel", "The address bounced in another tool's results")
+
+
+async def test_another_tool_s_send_or_reply_alone_does_not_cancel_hunter_s_email(con, tmp_path):
+    _, ids = await sendable(con)
+    import_results(con, tmp_path, "interested")
+    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == ("send", "")
