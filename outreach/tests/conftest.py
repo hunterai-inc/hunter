@@ -3,7 +3,10 @@ import os
 import re
 import tempfile
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
+
+REAL_HUNTER_HOME = Path.home() / ".hunter"  # read once, before any test can change HOME
 
 # Before hunter_outreach.sb chooses Sellbird's folder, and before anything imports Sellbird.
 os.environ["HUNTER_HOME"] = tempfile.mkdtemp(prefix="hunter-outreach-test-")
@@ -37,6 +40,22 @@ class MemoryKeyring(keyring.backend.KeyringBackend):
     def delete_password(self, service, username):
         if self.items.pop((service, username), None) is None:
             raise keyring.errors.PasswordDeleteError(username)
+
+
+@pytest.fixture(autouse=True)
+def private_hunter_home(tmp_path_factory, monkeypatch):
+    """Every test gets its own HUNTER_HOME, and a test that resolves the owner's real ~/.hunter fails at once."""
+    monkeypatch.setenv("HUNTER_HOME", str(tmp_path_factory.mktemp("hunter-home")))
+    monkeypatch.delenv("HUNTER_WORKSPACE", raising=False)
+    real = store.home
+
+    def guarded() -> Path:
+        path = Path(real()).expanduser()
+        if path == REAL_HUNTER_HOME or REAL_HUNTER_HOME in path.parents:
+            pytest.fail(f"A test resolved the real ~/.hunter ({path}). Use the con fixture or set HUNTER_HOME.")
+        return path
+
+    monkeypatch.setattr(store, "home", guarded)
 
 
 @pytest.fixture(autouse=True)

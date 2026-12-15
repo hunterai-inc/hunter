@@ -70,3 +70,12 @@ def test_an_unreadable_login_item_reads_as_stale(con, tmp_path):
     login.path(tmp_path).parent.mkdir(parents=True)
     login.path(tmp_path).write_bytes(b"not a plist")
     assert login.state(tmp_path) == "stale"
+
+
+def test_no_test_can_reach_the_real_hunter_home(monkeypatch):
+    """conftest's guard: a test that loses HUNTER_HOME fails instead of writing to the owner's ~/.hunter."""
+    from hunter import store
+
+    monkeypatch.delenv("HUNTER_HOME", raising=False)
+    with pytest.raises(pytest.fail.Exception, match="real ~/.hunter"):
+        store.home()

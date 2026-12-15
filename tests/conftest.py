@@ -1,8 +1,32 @@
 import csv
+from pathlib import Path
 
 import pytest
 
 from hunter import store
+
+REAL_HUNTER_HOME = Path.home() / ".hunter"  # read once, before any test can change HOME
+
+
+def _inside_real_home(path: Path) -> bool:
+    path = Path(path).expanduser()
+    return path == REAL_HUNTER_HOME or REAL_HUNTER_HOME in path.parents
+
+
+@pytest.fixture(autouse=True)
+def private_hunter_home(tmp_path_factory, monkeypatch):
+    """Every test gets its own HUNTER_HOME, and a test that resolves the owner's real ~/.hunter fails at once."""
+    monkeypatch.setenv("HUNTER_HOME", str(tmp_path_factory.mktemp("hunter-home")))
+    monkeypatch.delenv("HUNTER_WORKSPACE", raising=False)
+    real = store.home
+
+    def guarded() -> Path:
+        path = real()
+        if _inside_real_home(path):
+            pytest.fail(f"A test resolved the real ~/.hunter ({path}). Use the con fixture or set HUNTER_HOME.")
+        return path
+
+    monkeypatch.setattr(store, "home", guarded)
 
 
 @pytest.fixture

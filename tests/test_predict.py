@@ -674,7 +674,8 @@ def test_a_backtest_event_holds_counts_and_no_names_or_quotes(con, tmp_path):
     assert "Deal " not in payload and "@" not in payload and "complex" not in payload and "logistics" not in payload
 
 
-def test_a_planted_leak_changes_no_estimate():
+def test_a_planted_leak_changes_no_estimate(tmp_path, monkeypatch):
+    monkeypatch.setenv("HUNTER_HOME", str(tmp_path / "home"))  # two workspaces of a temporary home, never ~/.hunter
     plain, leaky = store.connect("plain"), store.connect("leaky")
     crm(plain)
     crm(leaky, extra=lambda i, won: {"final_value": "1" if won else "0"})  # equal to the outcome, filled in only at close

@@ -131,3 +131,18 @@ def test_an_imported_row_stored_whole_by_an_earlier_version_keeps_only_what_hunt
     assert payload == {"layout": "generic", "read": {"email": "a@b.example"}}
     path = store.db_path()
     assert b"SECRET" not in b"".join(p.read_bytes() for p in (path, path.with_name("hunter.db-wal")) if p.exists())
+
+
+def test_no_test_can_reach_the_real_hunter_home(monkeypatch):
+    """conftest's guard: a test that loses HUNTER_HOME fails instead of writing to the owner's ~/.hunter."""
+    monkeypatch.delenv("HUNTER_HOME", raising=False)
+    with pytest.raises(pytest.fail.Exception, match="real ~/.hunter"):
+        store.home()
+
+
+def test_every_test_starts_with_a_private_hunter_home():
+    import os
+    from pathlib import Path
+
+    assert os.environ.get("HUNTER_HOME") and Path.home() / ".hunter" not in store.home().parents
+    assert store.home() != Path.home() / ".hunter"
