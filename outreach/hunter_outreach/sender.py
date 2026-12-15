@@ -43,7 +43,7 @@ async def _error(con, st, what: str) -> bool:
     count = int(await st.increment_setting(ERRORS))
     log(con, "gmail_error", "hunter", what=what, count=count)
     con.commit()
-    if count >= ERRORS_TO_PAUSE:
+    if count >= ERRORS_TO_PAUSE and not await st.get_setting(PAUSED):  # never overwrite the reason it is already paused
         await pause(con, st, f"Gmail failed {count} times in a row ({what}). Sending paused itself.")
         return True
     return False
@@ -56,16 +56,18 @@ async def cycle(*, gmail=None, now: datetime | None = None, sleep=asyncio.sleep,
         if not s:
             return {"skipped": "Outreach is not set up"}
         st = await sb.state()
-        if await st.get_setting(PAUSED):
-            return {"paused": await st.get_setting(PAUSED)}
+        paused = await st.get_setting(PAUSED)
         gmail = gmail or setup.gmail(s)
         if gmail is None or not gmail.is_configured():
-            await pause(con, st, "Gmail is not connected, or its sign-in was lost. Connect it again.")
-            return {"paused": "Gmail is not connected"}
+            if not paused:
+                await pause(con, st, "Gmail is not connected, or its sign-in was lost. Connect it again.")
+            return {"paused": paused or "Gmail is not connected"}
         try:
+            # The inbox is read even while paused: an opt-out must not be missed, and Gmail only looks back 7 days.
             inbox = await read_inbox(con, st, gmail, s)
-            if await st.get_setting(PAUSED):
-                return {"inbox": inbox, "paused": await st.get_setting(PAUSED)}
+            paused = await st.get_setting(PAUSED)
+            if paused:
+                return {"inbox": inbox, "paused": paused}
             if "error" in inbox:  # replies and opt-outs are unread: nothing is sent until they are
                 return {"inbox": inbox, "sent": 0}
             sent = await send_due(con, st, gmail, s, now, sleep, rng)
@@ -75,6 +77,19 @@ async def cycle(*, gmail=None, now: datetime | None = None, sleep=asyncio.sleep,
             con.commit()
             return {"error": type(error).__name__}
         return {"inbox": inbox, **sent}
+
+
+HUNTER_ROWS = "campaign_id LIKE 'hunter:%' AND status IN ('sent', 'sending', 'failed')"  # a failed one may have gone out
+
+
+def _thread_rows(message) -> list[dict]:
+    """Hunter's emails this message belongs to, by thread or by the message it answers."""
+    found = []
+    if message.thread_ref:
+        found += sb.rows(f"SELECT * FROM outbox WHERE {HUNTER_ROWS} AND thread_ref=?", (message.thread_ref,))
+    if message.in_reply_to:
+        found += sb.rows(f"SELECT * FROM outbox WHERE {HUNTER_ROWS} AND message_id=?", (message.in_reply_to,))
+    return found
 
 
 async def read_inbox(con, st, gmail, s: dict) -> dict:
@@ -96,8 +111,11 @@ async def read_inbox(con, st, gmail, s: dict) -> dict:
                 await st.mark_reply_processed(message.provider_id)
             continue
         p = await st.get_prospect_by_email(message.from_email)
-        sent = sb.rows("SELECT * FROM outbox WHERE prospect_id=? AND status='sent' AND campaign_id LIKE 'hunter:%'"
-                       " ORDER BY step", (p.id,)) if p else []
+        sent = sb.rows(f"SELECT * FROM outbox WHERE prospect_id=? AND {HUNTER_ROWS} ORDER BY step", (p.id,)) if p else []
+        if not sent:  # not from the person: perhaps a colleague answering in the thread Hunter started
+            thread = _thread_rows(message)
+            p = await st.get_prospect(thread[0]["prospect_id"]) if thread else None
+            sent = sb.rows(f"SELECT * FROM outbox WHERE prospect_id=? AND {HUNTER_ROWS} ORDER BY step", (p.id,)) if p else []
         if not sent:
             continue  # not a thread Hunter started
         opted = await reply(con, st, p, sent, message, s)
@@ -111,10 +129,10 @@ async def read_inbox(con, st, gmail, s: dict) -> dict:
 async def _bounced_item(st, message) -> dict | None:
     if message.in_reply_to:
         item = await st.find_outbox_by_message_id(message.in_reply_to)
-        if _ours(item):
+        if _ours(item) and item["status"] in ("sent", "sending", "failed"):
             return item
     text = (message.body or "").lower()
-    for item in sb.rows("SELECT * FROM outbox WHERE status='sent' AND campaign_id LIKE 'hunter:%' ORDER BY sent_at DESC LIMIT 500"):
+    for item in sb.rows(f"SELECT * FROM outbox WHERE {HUNTER_ROWS} ORDER BY created_at DESC LIMIT 500"):
         if item["to_email"].lower() in text:
             return item
     return None
@@ -135,25 +153,36 @@ async def bounce(con, st, item: dict) -> None:
 
 
 async def reply(con, st, p, sent: list[dict], message, s: dict) -> bool:
-    """Cancel the person's follow-ups at once, record the reply, and keep an opt-out off for good. True for an opt-out."""
-    text = sb.strip_quoted_reply(message.body or "")
-    for line in (s["postal_address"], s["opt_out_line"]):
-        text = text.replace(line, "")  # their quote of our own footer is not their words
-    text = text.strip()
-    words = f"{message.subject or ''}\n{text}".strip()
-    opted = sb.opt_out_reason(words, words)
+    """Cancel the person's follow-ups at once, record the reply, and keep an opt-out off for good. True for an opt-out.
+
+    Their words are read as Sellbird's handler reads them: the whole message minus every line we sent them.
+    """
+    body = message.body or ""
+    ours = sb.OurText([*[i["body"] or "" for i in sb.rows("SELECT body FROM outbox WHERE prospect_id=?", (p.id,))],
+                       *await st.get_footer_history(), s["postal_address"], s["opt_out_line"],
+                       sb.DEFAULT_OPT_OUT_LINE])
+    their_text = ours.remove(body)
+    stripped = sb.strip_quoted_reply(body) or body
+    text = ours.remove(stripped).strip() or stripped.strip()
+    opted = sb.opt_out_reason(their_text, text)
+    sender_address = (message.from_email or "").strip().lower()
+    other = bool(sender_address) and sender_address != (p.email or "").lower()
     cancelled = await st.cancel_pending_outbox_for_prospect(p.id, reason="opted_out" if opted else "replied")
     if opted:
         await st.update_prospect_status(p.id, "opted_out")
         await st.add_suppression("address", p.email, "opted_out", "reply")
-    else:
+        if other and "@" in sender_address:
+            await st.add_suppression("address", sender_address, "opted_out", "reply")
+    elif p.status != "opted_out":
         await st.update_prospect_status(p.id, "replied")
     thread = [sb.Message(sender="hunter", content=f"{i['subject']}\n\n{i['body']}") for i in sent]
-    thread.append(sb.Message(sender="prospect", content=text or (message.body or "")[:5000]))
+    thread.append(sb.Message(sender="prospect", content=text or body[:5000]))
     conversation = await st.add_conversation(sb.Conversation(
         id="", prospect_id=p.id, campaign_id=sent[0]["campaign_id"], channel="email", thread=thread,
         status="replied", intent="not_interested" if opted else ""))
     extra = {"rule": opted["rule"], "matched": opted["matched"]} if opted else {}
+    if other:
+        extra["from"] = sender_address
     log(con, "outreach_opt_out" if opted else "outreach_reply", "hunter", target=f"prospect:{p.id}",
         conversation=conversation, cancelled=cancelled, **extra)
     con.commit()

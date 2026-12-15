@@ -184,3 +184,71 @@ async def test_a_failing_send_check_sends_nothing_and_is_logged(con, monkeypatch
     gmail = StandInGmail()
     out = await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
     assert gmail.sent == [] and "error" in out and statuses()[1] == "approved"
+
+
+async def test_an_opt_out_is_read_while_paused_and_holds_after_resume(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    st = await sb.state()
+    await sender.pause(con, st, "Paused by you", actor="chat")
+    gmail.inbox = [inbound("ana@lakeview.example", "Please remove me from your list.")]
+    out = await sender.cycle(gmail=gmail, now=NOW + timedelta(days=9), sleep=no_sleep)
+    assert out["paused"] == "Paused by you" and len(gmail.sent) == 1
+    assert await st.is_suppressed("ana@lakeview.example") and statuses()[2] == "cancelled"
+    await sender.after_resume(con, {})
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(days=10), sleep=no_sleep)
+    assert len(gmail.sent) == 1
+
+
+async def test_a_failed_read_while_paused_sends_nothing(con):
+    await sendable(con)
+    st = await sb.state()
+    await sender.pause(con, st, "Paused by you", actor="chat")
+    gmail = StandInGmail(fail="read")
+    out = await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert out["paused"] == "Paused by you" and gmail.sent == []
+
+
+async def test_an_opt_out_below_an_outlook_header_block_is_still_an_opt_out(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    body = ("Hi Sam,\n\nFrom: Sam Rivera <sam@owner.example>\nSent: Monday, December 14, 2026 10:00 AM\n"
+            "To: Ana Avery\nSubject: Phone bookings at Lakeview\n\nplease remove me\n")
+    gmail.inbox = [inbound("ana@lakeview.example", body)]
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    st = await sb.state()
+    assert await st.is_suppressed("ana@lakeview.example") and events(con, "outreach_opt_out") == 1
+
+
+async def test_a_colleagues_reply_in_the_thread_cancels_the_follow_ups(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    gmail.inbox = [inbound("office@lakeview.example", "Ana is away, please call us instead.",
+                           in_reply_to="<m1@mail.example>")]
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    assert statuses() == {1: "sent", 2: "cancelled", 3: "cancelled"}
+    payload = con.execute("SELECT payload FROM event WHERE type='outreach_reply'").fetchone()[0]
+    assert "office@lakeview.example" in payload
+
+
+async def test_a_colleagues_opt_out_suppresses_both_addresses(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    gmail.inbox = [inbound("office@lakeview.example", "Please stop emailing us.", in_reply_to="<m1@mail.example>")]
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    st = await sb.state()
+    assert await st.is_suppressed("ana@lakeview.example") and await st.is_suppressed("office@lakeview.example")
+    assert statuses()[2] == "cancelled"
+
+
+async def test_a_reply_to_an_email_left_failed_still_cancels_the_follow_ups(con):
+    await sendable(con)
+    await sender.cycle(gmail=StandInGmail(fail="raise"), now=NOW, sleep=no_sleep)
+    assert statuses()[1] == "failed"
+    gmail = StandInGmail(inbox=[inbound("ana@lakeview.example", "Yes, tell me more please.")])
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    assert statuses() == {1: "failed", 2: "cancelled", 3: "cancelled"} and events(con, "outreach_reply") == 1

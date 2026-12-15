@@ -20,6 +20,7 @@ VERSION = "0.5.0"
 os.environ["SELLBIRD_HOME"] = str(store.home() / "sellbird-home")  # before the first import of sellbird
 
 from sellbird import deliverability  # noqa: E402
+from sellbird.agents.handler import OurText  # noqa: E402  (tells their words from our quote)
 from sellbird.agents.handler import _opt_out_reason as opt_out_reason  # noqa: E402  (a pure function)
 from sellbird.collectors.discover import (  # noqa: E402
     build_queries, estimate_cost, normalize_domain, provider_menu, run_discovery, site_name_from_html,
