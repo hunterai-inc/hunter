@@ -29,7 +29,6 @@ function pager(d) {
 PAGES.accounts = async function (parts) {
   if (parts.length && /^[0-9]+$/.test(parts[0])) return accountView(Number(parts[0]));
   const d = await api('/api/accounts' + query({ fit: STATE.fit, tier: STATE.tier, q: STATE.q, offset: STATE.offset }));
-  setWorkspace(d.workspace);
   let signals = 0;
   if (d.need_set) {
     try { const s = await api('/api/setup'); signals = ((s.needs || {}).signals || []).length; } catch (err) { signals = 0; }
@@ -98,7 +97,6 @@ function pagesView(pages) {
 
 async function accountView(id) {
   const d = await api('/api/accounts/' + id);
-  setWorkspace(d.workspace);
   return h('div', { class: 'grid' },
     h('div', { class: 'toolbar' },
       h('a', { href: '#accounts', text: '← Accounts' }),
@@ -132,7 +130,6 @@ async function accountView(id) {
 
 PAGES.people = async function () {
   const d = await api('/api/people');
-  setWorkspace(d.workspace);
   return h('div', { class: 'page-body' },
     h('p', { class: 'muted', text: d.shown < d.total ? 'The newest ' + fmt.num(d.shown) + ' of ' + fmt.num(d.total) + ' people found.' : fmt.num(d.total) + ' people found.' }),
     table([
@@ -153,7 +150,6 @@ function estimateLine(e) {
 
 PAGES.opportunities = async function () {
   const d = await api('/api/opportunities');
-  setWorkspace(d.workspace);
   return h('div', { class: 'page-body' },
     h('p', { class: 'note', text: d.words }),
     d.said ? h('p', { class: 'caveat', text: d.said }) : null,

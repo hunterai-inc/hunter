@@ -62,7 +62,6 @@ const SEARCH_COLUMNS = [
 
 PAGES.outbound = async function () {
   const d = await api('/api/outbound');
-  setWorkspace(d.workspace);
   const p = d.plan;
   const parts = [];
   if (!p.plan) {
@@ -142,7 +141,6 @@ function batchDetails(shown) {
 
 async function outgoingView() {
   const d = await api('/api/sequences/outgoing');
-  setWorkspace(d.workspace);
   if (!d.groups.length) return empty('No emails waiting for approval. Drafts appear here after Claude writes them with you.');
   const boxes = [];
   const groups = d.groups.map(g => {
@@ -174,7 +172,6 @@ async function outgoingView() {
 
 async function repliesView() {
   const d = await api('/api/sequences/replies');
-  setWorkspace(d.workspace);
   const waiting = d.waiting.length
     ? h('div', null, d.waiting.map(r => h('div', { class: 'email' }, h('span'), h('div', null,
       h('div', { class: 'email-head' },
@@ -197,7 +194,6 @@ async function repliesView() {
 
 async function reportsView() {
   const d = await api('/api/sequences/reports');
-  setWorkspace(d.workspace);
   const tiles = h('div', { class: 'tiles' },
     stat('Contacted', fmt.num(d.contacted), 'people sent a first email'),
     d.rates.map(r => stat(r.name, fmt.pct(r.rate), fmt.share(r))));

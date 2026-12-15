@@ -46,12 +46,19 @@ function clear(el) {
 
 // ── API ──
 
+// What the page being drawn read: route() makes one per render, and api() fills it in. Every page route answers with
+// the workspace it describes, and the router shows that in the sidebar, so no page has to remember to.
+let reading = null;
+
 async function api(path, opts) {
+  const into = reading;   // taken before the first await, so an older render's late answer lands in its own record
   const response = await authFetch(path, opts);
   let body = null;
   try { body = await response.json(); } catch (e) { body = null; }
   if (response.status === 401) throw new SignedOut('signed out');
   if (!response.ok) throw new Error((body && body.message) || 'Hunter could not do that (' + response.status + ').');
+  const read = !(opts && opts.method && opts.method !== 'GET');
+  if (into && read && body && body.workspace && typeof body.workspace === 'object') into.workspace = body.workspace;
   return body;
 }
 
@@ -282,13 +289,17 @@ async function route() {
   document.getElementById('title').textContent = TITLES[where.page] || 'Hunter';
   const root = document.getElementById('page');
   clear(root).appendChild(h('p', { class: 'loading', text: 'Loading…' }));
+  const seen = { workspace: null };
+  reading = seen;
   let view;
   try {
     view = await PAGES[where.page](where.parts);
   } catch (err) {
     view = err instanceof SignedOut ? signedOutView() : h('div', { class: 'error' }, h('p', { text: (err && err.message) || String(err) }));
   }
-  if (mine === renders) clear(root).appendChild(view);
+  if (mine !== renders) return;
+  setWorkspace(seen.workspace);
+  clear(root).appendChild(view);
 }
 
 function boot() {
@@ -322,7 +333,6 @@ function insightRow(p) {
 
 PAGES.home = async function () {
   const d = await api('/api/home');
-  setWorkspace(d.workspace);
   const t = d.tiles;
   const tiles = h('div', { class: 'tiles' },
     stat('Pipeline', fmt.amount(t.pipeline.value), fmt.num(t.pipeline.count) + ' open deals'),

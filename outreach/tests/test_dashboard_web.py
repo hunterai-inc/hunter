@@ -91,3 +91,22 @@ def test_each_page_is_registered_in_a_script_the_page_loads():
 
 
 EXPECTED_PAGES = ("home", "outbound", "sequences", "accounts", "people", "opportunities", "setup")
+
+
+def _function_body(text: str, signature: str) -> str:
+    """The text of one top-level function, from its signature to the closing brace at the start of a line."""
+    start = text.index(signature)
+    end = text.index("\n}\n", start)
+    return text[start:end]
+
+
+def test_the_router_sets_the_sidebar_workspace_for_every_page():
+    app_js = (WEB / "app.js").read_text()
+    router = _function_body(app_js, "async function route()")
+    assert "setWorkspace(" in router
+    # One place only: a page that set it itself could leave it stale when another page forgot to.
+    for path in sorted(WEB.glob("*.js")):
+        text = path.read_text()
+        calls = text.count("setWorkspace(") - text.count("function setWorkspace(")
+        expected = router.count("setWorkspace(") if path.name == "app.js" else 0
+        assert calls == expected, f"{path.name} calls setWorkspace outside the router"

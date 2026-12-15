@@ -174,7 +174,6 @@ function fitChecksView(d) {
 
 PAGES.setup = async function () {
   const d = await api('/api/setup');
-  setWorkspace(d.workspace);
   return h('div', { class: 'grid' },
     widget('Setup', stepsView(d), { wide: true }),
     widget('Sending', sendingView(d), { wide: true }),

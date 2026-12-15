@@ -42,6 +42,20 @@ async def test_every_page_answers_on_an_empty_workspace(con, dash):
     assert home["today"]["sent"] is None and home["today"]["limit"] is None
 
 
+async def test_every_page_route_carries_its_workspace_for_the_sidebar(con, dash):
+    from starlette.routing import Route
+
+    from hunter_outreach.dashboard import app
+
+    account_id, _ = await drafted(con)
+    pages = [r.path.replace("{account_id:int}", str(account_id)) for r in app.API_ROUTES
+             if isinstance(r, Route) and "GET" in (r.methods or ())]
+    assert "/api/home" in pages and f"/api/accounts/{account_id}" in pages and "/api/setup" in pages
+    for path in pages:
+        body = await get(dash, path)
+        assert body.get("workspace") == {"name": "default", "demo": False, "label": ""}, path
+
+
 async def test_every_page_answers_on_the_demo_company_and_its_numbers_match_the_records(con, dash, tmp_path):
     sample.generate(tmp_path / "s", deals=40, accounts=10)
     sample.load(con, tmp_path / "s")
