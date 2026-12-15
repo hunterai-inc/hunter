@@ -16,7 +16,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from hunter import actions, store
 
-from . import batch, drafts, find, fit, keychain, owner, people, plan, registry, replies, report, sb, sender, setup
+from . import batch, drafts, export, find, fit, keychain, owner, people, plan, registry, replies, report, sb, sender, setup
 
 server = MCPServer(
     "hunter-outreach",
@@ -36,7 +36,7 @@ server = MCPServer(
 
 ORDINARY = (sqlite3.Error, OSError, TypeError, KeyError, IndexError, csv.Error, subprocess.SubprocessError)
 OUTREACH_ACTIONS = ("save_outreach_settings", "save_target", "find_companies", "approve_emails", "resume_outreach",
-                    "start_sender", "save_plan", "retire_plan")
+                    "start_sender", "save_plan", "retire_plan", "export_campaign")
 
 
 def plain_errors(fn):
@@ -74,9 +74,11 @@ async def outreach_preview(action: str, inputs: dict | None = None) -> dict:
     (provider, count, max_spend; with a plan: segment, count, max_spend), approve_emails (item_ids; empty for every
     draft waiting; include: addresses the owner named to approve although they replied in another tool's results),
     resume_outreach, start_sender, save_plan (segments, check_set, offer, angles, arms, batch_size,
-    spend_cap, and new_plan true to start a new plan; see plan_rules in outreach_find_options) and retire_plan.
-    Show will_happen, and for approve_emails every email, the split, who is left_out and why, and each also_contacted
-    (another tool already emailed that person), before running it."""
+    spend_cap, and new_plan true to start a new plan; see plan_rules in outreach_find_options), retire_plan and
+    export_campaign (plan_id, layout: instantly, smartlead, lemlist or generic, folder, include), which writes the
+    approved plan's leads and emails as a file for another tool to send and cancels those drafts in Hunter.
+    Show will_happen, and for approve_emails and export_campaign every email in it, the split, who is left_out and
+    why, and each also_contacted (another tool already emailed that person), before running it."""
     if action not in OUTREACH_ACTIONS:
         raise ValueError(f"'{action}' is not an outreach action. Use one of: {', '.join(OUTREACH_ACTIONS)}.")
     with closing(store.connect()) as con:
@@ -84,6 +86,9 @@ async def outreach_preview(action: str, inputs: dict | None = None) -> dict:
             return plan.preview(con, inputs or {})
         if action == "retire_plan":
             return plan.retire_preview(con)
+        if action == "export_campaign":
+            await plan.guard(con)  # an arm a guardrail pauses now is left out of the export
+            return export.preview(con, inputs or {})
         if action == "approve_emails":
             await plan.guard(con)  # a guardrail that fires now pauses its arm before the batch is shown
             return batch.preview(con, (inputs or {}).get("item_ids") or None, (inputs or {}).get("include") or ())

@@ -96,6 +96,24 @@ async def cancel_approved(st: StateManager, item_id, reason: str) -> bool:
         return cursor.rowcount == 1
 
 
+async def cancel_drafts(st: StateManager, item_ids, reason: str) -> bool:
+    """Cancel drafts still waiting for review, all of them or none. False, with nothing changed, when one of them is
+    no longer waiting (approved, edited away or cancelled meanwhile)."""
+    ids = list(item_ids)
+    if not ids:
+        return False
+    async with st._connect() as db:
+        cursor = await db.execute(
+            f"UPDATE outbox SET status='cancelled', error=?, updated_at=? WHERE status='pending_review' AND id IN "
+            f"({','.join('?' * len(ids))})",
+            (reason, datetime.now(timezone.utc).replace(tzinfo=None).isoformat(), *ids))
+        if cursor.rowcount != len(ids):
+            await db.rollback()
+            return False
+        await db.commit()
+        return True
+
+
 def rows(sql: str, params: tuple = (), workspace: str | None = None) -> list[dict]:
     """A read of the outreach records, for code that cannot wait on Sellbird's async layer. Never writes."""
     path = db_path(workspace)

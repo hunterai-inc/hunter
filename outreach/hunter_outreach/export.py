@@ -17,7 +17,8 @@ from collections import defaultdict
 from datetime import date
 from pathlib import Path
 
-from hunter import checks, ingest, platforms, store
+from hunter import actions, checks, ingest, platforms, store
+from hunter.store import log
 
 from . import batch, people, plan, sb, sendcheck, settings
 
@@ -233,3 +234,124 @@ def file_names(folder: Path, layout: str, plan_id: int, day: str) -> dict[str, P
 
 def today() -> str:
     return date.today().isoformat()
+
+
+# --- the action: preview, then run -------------------------------------------------------------
+
+TOOL = {**NAMES, "generic": "the other tool"}
+PERSONAL = ("The three files hold names, addresses and emails: personal data. They stay on this computer until you "
+            "delete them; Hunter never deletes them.")
+
+
+def bind(con, inputs: dict) -> tuple[dict, list[dict], list[dict], dict]:
+    """What a preview binds: the plan version, the layout, the folder, the addresses named in include, and every
+    lead's drafts with their fingerprints. Returns (bound inputs, leads, people left out, the plan version)."""
+    ingest.refuse_in_demo(con)
+    inputs = inputs if isinstance(inputs, dict) else {}
+    if not settings.current(con):
+        raise ValueError("Save the outreach settings first: every exported email carries the opt-out line and the "
+                         "postal address from them.")
+    layout = str(inputs.get("layout") or "")
+    if layout not in LAYOUTS:
+        raise ValueError(f"layout is one of: {', '.join(LAYOUTS)}. For Apollo or HubSpot sequences, use generic.")
+    v = _version(con, inputs.get("plan_id"))
+    folder = folder_for(inputs.get("folder") or None)
+    include = sorted({str(e).strip().lower() for e in inputs.get("include") or ()})
+    leads, left = select(con, v, include)
+    if not leads:
+        why = "".join(f"\n- {x['to']}: {x['reason']}" for x in left)
+        raise ValueError(f"No lead of plan {v['plan']} is ready to export. A lead needs three saved drafts on a live arm, "
+                         "not yet approved for Hunter's own sender." + (f" Left out:{why}" if why else ""))
+    bound = {"plan_id": v["plan"], "version": v["version"], "event": v["event"], "layout": layout,
+             "folder": str(folder), "include": include,
+             "leads": [{k: lead[k] for k in ("prospect", "email", "arm", "items", "fingerprints")} for lead in leads]}
+    return json.loads(json.dumps(bound)), leads, left, v
+
+
+def _sentence(bound: dict, names: dict[str, Path]) -> str:
+    n, tool = len(bound["leads"]), TOOL[bound["layout"]]
+    where = "Hunter's generic layout" if bound["layout"] == "generic" else f"{tool}'s upload layout"
+    return (f"This writes {n} leads from plan {bound['plan_id']} version {bound['version']} in {where} to "
+            f"{bound['folder']}: {names['csv'].name}, {names['sequence'].name}, which shows how to set up the three "
+            f"steps, and {names['do_not_contact'].name}, your do-not-contact list for {tool}'s own blocklist. Then it "
+            f"cancels their {3 * n} drafts in Hunter's own outbox, so Hunter's sender never sends them. Hunter sends "
+            f"nothing to these people and nothing through {tool}. Once {tool} sends them, its own sending rules apply, "
+            f"not Hunter's six send checks, and an opt-out {tool} receives reaches Hunter only when you import its "
+            f"results. {PERSONAL}")
+
+
+def preview(con, inputs: dict) -> dict:
+    """The export preview: every lead with its arm, address and three emails word for word, who was left out and
+    why, the file names and the will_happen sentence. Its id covers all of it."""
+    bound, leads, left, v = bind(con, inputs)
+    shown = actions.preview(con, "export_campaign", 0, bound)
+    names = file_names(Path(bound["folder"]), bound["layout"], v["plan"], today())
+    return {**shown, "leads": [{"to": lead["email"], "person": " ".join(filter(None, [lead["first_name"], lead["last_name"]])),
+                                "company": lead["company"], "arm": lead["arm_name"],
+                                "emails": sorted(lead["emails"], key=lambda e: e["step"])} for lead in leads],
+            "left_out": left, "files": {k: str(p) for k, p in names.items()}, "personal_data": PERSONAL}
+
+
+def _describe(con, target_id, inputs):
+    bound, _, _, v = bind(con, inputs)
+    if bound != inputs:
+        raise ValueError(CHANGED)
+    return "outreach:export", _sentence(bound, file_names(Path(bound["folder"]), bound["layout"], v["plan"], today()))
+
+
+def _apply(con, target_id, inputs, actor):
+    return {"export": {"plan": inputs["plan_id"], "version": inputs["version"], "layout": inputs["layout"],
+                       "leads": len(inputs["leads"])}}
+
+
+async def write(con, inputs: dict, preview_id: str) -> dict:
+    """Write the three files, then cancel the drafts, all of them or none. If anything fails before the drafts are
+    cancelled, the files just written are deleted, the failure is logged and the drafts stay as they were: Hunter
+    never leaves a file whose leads it might still send."""
+    layout, written = inputs["layout"], []
+    try:
+        bound, leads, _, v = bind(con, inputs)
+        if bound != inputs:
+            raise ValueError(CHANGED)
+        day = today()
+        names = file_names(Path(bound["folder"]), layout, v["plan"], day)
+        texts = {"csv": table(layout, v, leads), "sequence": sequence_text(layout, v, leads, day),
+                 "do_not_contact": "email_or_domain\n" + "".join(f"{x}\n" for x in do_not_contact(con))}
+        for key, path in names.items():
+            with path.open("x", encoding="utf-8", newline="") as handle:  # "x": never over a file that appeared meanwhile
+                written.append(path)
+                handle.write(texts[key])
+        st = await sb.state()
+        if not await sb.cancel_drafts(st, [i for lead in leads for i in lead["items"]], f"exported to {TOOL[layout]}"):
+            raise ValueError("A draft was approved, edited or cancelled while the files were written.")
+    except Exception as error:
+        for path in written:
+            path.unlink(missing_ok=True)
+        log(con, "campaign_export_failed", "hunter", plan=inputs["plan_id"], version=inputs["version"], layout=layout,
+            preview_id=preview_id, error=f"{type(error).__name__}: {error}")
+        con.commit()
+        return {"written": False, "error": str(error),
+                "next": "Nothing was exported, and the drafts are as they were. Preview the export again."}
+    log(con, "campaign_exported", "chat", plan=v["plan"], version=v["version"], layout=layout,
+        files=[str(p) for p in names.values()], preview_id=preview_id,
+        leads=[{"email": lead["email"], "arm": lead["arm"]} for lead in leads])
+    con.commit()
+    tool = TOOL[layout]
+    return {"written": True, "files": {k: str(p) for k, p in names.items()}, "leads": len(leads),
+            "drafts_cancelled": sum(len(lead["items"]) for lead in leads),
+            "next": (f"Upload {names['csv'].name} in {tool} as a new lead list, set up the three steps from "
+                     f"{names['sequence'].name}, and load {names['do_not_contact'].name} into its blocklist. When "
+                     f"replies come in, export the campaign from {tool} and import it here with hunter_import, so the "
+                     "results count for this plan.")}
+
+
+async def after_run(con, done: dict) -> dict:
+    """After the owner's yes: the run itself, with the inputs and preview id the action event recorded."""
+    row = con.execute("SELECT payload FROM event WHERE type='action' AND json_extract(payload, '$.action')="
+                      "'export_campaign' AND json_extract(payload, '$.error') IS NULL ORDER BY id DESC LIMIT 1").fetchone()
+    ran = json.loads(row["payload"])
+    return await write(con, ran["inputs"], ran["preview_id"])
+
+
+ACTIONS = {"export_campaign": (_describe, _apply)}
+HOOKS = {"export_campaign": after_run}

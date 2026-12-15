@@ -203,3 +203,178 @@ def test_a_folder_that_is_a_symlink_into_a_git_working_tree_is_refused(tmp_path)
     (tmp_path / "link").symlink_to(tmp_path / "repo" / "out")
     with pytest.raises(ValueError, match="inside a Git working tree"):
         export.folder_for(str(tmp_path / "link"))
+
+
+# --- the action ---------------------------------------------------------------------------------
+
+
+def out_folder(tmp_path):
+    """A folder of the owner's for the export, apart from the test's Hunter folder."""
+    folder = tmp_path / "Desktop"
+    folder.mkdir(exist_ok=True)
+    return folder
+
+
+async def run_export(con, preview):
+    from hunter import actions
+
+    done = actions.run(con, preview["preview_id"], "test")
+    return await export.after_run(con, done)
+
+
+def statuses():
+    return [r["status"] for r in sb.rows("SELECT status FROM outbox ORDER BY id")]
+
+
+async def test_the_preview_shows_every_lead_and_word_and_says_hunter_s_checks_stop_at_the_file(con, tmp_path):
+    await approved_plan(con)
+    await planned_draft(con)
+    shown = export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))})
+    lead = shown["leads"][0]
+    assert lead["to"] == "ana@haulier1.example" and [e["step"] for e in lead["emails"]] == [1, 2, 3]
+    body = sb.rows("SELECT body FROM outbox WHERE step=1")[0]["body"]
+    assert lead["emails"][0]["body"] == body
+    said = shown["will_happen"]
+    assert "This writes 1 leads from plan 1 version 1 in Instantly's upload layout" in said
+    assert "cancels their 3 drafts in Hunter's own outbox" in said and "not Hunter's six send checks" in said
+    assert "personal data" in said and shown["files"]["csv"].endswith("instantly-plan1-" + export.today() + ".csv")
+    assert statuses() == ["pending_review"] * 3 and not list(out_folder(tmp_path).iterdir())
+
+
+async def test_the_run_writes_three_files_cancels_the_drafts_and_logs_the_export(con, tmp_path):
+    await approved_plan(con)
+    _, arm = await planned_draft(con)
+    out = await run_export(con, export.preview(con, {"plan_id": 1, "layout": "smartlead", "folder": str(out_folder(tmp_path))}))
+    assert out["written"] and out["leads"] == 1 and out["drafts_cancelled"] == 3
+    files = sorted(p.name for p in out_folder(tmp_path).iterdir())
+    day = export.today()
+    assert files == [f"smartlead-plan1-{day}-do-not-contact.csv", f"smartlead-plan1-{day}-sequence.txt",
+                     f"smartlead-plan1-{day}.csv"]
+    rows = list(csv.DictReader((out_folder(tmp_path) / f"smartlead-plan1-{day}.csv").open(newline="")))
+    assert rows[0]["email"] == "ana@haulier1.example" and rows[0]["hunter_plan"] == "1.1"
+    assert statuses() == ["cancelled"] * 3
+    assert {r["error"] for r in sb.rows("SELECT error FROM outbox")} == {"exported to Smartlead"}
+    logged = con.execute("SELECT payload FROM event WHERE type='campaign_exported'").fetchall()
+    assert len(logged) == 1 and '"leads": [{"email": "ana@haulier1.example", "arm": "' + arm["id"] in logged[0][0]
+
+
+async def test_after_the_export_hunter_never_sends_to_that_person(con, tmp_path):
+    from hunter_outreach import batch, sendcheck
+
+    await approved_plan(con)
+    await planned_draft(con)
+    await run_export(con, export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))}))
+    with pytest.raises(ValueError, match="There are no drafts to approve"):
+        batch.preview(con)
+    assert sendcheck.stop_reason(con, "ana@haulier1.example") == "The address was exported to Instantly for plan 1"
+    assert batch.left_out(con, [{"to_email": "ana@haulier1.example"}])[1][0]["reason"].startswith("The address was exported")
+
+
+@pytest.mark.parametrize("change", ["draft", "blocked", "plan", "git"])
+async def test_anything_changed_after_the_preview_makes_the_run_refuse_and_write_nothing(con, tmp_path, change):
+    from hunter import actions
+
+    await approved_plan(con)
+    await planned_draft(con)
+    shown = export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))})
+    if change == "draft":
+        edit(sb.rows("SELECT id FROM outbox WHERE step=3")[0]["id"], subject="A new subject")
+    elif change == "blocked":
+        import_results(con, tmp_path, "ana@haulier1.example", "unsubscribed", unsubscribed="yes")
+    elif change == "plan":
+        actions.run(con, plan.retire_preview(con)["preview_id"], "test")
+    else:
+        (out_folder(tmp_path) / ".git").mkdir()
+    with pytest.raises(ValueError):
+        actions.run(con, shown["preview_id"], "test")
+    assert statuses() == ["pending_review"] * 3
+    assert not [p for p in out_folder(tmp_path).iterdir() if p.suffix in (".csv", ".txt")]
+
+
+async def test_a_failure_after_writing_removes_the_files_and_leaves_the_drafts_as_they_were(con, tmp_path, monkeypatch):
+    await approved_plan(con)
+    await planned_draft(con)
+    shown = export.preview(con, {"plan_id": 1, "layout": "lemlist", "folder": str(out_folder(tmp_path))})
+
+    async def broken(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(sb, "cancel_drafts", broken)
+    out = await run_export(con, shown)
+    assert not out["written"] and "database is locked" in out["error"]
+    assert list(out_folder(tmp_path).iterdir()) == [] and statuses() == ["pending_review"] * 3
+    assert con.execute("SELECT COUNT(*) FROM event WHERE type='campaign_export_failed'").fetchone()[0] == 1
+    assert not con.execute("SELECT 1 FROM event WHERE type='campaign_exported'").fetchone()
+
+
+async def test_cancelling_the_drafts_is_all_or_none(con):
+    await approved_plan(con)
+    await planned_draft(con)
+    st = await sb.state()
+    ids = [r["id"] for r in sb.rows("SELECT id FROM outbox ORDER BY id")]
+    await st.approve_outbox(ids[0])
+    assert not await sb.cancel_drafts(st, ids, "exported to Instantly")
+    assert statuses() == ["approved", "pending_review", "pending_review"]
+
+
+async def test_the_run_never_overwrites_a_file_already_there(con, tmp_path):
+    await approved_plan(con)
+    await planned_draft(con)
+    shown = export.preview(con, {"plan_id": 1, "layout": "generic", "folder": str(out_folder(tmp_path))})
+    (out_folder(tmp_path) / f"generic-plan1-{export.today()}.csv").write_text("the owner's own file")
+    out = await run_export(con, shown)
+    assert out["files"]["csv"].endswith(f"generic-plan1-{export.today()}-2.csv")
+    assert (out_folder(tmp_path) / f"generic-plan1-{export.today()}.csv").read_text() == "the owner's own file"
+
+
+async def test_export_refuses_without_settings_a_plan_a_layout_or_a_ready_lead(con, tmp_path):
+    with pytest.raises(ValueError, match="Save the outreach settings first"):
+        export.preview(con, {"plan_id": 1, "layout": "instantly"})
+    await approved_plan(con)
+    save_settings(con)
+    with pytest.raises(ValueError, match="layout is one of: instantly, smartlead, lemlist, generic"):
+        export.preview(con, {"plan_id": 1, "layout": "apollo"})
+    with pytest.raises(ValueError, match="Plan 2 is not the approved plan"):
+        export.preview(con, {"plan_id": 2, "layout": "instantly"})
+    with pytest.raises(ValueError, match="No lead of plan 1 is ready to export"):
+        export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))})
+
+
+async def test_the_demo_refuses_an_export(con):
+    from hunter import ingest
+
+    await approved_plan(con)
+    await planned_draft(con)
+    ingest.import_rows(con, "account", [{"_id": "s1", "name": "Sample Co"}], "sample")
+    with pytest.raises(ValueError, match="The demo is on"):
+        export.preview(con, {"plan_id": 1, "layout": "instantly"})
+
+
+async def test_the_tool_s_results_imported_later_are_linked_to_the_plan_and_arm(con, tmp_path):
+    await approved_plan(con)
+    _, arm = await planned_draft(con)
+    await run_export(con, export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))}))
+    results = tmp_path / "instantly-results.csv"
+    results.write_text("Email,Campaign,Lead Status,Last Contacted\n"
+                       f"ana@haulier1.example,Plan 1 haulage,Interested,{export.today()}\n")
+    platforms.import_outbound(con, results)
+    row = next(h for h in platforms.history(con) if h["email"] == "ana@haulier1.example")
+    assert row["via_export"] == {"tool": "instantly", "plan": 1, "version": 1, "arm": arm["id"]}
+    assert row["source"] == "instantly"
+
+
+def test_outreach_preview_lists_export_campaign_and_the_tool_list_is_unchanged():
+    from hunter_outreach import mcp_server, registry
+
+    assert "export_campaign" in mcp_server.OUTREACH_ACTIONS and "export_campaign" in registry.HOOKS
+    doc = " ".join(mcp_server.outreach_preview.__doc__.split())
+    assert "export_campaign (plan_id, layout: instantly, smartlead, lemlist or generic, folder, include)" in doc
+    assert len(mcp_server.TOOLS) == 19
+
+
+async def test_exporting_the_same_plan_again_finds_no_lead_and_says_why(con, tmp_path):
+    await approved_plan(con)
+    await planned_draft(con)
+    await run_export(con, export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))}))
+    with pytest.raises(ValueError, match="No lead of plan 1 is ready to export"):
+        export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))})
