@@ -26,7 +26,7 @@ Where an item says it is for the security review, that review has not been done 
 ## Outreach
 
 - **Wikidata lists mostly larger, well-known companies.** Small firms are often missing, and a change to how Wikidata records industries or staff numbers would shrink results without an error. Cold email: no. Your own list and the other providers stay available.
-- **At the volumes outreach runs at, the GTM plan cannot rank plans or angles.** It steers the next batch and catches large failures. At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm. Cold email: no.
+- **At the volumes outreach runs at, the GTM plan cannot rank plans or angles.** At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm. Cold email: no.
 - **The Claude Desktop extension file is the brain only.** Outreach needs the Claude Code
   plugin. Cold email: no. Without the outreach server, nothing is sent.
 - **Starting the sender at login works on macOS only.** On other systems the owner would have to

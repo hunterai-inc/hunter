@@ -207,7 +207,7 @@ save with `outreach_save_key` is read from a file that holds only the key. Hunte
 
 Customer data stays on your computer and out of Git.
 
-## What O1 does not do
+## What outreach does not do yet
 
 - Drafting answers to replies, and booking meetings (O3).
 - Outlook, SMTP and other mailboxes, LinkedIn, phone and text (O4 or later).

@@ -80,7 +80,7 @@ does the counting.
 |---|---|
 | Model API key | **None.** Hunter calls no model. |
 | CRM key | **None.** A connector you added to Claude pulls the records, and Claude passes them over. |
-| Network | The brain (`hunter-ai`) makes **no network calls** and holds no keys. The outreach package (`hunter-outreach`) reaches company websites, the search providers you approve, and Gmail. It keeps the Gmail permission in this computer's keychain. |
+| Network | The brain (`hunter-ai`) makes **no network calls** and holds no keys. The outreach package (`hunter-outreach`) reaches company websites, Wikidata's public query service, the search providers you approve, and Gmail. It keeps the Gmail permission in this computer's keychain. |
 | Your data | SQLite files in a folder on your computer. |
 | Price | Free and open source. You pay for your Claude plan and nothing for Hunter. A paid search or email-checking provider costs money only if you choose one and approve the spend. |
 
@@ -247,7 +247,7 @@ you approve it.
 5. Hunter finds the person to email and grades the address. An address it is not sure of waits.
 6. Claude drafts three emails per company with you. You approve them in one preview that shows every recipient, text and time.
 7. A small background sender sends the approved emails at their times. It checks six things before every email. A reply, a bounce or an opt-out stops that person's follow-ups at once.
-8. After each batch, the counts tilt the next split towards the arm getting interested replies. Every change to the plan itself is shown to you first. At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm.
+8. As reply windows close (14 days after a person's last email), the counts tilt the next split towards the arm getting interested replies. Every change to the plan itself is shown to you first. At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm.
 
 Say "pause outreach" and every send stops. Details: [Outreach](docs/outreach.md).
 

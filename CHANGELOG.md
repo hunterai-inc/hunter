@@ -27,7 +27,7 @@ still change behaviour.
   the owner's Gmail through a background sender with six fail-closed checks; replies, bounces and
   opt-outs cancel follow-ups at once; reply sorting with quotes; reply rates by angle, source and
   check; trial counts.
-- Seventeen outreach tools and the `hunter-outreach` skill.
+- Seventeen outreach tools at first (nineteen now, below) and the `hunter-outreach` skill.
 - The Gmail permission and paid keys live in the macOS keychain.
 
 - The hunt: check sets, quoted check answers from prospects' own websites, a fit ranking, and
