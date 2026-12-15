@@ -11,6 +11,7 @@ TOOLS = {
     "hunter_search", "hunter_get", "hunter_win_loss", "hunter_find_patterns", "hunter_next_conversation",
     "hunter_record_facts", "hunter_report", "hunter_sellbird_brief", "hunter_demo", "hunter_review_fact", "hunter_sql",
     "hunter_leads", "hunter_lead", "hunter_record_checks", "hunter_preview_action", "hunter_run_action",
+    "hunter_predict", "hunter_backtest",
 }
 RECORD = {"Record ID": "9001", "Deal Name": "Connector deal", "Deal Stage": "Closed Won", "Amount": 5000}
 
@@ -40,6 +41,9 @@ def test_the_server_speaks_mcp_over_stdio(tmp_path):
                 out["replies"] = await call("hunter_find_patterns", {"goal": "replied"})
                 out["no_sellbird"] = await call("hunter_connect_sellbird", {"path": str(tmp_path / "nowhere")})
                 out["review"] = await call("hunter_review_fact", {"fact_id": 999999, "verdict": "rejected"})
+                out["predict"] = await call("hunter_predict", {"kind": "deal", "as_of": "2026-12-15"})
+                out["backtest"] = await call("hunter_backtest", {"kind": "deal", "as_of": "2026-12-15"})
+                out["bad_kind"] = await call("hunter_predict", {"kind": "lead"})
                 out["demo"] = await call("hunter_demo", {"action": "start"})
                 out["demo_status"] = await call("hunter_status", {})
                 return out
@@ -56,6 +60,9 @@ def test_the_server_speaks_mcp_over_stdio(tmp_path):
     assert "Nothing is recorded yet" in body(out["replies"])["note"]
     assert out["no_sellbird"].is_error and "Could not find Sellbird" in out["no_sellbird"].content[0].text
     assert out["review"].is_error and "No fact has id 999999" in out["review"].content[0].text
+    assert body(out["predict"])["question"] == "estimated chance of being won" and body(out["predict"])["decided"]["total"] > 0
+    assert "origins" in body(out["backtest"]) and body(out["backtest"])["stored_as_event"]
+    assert out["bad_kind"].is_error and "kind must be deal or prospect." in out["bad_kind"].content[0].text
     assert body(out["demo"])["workspace"] == "demo"
     assert body(out["demo_status"])["demo"] is True and body(out["demo_status"])["objects"]["deal"] == 300
 

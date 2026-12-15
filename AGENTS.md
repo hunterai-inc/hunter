@@ -86,7 +86,7 @@ Python 3.11 and 3.12. The suite has never been run on Windows.
 - **Versions move together.** `pyproject.toml`, `manifest.json` and
   `.claude-plugin/plugin.json` carry the same version. `scripts/build_bundle.py` stops if
   the first two differ.
-- **The tool list is a contract.** `tests/test_mcp.py` holds the twenty-one tool names, and
+- **The tool list is a contract.** `tests/test_mcp.py` holds the twenty-three tool names, and
   `outreach/tests/test_mcp.py` holds the nineteen outreach tool names, under the same rule. Adding,
   renaming or removing a tool means updating that test, [docs/tools.md](docs/tools.md), the
   README's tools tables and the skills that name the tool.
