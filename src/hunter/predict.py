@@ -819,7 +819,7 @@ def _fit_model(fitted: Fitted, train: list[Unit], at: str, kind: str, gains: dic
     the same fit as standardising the columns, while the rows stay sparse. The penalty is chosen by
     log loss on the latest 25% of the training units, then the model is refitted on all of them.
     """
-    recent = sorted(train, key=lambda u: u.decided_at or at)[-MAX_T2_UNITS:]
+    recent = sorted(train, key=lambda u: (u.decided_at or at, u.id))[-MAX_T2_UNITS:]
     rows_of = [[row_at(u, t) for t in _row_times(u, kind, at)] for u in recent]
     model = Model(Fit([], []), _columns(fitted, rows_of, gains), [], 0.0, len(recent))
     data: list[tuple[Row, float, float, int]] = []
@@ -867,7 +867,8 @@ def _fit_model(fitted: Fitted, train: list[Unit], at: str, kind: str, gains: dic
 
 
 def fit_tiers(train: list[Unit], at: str, kind: str = "deal", excluded: frozenset[str] | set[str] = frozenset()) -> Fitted:
-    """Fit every tier the counts allow on decided units. Units must all be decided before `at`."""
+    """Fit every tier the counts allow on the units in `train` decided before `at`; any other is left out."""
+    train = [u for u in train if u.outcome is not None and u.decided_at and u.decided_at < at]
     yes_word, no_word = WORDS[kind]
     k, n = sum(u.outcome for u in train), len(train)
     fitted = Fitted(kind, n, k, "none", jeffreys(k, n))
@@ -930,6 +931,7 @@ def fit_tiers(train: list[Unit], at: str, kind: str = "deal", excluded: frozense
 
 def predict_unit(fitted: Fitted, unit: Unit, when: str) -> dict:
     """Each tier's estimate for one unit as of a day: {tier: (estimate, low, high)}, and its T1 segment."""
+    unit_word = fitted.kind
     out: dict = {"T0": fitted.base, "segment": None}
     if fitted.allowed == "none":
         return out
@@ -943,7 +945,10 @@ def predict_unit(fitted: Fitted, unit: Unit, when: str) -> dict:
             out["segment"] = {"dimension": seg.dimension, "value": value, "yes": k, "of": n}
         else:
             out["T1"] = fitted.base
-            out["segment"] = {"dimension": seg.dimension, "value": value, "yes": None, "of": None}
+            reason = (f"no {seg.dimension} is recorded for this {unit_word}" if value == UNKNOWN else
+                      f"its {value} {seg.dimension} group has fewer than {MIN_SEGMENT} decided {fitted.kind}s"
+                      if value == OTHER else f"its {seg.dimension} value has fewer than {MIN_SEGMENT} decided {fitted.kind}s")
+            out["segment"] = {"dimension": seg.dimension, "value": value, "yes": None, "of": None, "reason": reason}
     if fitted.model:
         out["T2"] = model_interval(fitted.model.fit, _encode(row, fitted.model, fitted))
     out["row"] = row
@@ -1068,7 +1073,7 @@ def backtest_units(units: list[Unit], kind: str, as_of: str, excluded: frozenset
     if kind == "deal" and units and not any(u.start for u in units):
         result["notes"].append("No deal has a create date, so the history cannot be replayed.")
         return result
-    origins = origins_for(units, as_of)
+    origins = origins_for([u for u in units if u.id not in undated], as_of)
     if not origins:
         result["notes"].append(f"Fewer than {MIN_DECIDED} {kind}s have a decided date before {as_of}, so there is "
                                "no month to replay yet.")
@@ -1079,7 +1084,7 @@ def backtest_units(units: list[Unit], kind: str, as_of: str, excluded: frozenset
     outcome = {u.id: u.outcome for u in units}
     for i, t in enumerate(origins):
         end = end_of[t]
-        train = [u for u in units if u.outcome is not None and u.decided_at and u.decided_at < t]
+        train = [u for u in units if u.outcome is not None and u.decided_at and u.decided_at < t and u.id not in undated]
         fitted = fit_tiers(train, t, kind, excluded)
         live = 0
         for u in units:
@@ -1105,7 +1110,7 @@ def backtest_units(units: list[Unit], kind: str, as_of: str, excluded: frozenset
     result.update(scored_units=len(scored) + len(still_open), resolved=len(scored), unresolved=len(still_open))
     for tier in ("T0", "T1", "T2"):
         groups, flat = [], []
-        for unit_id, preds in scored.items():
+        for unit_id, preds in sorted(scored.items()):  # by id, so the bootstrap does not depend on query order
             ran = [p for _, p in preds if tier in p]
             if not ran:
                 continue
@@ -1142,7 +1147,8 @@ def tier_and_label(fitted: Fitted, bt: dict) -> tuple[str, str, list[str]]:
             tier = lower
             continue
         if not interval:
-            notes.append(f"{tier}: too few resolved predictions to check.")
+            notes.append(f"{tier}: too few resolved predictions to check." if tier in bt["tiers"] else
+                         f"{tier}: this tier did not run at any month of the replay, so it could not be checked.")
         return tier, "backtested" if interval and interval[0] > 0 else "estimate", notes
     return (tier, "base rate", notes) if tier == "T0" else ("none", "insufficient data", notes)
 
@@ -1200,10 +1206,7 @@ def _one(fitted: Fitted, unit: Unit, preds: dict, tier: str, label: str, kind: s
     used = tier
     if tier == "T1" and segment and segment["of"] is None:
         used, label = "T0", "base rate"
-        why["T0"] = (f"T0: no {segment['dimension']} is recorded for this {kind}, so Hunter gives your overall rate."
-                     if segment["value"] == UNKNOWN else
-                     f"T0: its {segment['dimension']} group has fewer than {MIN_SEGMENT} decided {kind}s, so Hunter "
-                     "gives your overall rate.")
+        why["T0"] = f"T0: {segment['reason']}, so Hunter gives your overall rate."
     why["T1"] = f"T1: {segment['dimension'] if segment else ''} predicted past {kind}s better than the overall rate."
     if fitted.model:
         why["T2"] = (f"T2: ridge logistic regression on {len(fitted.model.fields)} fields "

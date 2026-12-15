@@ -28,9 +28,9 @@ def test_the_server_speaks_mcp_over_stdio(tmp_path):
         )
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
-                await session.initialize()
+                init = await session.initialize()
                 call = session.call_tool
-                out = {"names": {tool.name for tool in (await session.list_tools()).tools}}
+                out = {"instructions": init.instructions, "names": {tool.name for tool in (await session.list_tools()).tools}}
                 out["imported"] = await call("hunter_import", {"path": str(tmp_path / "s")})
                 out["status"] = await call("hunter_status", {})
                 out["next"] = await call("hunter_next_conversation", {})
@@ -41,8 +41,8 @@ def test_the_server_speaks_mcp_over_stdio(tmp_path):
                 out["replies"] = await call("hunter_find_patterns", {"goal": "replied"})
                 out["no_sellbird"] = await call("hunter_connect_sellbird", {"path": str(tmp_path / "nowhere")})
                 out["review"] = await call("hunter_review_fact", {"fact_id": 999999, "verdict": "rejected"})
-                out["predict"] = await call("hunter_predict", {"kind": "deal", "as_of": "2026-12-15"})
-                out["backtest"] = await call("hunter_backtest", {"kind": "deal", "as_of": "2026-12-15"})
+                out["predict"] = await call("hunter_predict", {"kind": "deal", "as_of": ""})
+                out["backtest"] = await call("hunter_backtest", {"kind": "deal", "as_of": ""})
                 out["bad_kind"] = await call("hunter_predict", {"kind": "lead"})
                 out["demo"] = await call("hunter_demo", {"action": "start"})
                 out["demo_status"] = await call("hunter_status", {})
@@ -51,6 +51,7 @@ def test_the_server_speaks_mcp_over_stdio(tmp_path):
     out = asyncio.run(scenario())
     body = lambda result: json.loads(result.content[0].text)
     assert out["names"] == TOOLS
+    assert "never say a deal will close or a person will reply" in out["instructions"]
     assert not out["imported"].is_error and body(out["status"])["objects"]["deal"] == 40
     assert "text" in body(out["next"]) and body(out["next"])["remaining"] > 0
     assert body(out["counted"])["rows"] == [[40]]

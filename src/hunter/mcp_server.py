@@ -127,6 +127,7 @@ def hunter_predict(kind: str = "deal", ids: list[str] | None = None, as_of: str 
     open one. as_of is a past date, YYYY-MM-DD, to see what Hunter would have estimated then; empty means
     today. Each estimate carries its interval, tier (T0 base rate, T1 segment rate, T2 model), label and the
     counts behind it, highest first. An estimate is not a forecast, and a field is not a cause.
+    The first call for a given set of data stores its backtest as an event.
     """
     with closing(store.connect()) as con:
         return predict.predict(con, kind, ids, as_of, limit, offset)
@@ -138,6 +139,7 @@ def hunter_backtest(kind: str = "deal", as_of: str = "") -> dict:
 
     Returns each tier's Brier score, log loss and Brier skill against the overall rate, each with a 90%
     interval and a verdict, the per-month counts, and the calibration table or why it is absent.
+    The first call for a given set of data stores its backtest as an event.
     """
     with closing(store.connect()) as con:
         return predict.backtest(con, kind, as_of)

@@ -433,7 +433,8 @@ def test_a_rare_value_is_pooled_into_other():
 def test_a_unit_with_no_value_for_the_segment_field_gets_the_base_rate():
     fitted = predict.fit_tiers(history(30, 10, industry=leaning), AT)
     preds = predict.predict_unit(fitted, unit(99, None), AT)
-    assert preds["T1"] == fitted.base and preds["segment"] == {"dimension": "industry", "value": "unknown", "yes": None, "of": None}
+    assert preds["T1"] == fitted.base and preds["segment"] == {"dimension": "industry", "value": "unknown", "yes": None, "of": None,
+                                                    "reason": "no industry is recorded for this deal"}
 
 
 def test_one_outcome_only_gives_the_base_rate_and_says_why():
@@ -539,12 +540,39 @@ def test_with_no_signal_nothing_is_labelled_backtested():
         bt = predict.backtest_units(found, "deal", as_of)
         fitted = predict.fit_tiers([u for u in found if u.outcome is not None], predict.next_day(as_of))
         assert predict.tier_and_label(fitted, bt)[1] != "backtested", seed
+        for tier in ("T1", "T2"):
+            if tier in bt["tiers"] and bt["tiers"][tier].get("skill") is not None:
+                assert bt["tiers"][tier]["skill"] < 0.02, (seed, tier)
+
+
+def test_a_fact_equal_to_the_outcome_dated_on_the_close_day_gives_no_skill(monkeypatch):
+    seen = []
+    real = predict.fit_tiers
+
+    def spy(train, at, *args, **kwargs):
+        seen.append((at, [u for u in train if not u.decided_at or u.decided_at >= at]))
+        return real(train, at, *args, **kwargs)
+
+    monkeypatch.setattr(predict, "fit_tiers", spy)
+    for seed in range(3):
+        found, as_of = synthetic(seed=seed, signal=False)
+        for u in found:
+            if u.outcome is not None:
+                u.features.append(predict.Feature("leak", "yes" if u.outcome else "no", u.decided_at, "conversation_date"))
+        bt = predict.backtest_units(found, "deal", as_of)
+        fitted = predict.fit_tiers([u for u in found if u.outcome is not None], predict.next_day(as_of))
+        for tier in ("T1", "T2"):
+            interval = bt["tiers"].get(tier, {}).get("skill_interval")
+            assert not interval or interval[0] <= 0, (seed, tier)
+        assert predict.tier_and_label(fitted, bt)[1] != "backtested", seed
+    assert seen and all(not late for _, late in seen)
 
 
 def test_a_tier_with_under_twenty_resolved_predictions_is_not_scored():
     found, as_of = synthetic(seed=2, decided=40, months=4)
     bt = predict.backtest_units(found, "deal", as_of)
-    assert any(t.get("verdict") == "too few resolved predictions to check" for t in bt["tiers"].values()) or not bt["tiers"]
+    assert bt["tiers"]["T0"]["verdict"] == "too few resolved predictions to check"
+    assert all(e["verdict"] == "too few resolved predictions to check" for e in bt["tiers"].values())
 
 
 def test_with_no_create_dates_the_history_cannot_be_replayed():
@@ -800,3 +828,44 @@ def test_a_bounce_after_the_as_of_day_is_not_counted(con):
     con.commit()
     found, info = predict.prospect_units(con, "2026-02-01")
     assert [u.id for u in found] == ["p-1"] and info["bounced"] == 0
+
+
+# --- fix round 1 ----------------------------------------------------------------------------------
+
+
+def test_a_small_other_segment_gives_the_base_rate_with_a_reason():
+    rare = [unit(100 + i, i % 2, industry=f"rare{i}") for i in range(4)]
+    fitted = predict.fit_tiers(history(30, 10, industry=leaning) + rare, AT)
+    assert fitted.allowed == "T1"
+    preds = predict.predict_unit(fitted, unit(999, None, industry="rare0"), AT)
+    seg = preds["segment"]
+    assert seg["value"] == "other" and seg["yes"] is None and seg["of"] is None
+    assert "other" in seg["reason"] and "fewer than 5" in seg["reason"]
+    assert preds["T1"] == fitted.base
+
+
+def test_fit_tiers_drops_units_not_decided_before_the_cut_off():
+    late = [unit(100 + i, i % 2, decided="2025-09-01", industry="a") for i in range(10)]
+    on_day = [unit(200, 1, decided=AT, industry="a")]
+    fitted = predict.fit_tiers(history(30, 10, industry=leaning) + late + on_day, AT)
+    assert fitted.decided == 30 and fitted.yes == 10
+
+
+def test_a_tier_that_never_ran_has_its_own_note():
+    fitted = predict.fit_tiers(history(30, 10, industry=leaning), AT)
+    _, _, notes = predict.tier_and_label(fitted, {"tiers": {"T0": {}}})
+    assert notes and "too few resolved" not in notes[0] and "did not run" in notes[0]
+
+
+def test_the_intervals_do_not_depend_on_the_order_of_the_units():
+    found, as_of = synthetic(seed=5, decided=150)
+    a = predict.backtest_units(found, "deal", as_of)["tiers"]
+    b = predict.backtest_units(list(reversed(found)), "deal", as_of)["tiers"]
+    assert a == b
+
+
+def test_a_deal_closed_before_it_was_created_is_left_out_of_training_too():
+    found, as_of = synthetic(seed=3, decided=200)
+    plain = predict.backtest_units(found, "deal", as_of)["origins"]
+    odd = predict.Unit("odd", "Odd deal", "2025-06-01", "2024-03-01", 1)
+    assert predict.backtest_units(found + [odd], "deal", as_of)["origins"] == plain
