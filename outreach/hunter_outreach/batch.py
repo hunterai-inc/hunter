@@ -137,6 +137,18 @@ def _plan_inputs(con, v: dict, rows: list[dict], inputs: dict) -> None:
         item["arm"] = drafted[f"outbox:{item['id']}"]["arm"]
 
 
+def _no_arms(con, rows: list[dict]) -> None:
+    """With no plan approved, a draft made on an arm is refused: the plan it was drafted under is gone."""
+    from . import plan
+
+    drafted = plan.drafted_arms(con)
+    stale = [r for r in rows if f"outbox:{r['id']}" in drafted]
+    if stale:
+        raise ValueError("These drafts cannot be approved:\n- " + "\n- ".join(
+            f"Email {r['id']} to {r['to_email']}: it was drafted under a plan that is no longer approved; draft it "
+            "again." for r in stale))
+
+
 def preview(con, item_ids=None) -> dict:
     from . import plan
 
@@ -148,6 +160,8 @@ def preview(con, item_ids=None) -> dict:
     v = plan.current(con)
     if v and rows:
         _plan_inputs(con, v, rows, inputs)
+    elif rows:
+        _no_arms(con, rows)
     shown = actions.preview(con, "approve_emails", 0, inputs)
     zone = ZoneInfo(s["timezone"])
     people = {p["id"]: p for p in sb.rows(

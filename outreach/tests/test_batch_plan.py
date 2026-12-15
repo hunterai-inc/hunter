@@ -96,3 +96,15 @@ async def test_an_arm_paused_after_the_allocation_opened_is_shown_paused_with_no
     shown = plan.split_view(con, plan.current(con), plan.open_allocation(con, create=False))
     row = next(r for r in shown if r["arm"] == paused)
     assert row["status"] == "paused" and row["slots"] == 0 and row["share"] == 0.0
+
+
+async def test_with_no_plan_approved_drafts_made_under_a_retired_plan_are_refused_in_the_preview(con):
+    await approved_plan(con)
+    ids = await drafted_under_plan(con, n=1)
+    actions.run(con, plan.retire_preview(con)["preview_id"], "test")
+    assert plan.current(con) is None
+    with pytest.raises(ValueError, match="it was drafted under a plan that is no longer approved; draft it again") as no:
+        batch.preview(con)
+    assert f"{ids[0]}" in str(no.value)
+    with pytest.raises(ValueError, match="no longer approved"):
+        batch.preview(con, ids[1:])  # a follow-up alone is refused too
