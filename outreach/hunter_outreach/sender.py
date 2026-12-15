@@ -15,7 +15,7 @@ import re
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from hunter import actions, checks, store
+from hunter import actions, checks, platforms, store
 from hunter.store import log
 
 from . import batch, find, plan, sb, sendcheck, settings, setup
@@ -102,6 +102,7 @@ async def cycle(*, gmail=None, now: datetime | None = None, clock=None, sleep=as
         try:
             # The inbox is read even while paused: an opt-out must not be missed, and Gmail only looks back 7 days.
             inbox = await read_inbox(con, st, gmail, s, clock())
+            await imported_stops(con, st)
             if not await _guarded(con, st, now):  # the plan's guardrails could not run: nothing is sent
                 return {"inbox": inbox, "sent": 0, "guard": "error"}
             paused = await st.get_setting(PAUSED)
@@ -213,6 +214,23 @@ async def bounce(con, st, item: dict) -> None:
     if total >= BOUNCES_AFTER and bounces / total > BOUNCE_RATE:
         await pause(con, st, f"{bounces} of {total} emails bounced, more than {BOUNCE_RATE:.0%}. Sending paused itself; "
                              "check the addresses before resuming.")
+
+
+async def imported_stops(con, st) -> dict:
+    """Stops found in other tools' exports. Each opt-out or bounce goes on the outreach records' do-not-contact list
+    (Sellbird's suppression list, which check 2 reads), and Hunter's approved emails to that address, or to an
+    address it exported, are cancelled, each only while it is still approved."""
+    added = cancelled = 0
+    for address, entry in platforms.blocked(con).items():
+        if "@" in address:
+            added += await st.add_suppression("address", address, entry["reason"], f"import:{entry['source']}")
+    for row in sb.rows("SELECT id, to_email FROM outbox WHERE status='approved' AND campaign_id LIKE 'hunter:%'"):
+        reason = sendcheck.stop_reason(con, row["to_email"])
+        if reason and await sb.cancel_approved(st, row["id"], reason):
+            actions.record_decision(con, "cancel_email", f"outbox:{row['id']}", reason=reason)
+            cancelled += 1
+    con.commit()
+    return {"suppressed": added, "cancelled": cancelled}
 
 
 async def reply(con, st, p, sent: list[dict], message, s: dict) -> bool:

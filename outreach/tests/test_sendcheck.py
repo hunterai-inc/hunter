@@ -266,3 +266,68 @@ async def test_another_tool_s_send_or_reply_alone_does_not_cancel_hunter_s_email
     _, ids = await sendable(con)
     import_results(con, tmp_path, "interested")
     assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == ("send", "")
+
+
+def address_as(item_id, address):
+    """The email and its person both carrying this address, written as given. Check 2 alone is run on it: check 1
+    would hold an email changed after approval."""
+    raw = sqlite3.connect(sb.db_path())
+    raw.execute("UPDATE prospects SET email=? WHERE id=?", (address, item(item_id)["prospect_id"]))
+    raw.commit()
+    raw.close()
+    return {**item(item_id), "to_email": address}
+
+
+async def test_check_2_cancels_an_email_to_an_address_hunter_exported_to_another_tool(con):
+    from hunter.store import log
+
+    _, ids = await sendable(con)
+    log(con, "campaign_exported", "chat", plan=1, version=1, layout="instantly", files=[], preview_id="1-x",
+        leads=[{"email": "ana@lakeview.example", "arm": "arm-1"}])
+    con.commit()
+    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == (
+        "cancel", "The address was exported to Instantly for plan 1")
+
+
+async def test_an_export_written_with_capitals_and_spaces_still_stops_the_address(con):
+    from hunter.store import log
+
+    _, ids = await sendable(con)
+    log(con, "campaign_exported", "chat", plan=1, version=1, layout="instantly", files=[], preview_id="1-x",
+        leads=[{"email": " Ana@LakeView.example ", "arm": "arm-1"}])
+    con.commit()
+    assert (await sendcheck.check_all(await ctx_for(con), item(ids[0])))[0] == "cancel"
+
+
+async def test_check_2_cancels_a_send_to_an_address_written_with_capitals_and_spaces(con, tmp_path):
+    _, ids = await sendable(con)
+    import_results(con, tmp_path, "unsubscribed", unsubscribed="yes")
+    row = address_as(ids[0], " Ana@LakeView.example ")
+    assert await sendcheck.person(await ctx_for(con), row) == (
+        "cancel", "The address opted out in another tool's results")
+
+
+def log_stop(con, value, type_="do_not_contact_added"):
+    from hunter.store import log
+
+    log(con, type_, "hunter", value=value, kind="address", source="instantly", reason="opted_out")
+    con.commit()
+
+
+@pytest.mark.parametrize("stored, sent_to", [
+    ("ana+news@lakeview.example", "ana@lakeview.example"),
+    ("ana@lakeview.example", "ana+news@lakeview.example"),
+    (" Ana+Promo@LakeView.example ", "ana@lakeview.example"),
+    ("ana+a@lakeview.example", "ana+b@lakeview.example"),
+])
+async def test_a_stop_and_a_send_match_across_plus_tags_in_both_directions(con, stored, sent_to):
+    _, ids = await sendable(con)
+    log_stop(con, stored)
+    row = address_as(ids[0], sent_to)
+    assert await sendcheck.person(await ctx_for(con), row) == ("cancel", "The address opted out in Instantly's results")
+
+
+async def test_a_stop_for_one_address_does_not_stop_another_person_at_the_same_company(con):
+    _, ids = await sendable(con)
+    log_stop(con, "bob@lakeview.example")
+    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == ("send", "")

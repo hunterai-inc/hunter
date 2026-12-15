@@ -724,3 +724,12 @@ def test_an_imported_deal_carries_its_source_into_estimated_chances_and_no_outre
     assert sources == {"inbound", "instantly"}
     excluded, _ = predict.guard(units)
     assert {"interested", "unsubscribed", "steps_sent"} <= {e["dimension"] for e in excluded}
+
+
+def test_an_exported_address_is_found_whatever_its_capitals_or_spaces(con):
+    from hunter.store import log
+
+    log(con, "campaign_exported", "chat", plan=1, version=1, layout="instantly", files=[], preview_id="1-x",
+        leads=[{"email": " Ana@LakeView.example ", "arm": "arm-1"}])
+    con.commit()
+    assert list(platforms.exported(con)) == ["ana@lakeview.example"]

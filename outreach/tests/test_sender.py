@@ -457,3 +457,36 @@ async def test_a_bounce_naming_the_whole_address_is_still_matched(con):
                            subject="Delivery Status Notification (Failure)", bounce=True)]
     await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
     assert events(con, "outreach_bounce") == 1
+
+
+async def test_an_imported_opt_out_cancels_approved_emails_before_any_send_and_goes_on_do_not_contact(con, tmp_path):
+    from hunter import platforms
+
+    await sendable(con)
+    path = tmp_path / "instantly-results.csv"
+    path.write_text("email,campaign,status,unsubscribed\nana@lakeview.example,Spring,unsubscribed,yes\n")
+    platforms.import_outbound(con, path, "generic")
+    platforms.import_outbound(con, path, "generic")
+    gmail = StandInGmail()
+    out = await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert gmail.sent == [] and out["sent"] == 0 and statuses() == {1: "cancelled", 2: "cancelled", 3: "cancelled"}
+    st = await sb.state()
+    assert await st.is_suppressed("ana@lakeview.example") == "opted_out"
+    assert events(con, "do_not_contact_added") == 1
+    reasons = {r["error"] for r in sb.rows("SELECT error FROM outbox")}
+    assert reasons == {"The address opted out in another tool's results"}
+
+
+async def test_an_imported_bounce_cancels_approved_emails_only_while_they_are_still_approved(con, tmp_path):
+    from hunter import platforms
+
+    _, ids = await sendable(con)
+    st = await sb.state()
+    await st.update_outbox_item(ids[0], status="sent", sent_at=NOW.isoformat(timespec="seconds"))
+    path = tmp_path / "results.csv"
+    path.write_text("email,campaign,status,bounced\nana@lakeview.example,Spring,bounced,yes\n")
+    platforms.import_outbound(con, path, "generic")
+    done = await sender.imported_stops(con, st)
+    assert done == {"suppressed": 1, "cancelled": 2} and statuses() == {1: "sent", 2: "cancelled", 3: "cancelled"}
+    assert await st.is_suppressed("ana@lakeview.example") == "bounced"
+    assert await sender.imported_stops(con, st) == {"suppressed": 0, "cancelled": 0}

@@ -670,7 +670,7 @@ def exported(con) -> dict[str, list[dict]]:
     for r in con.execute("SELECT ts, payload FROM event WHERE type='campaign_exported' ORDER BY id"):
         p = json.loads(r["payload"])
         for lead in p["leads"]:
-            out.setdefault(lead["email"], []).append({"tool": p["layout"], "plan": p["plan"], "version": p["version"],
+            out.setdefault(str(lead["email"]).strip().lower(), []).append({"tool": p["layout"], "plan": p["plan"], "version": p["version"],
                                                       "arm": lead["arm"], "day": r["ts"][:10]})
     return out
 

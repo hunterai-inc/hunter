@@ -92,8 +92,6 @@ async def person(ctx: Context, item: dict) -> tuple[str, str]:
         return "hold", f"The person's status is {p.status}, which Hunter does not send to"
     if p.email_status == "invalid":
         return "cancel", "The address bounced"
-    if (p.email or "").lower() != str(item["to_email"]).lower():
-        return "hold", "The address no longer matches the person's"
     suppressed = await ctx.st.is_suppressed(item["to_email"])
     if suppressed:
         return "cancel", f"The address is on do-not-contact ({suppressed})"
@@ -102,6 +100,9 @@ async def person(ctx: Context, item: dict) -> tuple[str, str]:
     stopped = stop_reason(ctx.con, item["to_email"])
     if stopped:
         return "cancel", stopped
+    # every stop above reads the address the email goes to, so a stop is never missed because the address differs
+    if (p.email or "").lower() != str(item["to_email"]).lower():
+        return "hold", "The address no longer matches the person's"
     found = ctx.con.execute("SELECT payload FROM event WHERE type='person_found' AND json_extract(payload, '$.prospect')=?"
                             " ORDER BY id DESC LIMIT 1", (item["prospect_id"],)).fetchone()
     if not found:
@@ -114,13 +115,32 @@ async def person(ctx: Context, item: dict) -> tuple[str, str]:
     return ("send", "") if ok else ("hold", why)
 
 
+def _plain(value) -> str:
+    """A stored address or domain as the matcher reads it: trimmed, lowercase, the +tag of an address dropped."""
+    text = str(value or "").strip().lower()
+    local, at, host = text.rpartition("@")
+    return f"{local.split('+', 1)[0]}@{host}" if at else text
+
+
 def stop_reason(con, email: str) -> str:
-    """Why an opt-out or bounce found in another tool's results stops Hunter emailing this address; "" when none does.
-    The address or its whole domain may be blocked (platforms.blocked)."""
+    """Why another tool's results, or an export, stop Hunter emailing this address; "" when nothing does.
+
+    An opt-out or bounce found in an import (platforms.blocked), or an address Hunter exported to another tool,
+    which then sends to it under its own rules: Hunter never sends to it too. An address, with or without a +tag,
+    matches the same mailbox with any +tag, and a domain covers its subdomains: Sellbird's own matcher decides.
+    """
     address = str(email or "").strip().lower()
-    stops = platforms.blocked(con)
-    entry = stops.get(address) or stops.get(address.rpartition("@")[2])
-    return f"The address {platforms.why(entry)}" if entry else ""
+    stops: dict[str, dict] = {}
+    for value, entry in sorted(platforms.blocked(con).items(), key=lambda kv: kv[1]["reason"] != "opted_out"):
+        stops.setdefault(_plain(value), entry)  # an opt-out wins over a bounce
+    entry = stops.get(sb.do_not_contact_match(address, list(stops)))
+    if entry:
+        return f"The address {platforms.why(entry)}"
+    sent = {_plain(value): found for value, found in platforms.exported(con).items()}
+    found = sent.get(sb.do_not_contact_match(address, list(sent)))
+    if found:
+        return f"The address was exported to {platforms.TOOL_NAMES.get(found[0]['tool'], found[0]['tool'])} for plan {found[0]['plan']}"
+    return ""
 
 
 async def timing(ctx: Context, item: dict) -> tuple[str, str]:
