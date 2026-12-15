@@ -346,10 +346,10 @@ conversations. Full output and caveats: [bench/RESULTS.md](bench/RESULTS.md) and
 labelled `backtested` (false alarms), of 20 at each size, were 0 at 15, 0 at 30, 0 at 60, 1 at
 120, 0 at 300 and 0 at 600 decided deals. On invented deals with a planted signal, at 600 decided
 deals, 20 of 20 runs were labelled `backtested`, and the mean gap between Hunter's estimate and
-the true chance was 0.0508. 2,000 invented decided deals ran through `hunter_backtest` in 4.1
+the true chance was 0.0508. 2,000 invented decided deals ran through `hunter_backtest` in 4.2
 seconds. On the whole UCI Bank Marketing file (45,211 bank telemarketing calls from 2008 to 2010, of which
 the 24-month replay scored 17,495), the tier used was T2, the model, with a Brier skill of 0.2623
-against the overall rate (90% interval 0.2514 to 0.2733). The success rate in that file drifts over time, so part of this skill may come from the overall rate being badly calibrated: the base-rate tier's deciles estimated 0.05 to 0.108 against observed rates from 0.0 to 0.537. Its verdict was "better than your
+against the overall rate (90% interval 0.2514 to 0.2733). The success rate in that file drifts over time, so part of this skill may come from the overall rate being badly calibrated: the base-rate tier's eight calibration rows (equal estimates share a row) estimated 0.05 to 0.109 against observed rates from 0.096 to 0.52. Its verdict was "better than your
 overall rate". Neither is a real B2B pipeline: bank calls are not B2B email, and the invented deals are
 invented. Full output: [bench/predict/RESULTS.md](bench/predict/RESULTS.md).
 

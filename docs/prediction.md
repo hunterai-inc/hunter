@@ -96,8 +96,9 @@ the deal opened, and every result that uses one says so (`record_snapshot`).
 A guard leaves out fields that give the answer away, and lists each with its reason:
 
 1. A field that names the outcome, such as the stage, the close date or a lost reason, and any
-   field whose name says probability, forecast or weighted, which a CRM works out from the stage,
-   or lifecycle, which a CRM moves to customer when a deal is won. Hunter keeps only a deal's
+   field whose name says probability, forecast, weighted or projected, which a CRM works out from
+   the stage, closedwon or closedlost, as in HubSpot's date a deal entered that stage, or
+   lifecycle, which a CRM moves to customer when a deal is won. Hunter keeps only a deal's
    final stage, so the stage restates the outcome. So does a field with any of the values
    customer, client, former customer, churned, won, lost, closed won or closed lost (in any
    case), such as an account's type, which a CRM sets when a deal is won.
@@ -121,8 +122,8 @@ each tier it reports:
 - the **Brier skill** against your overall rate: above 0 is better, 0 the same, below 0 worse;
 - a 90% interval for each, from 1,000 resamples of your deals;
 - a verdict: better than your overall rate, not clearly better, or worse;
-- a calibration table, only when the scored deals include at least 200 of each outcome, and
-  otherwise the reason it is absent.
+- a calibration table of up to ten rows, equal estimates always in the same row, only when the
+  scored deals include at least 200 of each outcome, and otherwise the reason it is absent.
 
 The first call of either tool on new data runs the replay and stores it in Hunter's log as a
 `backtest` event, with counts and scores only. Later calls reuse it until your data changes or the
@@ -171,6 +172,9 @@ the tier below and says why.
   next.
 - **The calibration table counts predictions, not deals.** A deal scored in several months can
   appear in more than one of its rows.
+- **Equal estimates share one calibration row.** The rows hold about a tenth of the predictions
+  each, but a run of equal estimates is never split, so the overall rate and segment rates, which
+  give few distinct estimates, can have fewer than ten rows.
 - **The guard leaves out some ordinary fields.** Its name rule also catches names such as
   `forecasting_tool_used`, and its value rule a field such as a previous vendor's status with
   the value churned, which do not restate the outcome. Each one is listed in `excluded`.

@@ -22,6 +22,9 @@ from pathlib import Path
 from . import store
 from .store import log, now, secret
 
+# A CSV cell may be longer than Python's default 131,072 characters, such as a long note: read it rather than stop.
+csv.field_size_limit(max(csv.field_size_limit(), 32 * 1024 * 1024))
+
 # Column names seen in HubSpot, Salesforce and hand-made exports -> Hunter's property names.
 SYNONYMS = {
     "deal": {
@@ -86,12 +89,47 @@ CRM_SIGNALS = {"first name", "firstname", "last name", "lastname", "account name
                "annual revenue", "lead source", "lead status"}
 DATE_FORMATS = ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%m/%d/%Y", "%d/%m/%Y", "%m/%d/%y", "%b %d, %Y")
 COMPANY_SUFFIX = re.compile(r"\b(inc|llc|ltd|limited|corp|corporation|co|gmbh|plc|sa|bv|pty)\b\.?", re.I)
-FREE_MAIL = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "proton.me", "aol.com"}
-# Hosts many companies share. A page on one of them does not identify a company.
+# Free-mail domains: an address at one says nothing about the person's company. A subdomain counts too.
+FREE_MAIL = {
+    "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "passport.com",
+    "icloud.com", "me.com", "mac.com", "aol.com", "aim.com", "mail.com", "email.com", "usa.com",
+    "yahoo.com", "ymail.com", "rocketmail.com", "proton.me", "protonmail.com", "protonmail.ch", "pm.me",
+    "tutanota.com", "tutanota.de", "tuta.io", "hey.com", "fastmail.com", "fastmail.fm", "zoho.com", "zohomail.com",
+    "hushmail.com", "mailbox.org", "posteo.de", "posteo.net", "gmx.com", "gmx.net", "gmx.de", "gmx.at", "gmx.ch",
+    "web.de", "t-online.de", "freenet.de", "yandex.com", "yandex.ru", "ya.ru", "mail.ru", "bk.ru", "inbox.ru",
+    "list.ru", "rambler.ru", "qq.com", "foxmail.com", "163.com", "126.com", "yeah.net", "sina.com", "sohu.com",
+    "aliyun.com", "naver.com", "hanmail.net", "daum.net", "rediffmail.com", "seznam.cz", "wp.pl", "o2.pl",
+    "interia.pl", "onet.pl", "laposte.net", "orange.fr", "wanadoo.fr", "free.fr", "sfr.fr", "libero.it",
+    "virgilio.it", "tiscali.it", "btinternet.com", "sky.com", "comcast.net", "verizon.net", "att.net",
+    "sbcglobal.net", "bellsouth.net", "cox.net", "charter.net", "earthlink.net", "rogers.com", "shaw.ca",
+    "bigpond.com", "optusnet.com.au", "uol.com.br", "bol.com.br", "terra.com.br",
+    # the same providers under a country's domain
+    *(f"{name}.{tld}" for name in ("yahoo", "hotmail", "outlook", "live")
+      for tld in ("co.uk", "fr", "de", "it", "es", "ca", "nl", "be", "ie", "se", "dk", "no", "com.au", "co.in",
+                  "co.jp", "com.br", "com.mx", "com.ar", "co.za", "co.nz", "at", "ch", "pl", "pt", "gr", "in", "jp")),
+}
+# Hosts many companies share, free mail included: a page or an address on one does not identify a company. A
+# subdomain counts too, so sites.google.com and m.facebook.com are shared. checks.own_site reads this list too.
 SHARED_HOSTS = FREE_MAIL | {
     "facebook.com", "linkedin.com", "instagram.com", "twitter.com", "x.com", "youtube.com", "tiktok.com",
-    "linktr.ee", "yelp.com", "google.com",
+    "linktr.ee", "yelp.com", "google.com", "sites.google.com",
 }
+
+
+def _on(host: str, hosts: set[str]) -> bool:
+    """Whether a host is one of these or a subdomain of one."""
+    parts = host.split(".")
+    return any(".".join(parts[i:]) in hosts for i in range(len(parts) - 1))
+
+
+def free_mail(domain: str | None) -> bool:
+    """Whether an address at this domain is free mail, so it names no company."""
+    return _on(str(domain or "").strip().lower().rstrip("."), FREE_MAIL)
+
+
+def shared_host(host: str | None) -> bool:
+    """Whether a host is one many companies share, or a subdomain of one."""
+    return _on(str(host or "").strip().lower().rstrip("."), SHARED_HOSTS)
 INTERNAL = {"account_name", "account_domain", "account_id", "contact_email", "product"}
 DEMO_ON = (
     "The demo is on, and its company is invented. Turn the demo off (hunter_demo with action stop) "
@@ -104,12 +142,14 @@ def slug(text: str) -> str:
 
 
 def norm_domain(value: str | None) -> str:
+    """A company's domain from a website, a URL or an address: no scheme, path, query, port or www, and empty for
+    a shared host or free mail, or a subdomain of one."""
     if not value:
         return ""
-    value = re.sub(r"^[a-z]+://", "", str(value).strip().lower())
-    value = value.split("/")[0].split("@")[-1]
+    value = re.sub(r"^[a-z][a-z0-9+.-]*://", "", str(value).strip().lower())
+    value = re.split(r"[/?#]", value)[0].split("@")[-1].split(":")[0].rstrip(".")
     value = re.sub(r"^www\.", "", value) if "." in value else ""
-    return "" if value in SHARED_HOSTS else value
+    return "" if shared_host(value) else value
 
 
 def norm_name(value: str | None) -> str:
@@ -305,9 +345,29 @@ def resolve_product(con, name: str | None, src_id: int) -> int | None:
     return find_product(con, name) or upsert_object(con, "product", slug(name), name, {}, src_id)
 
 
+DEMO_KEY = "demo"  # a setting only sample.load writes: no import can set it, and hunter_sql cannot read settings
+
+
+def mark_demo(con) -> None:
+    """Mark this workspace as the invented company's. Only the demo's loader calls this."""
+    con.execute("INSERT OR REPLACE INTO setting(key, value) VALUES (?, '1')", (DEMO_KEY,))
+
+
+def is_demo(con) -> bool:
+    """Whether this workspace holds the invented company.
+
+    Marked by a setting, never by a source name, so records an owner imports under the name sample do not lock
+    the workspace. A demo loaded before the setting existed is known by its conversations under source sample,
+    which only the demo's loader stores: no import takes conversations under a name it is given.
+    """
+    if con.execute("SELECT 1 FROM setting WHERE key=?", (DEMO_KEY,)).fetchone():
+        return True
+    return bool(con.execute("SELECT 1 FROM source_record WHERE source='sample' AND kind='interaction' LIMIT 1").fetchone())
+
+
 def refuse_in_demo(con) -> None:
     """Real data must not mix with the invented company."""
-    if con.execute("SELECT 1 FROM source_record WHERE source='sample' LIMIT 1").fetchone():
+    if is_demo(con):
         raise ValueError(DEMO_ON)
 
 
@@ -320,9 +380,8 @@ def resolve_account(con, src_id, source, name=None, domain=None, ref=None, props
     domain, name_key = norm_domain(domain), norm_name(name)
     if not (domain or name_key or ref):
         return None
-    found = None
-    for alias in (f"id:{source}:{ref}" if ref else None, f"d:{domain}" if domain else None):
-        found = found or (find_alias(con, "account", alias) if alias else None)
+    found = find_alias(con, "account", f"id:{source}:{ref}") if ref else None
+    found = found or (find_alias(con, "account", f"d:{domain}") if domain else None)
     if not found and name_key:
         candidate = find_alias(con, "account", f"n:{name_key}")
         if candidate:
@@ -335,8 +394,13 @@ def resolve_account(con, src_id, source, name=None, domain=None, ref=None, props
     if domain:
         values["domain"] = domain
     if found:
-        row = con.execute("SELECT key, name FROM object WHERE id=?", (found,)).fetchone()
-        upsert_object(con, "account", row["key"], name or row["name"], values, src_id)
+        row = con.execute("SELECT key, name, props FROM object WHERE id=?", (found,)).fetchone()
+        # a name is changed by a source that already holds the account, or when it is only a domain: a lead typing "acme" never
+        # renames the CRM's Acme Corporation
+        placeholder = not row["name"] or row["name"] in (row["key"], json.loads(row["props"]).get("domain"), domain)
+        own = con.execute("SELECT 1 FROM alias WHERE type='account' AND object_id=? AND substr(alias, 1, ?)=? LIMIT 1",
+                          (found, len(f"id:{source}:"), f"id:{source}:")).fetchone()  # this source already holds it
+        upsert_object(con, "account", row["key"], (name or row["name"]) if own or placeholder else row["name"], values, src_id)
         if domain and row["key"].startswith("name:"):
             if con.execute("SELECT 1 FROM object WHERE type='account' AND key=?", (domain,)).fetchone():
                 log(con, "possible_duplicate", "hunter", name=name or row["name"], domains=[domain])
@@ -410,7 +474,7 @@ def import_rows(con: sqlite3.Connection, kind: str, rows: list[dict], source: st
                 continue
             name = row.get("name") or " ".join(filter(None, [row.get("first_name"), row.get("last_name")])) or email
             contact = upsert_object(con, "contact", email, name, props, src_id)
-            if not account and email.split("@")[1] not in FREE_MAIL:
+            if not account and not free_mail(email.split("@")[1]):
                 account = resolve_account(con, src_id, source, None, email.split("@")[1])
             if account:
                 add_link(con, "contact_account", contact, account, src_id)
@@ -575,6 +639,19 @@ def add_interaction(con, source: str, source_id: str, name: str, text: str, meta
     return {"changed": changed, "deal": bool(deal), "linked": bool(deal or account), "ambiguous": ambiguous}
 
 
+TOO_BIG_CONVERSATION = "Over 2 MB, so it was not read. Split it, or keep the part with the conversation."
+
+
+def file_ids(files: list[Path], root: Path) -> dict[Path, str]:
+    """Each file's id: its folder's name and its own, as earlier versions gave it, or, when two files would share
+    that id, its path inside the imported folder, so neither overwrites the other on every import."""
+    short = {f: f"{f.parent.name}/{f.name}" for f in files}
+    counts: dict[str, int] = {}
+    for one in short.values():
+        counts[one] = counts.get(one, 0) + 1
+    return {f: short[f] if counts[short[f]] == 1 else f.relative_to(root).as_posix() for f in files}
+
+
 def import_conversations(con, folder: str | Path, source: str = "files") -> dict:
     """Import .md and .txt files as interactions.
 
@@ -583,24 +660,35 @@ def import_conversations(con, folder: str | Path, source: str = "files") -> dict
         account: acme.example
         date: 2026-10-12
         type: call
-    A file is known by its folder and name, so two files called notes.md in different folders stay apart.
-    A link that resolves outside the folder is not read, and is listed under not_imported.
+    A file is known by its folder and name, so two files called notes.md in different folders stay apart; two
+    with the same folder and file name deeper down are known by their path inside the imported folder. A link that
+    resolves outside the folder, or a file over 2 MB, is not read, and is listed under not_imported. Hidden
+    folders, such as .git or .obsidian, are not read.
     """
     counts = {"files": 0, "new_or_changed": 0, "linked_to_deal": 0, "unlinked": 0, "ambiguous_deal": 0}
     not_imported = []
     root = Path(folder).resolve()
+    found = []
     for path in sorted(Path(folder).rglob("*")):
         if path.suffix.lower() not in (".md", ".txt"):
+            continue
+        if any(part.startswith(".") for part in path.relative_to(folder).parts):  # .git, .obsidian, hidden files
             continue
         if not path.resolve().is_relative_to(root):  # a link out of the chosen folder is never followed
             not_imported.append({"file": path.name, "reason": LINK_OUT})
             continue
         if not path.is_file():
             continue
+        if path.stat().st_size > MAX_DOC_BYTES:
+            not_imported.append({"file": path.name, "reason": TOO_BIG_CONVERSATION})
+            continue
+        found.append(path)
+    ids = file_ids(found, Path(folder))
+    for path in found:
         counts["files"] += 1
         text = path.read_text(encoding="utf-8-sig", errors="replace")
         meta = header_lines(text, HEADER_KEYS)
-        added = add_interaction(con, source, f"{path.parent.name}/{path.name}", path.stem, text, meta)
+        added = add_interaction(con, source, ids[path], path.stem, text, meta)
         counts["new_or_changed"] += int(added["changed"])
         counts["linked_to_deal"] += int(added["deal"])
         counts["unlinked"] += int(not added["linked"])
@@ -741,11 +829,12 @@ def import_product_docs(con, path: str | Path, product: str | None = None, sourc
     if any(not (meta.get("product") or (product or "").strip()) for _, _, meta in docs):
         raise ValueError(NAME_THE_PRODUCT)
     counts = {"files": len(docs), "new_or_changed": 0, "by_product": {}}
+    ids = file_ids([file for file, _, _ in docs], path.parent if path.is_file() or path.is_symlink() else path)
     with all_or_nothing(con):
         for file, text, meta in docs:
             name = " ".join((meta.get("product") or product).split())
             counts["new_or_changed"] += add_product_doc(
-                con, source, f"{file.parent.name}/{file.name}", meta.get("title") or file.stem, text, name, meta.get("date"))
+                con, source, ids[file], meta.get("title") or file.stem, text, name, meta.get("date"))
             counts["by_product"][name] = counts["by_product"].get(name, 0) + 1
         log(con, "import", "hunter", source=source, kind="product_doc", files=counts["files"],
             new_or_changed=counts["new_or_changed"], not_imported=len(not_imported))
@@ -965,7 +1054,10 @@ LINE_BREAKS = re.compile(r"\r\n|[\r\n\v\f\x85\u2028\u2029]")
 MENTION = re.compile(r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>")
 MAILTO = re.compile(r"<mailto:([^>|]*)(?:\|[^>]*)?>")
 CHANNEL_REF = re.compile(r"<#[CG][A-Z0-9]+\|([^>]*)>")
-EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+)")
+# any characters but spaces, brackets and quotes before the @, so an address with a non-ASCII letter is matched too
+EMAIL = re.compile(r"[^\s<>@()\[\]{}\"',;:|]+@((?:[\w-]+\.)+[\w-]+)")
+# a Slack user id outside a mention, such as in a profile link: U or W, then capitals and digits with at least one digit
+BARE_USER_ID = re.compile(r"(?<![A-Za-z0-9])[UW](?=[A-Z0-9]*[0-9])[A-Z0-9]{8,}(?![A-Za-z0-9])")
 
 
 def _truthy(value) -> bool:
@@ -1048,12 +1140,14 @@ def _plain_text(text: str, labels: dict) -> str:
     """A message's text with no Slack user id or email address left in it.
 
     A mention becomes the mentioned author's label in this thread, or "@someone"; an email address, in a
-    mailto link or bare, becomes its domain; a channel reference becomes "#name".
+    mailto link or bare, with any letters, becomes its domain; a channel reference becomes "#name"; and a user id
+    anywhere else, such as in a profile link, becomes the label or "someone".
     """
     text = MENTION.sub(lambda m: f"@{labels.get(m.group(1), 'someone')}", text)
     text = MAILTO.sub(lambda m: m.group(1).rpartition("@")[2].lower() or "an address", text)
     text = CHANNEL_REF.sub(lambda m: f"#{m.group(1)}", text)
-    return EMAIL.sub(lambda m: m.group(1).lower(), text)
+    text = EMAIL.sub(lambda m: m.group(1).lower(), text)
+    return BARE_USER_ID.sub(lambda m: labels.get(m.group(), "someone"), text)
 
 
 def _thread_text(messages: list[dict]) -> str:
@@ -1475,8 +1569,48 @@ def import_slack_export(con, path: str | Path) -> dict:
 
 # --- forgetting a source -------------------------------------------------------------------
 
-FORGET_KINDS = {"slack_thread": "Slack threads", "feedback": "feedback records", "product_doc": "product docs"}
+FORGET_KINDS = {"slack_thread": "Slack threads", "feedback": "feedback records", "product_doc": "product docs",
+                "outbound": "outbound rows", "inbound": "inbound leads"}
+IMPORTED_KINDS = ("outbound", "inbound")  # rows that build deals, people and companies, not interactions
 IN_LIST = "(SELECT value FROM json_each(?))"
+KEEPS_STOPS = " The opt-outs and bounces it showed stay on the do-not-contact list, so Hunter never emails those addresses."
+
+
+def copies_elsewhere(con) -> dict:
+    """Files Hunter wrote earlier that may quote what is forgotten, and that forgetting does not change.
+
+    The win/loss reports in the workspace's reports folder, and Sellbird's knowledge file wherever a brief was
+    applied and not removed since, with the backups Hunter kept of it. Empty when none exist.
+    """
+    out: dict = {}
+    reports = store.workspace_dir() / "reports"
+    if reports.is_dir() and any(reports.glob("win-loss-*")):
+        out["reports"] = str(reports)
+    written: dict[str, bool] = {}
+    for r in con.execute("SELECT type, payload FROM event WHERE type IN ('sellbird_brief_written', 'sellbird_brief_removed') "
+                         "ORDER BY id"):
+        written[json.loads(r["payload"]).get("file", "")] = r["type"] == "sellbird_brief_written"
+    files = sorted(f for f, on in written.items() if f and on)
+    if files:
+        out["sellbird_knowledge"] = files
+    backups = store.workspace_dir() / "sellbird-backups"
+    if backups.is_dir() and any(backups.iterdir()):
+        out["sellbird_backups"] = str(backups)
+    return out
+
+
+def copies_sentence(copies: dict) -> str:
+    if not copies:
+        return ""
+    places = []
+    if "reports" in copies:
+        places.append(f"the win/loss reports in {copies['reports']}")
+    if "sellbird_knowledge" in copies:
+        places.append(f"Sellbird's knowledge file ({', '.join(copies['sellbird_knowledge'])})")
+    if "sellbird_backups" in copies:
+        places.append(f"the backups of it in {copies['sellbird_backups']}")
+    return (f" Quotes already written into {_listed(places)} are not changed: write the report again, and preview "
+            "the Sellbird brief again or remove it, to drop them.")
 
 
 def _plural(n: int, noun: str) -> str:
@@ -1497,7 +1631,8 @@ def forget_target(con, inputs: dict) -> dict:
     else:
         source, kind = str(inputs.get("source") or "").strip(), str(inputs.get("kind") or "").strip()
         if kind not in FORGET_KINDS:
-            raise ValueError("Give a Slack channel, or a source with kind slack_thread, feedback or product_doc.")
+            raise ValueError("Give a Slack channel, or a source with kind slack_thread, feedback, product_doc, "
+                             "outbound or inbound.")
         ids = [r["id"] for r in con.execute("SELECT id FROM source_record WHERE source=? AND kind=?", (source, kind))]
         if not ids:
             raise ValueError(f"Hunter holds no {FORGET_KINDS[kind]} from {source}.")
@@ -1507,8 +1642,11 @@ def forget_target(con, inputs: dict) -> dict:
         on_list = {c["name"] for c in (approved_slack(con) or {}).get("channels", [])}
         channels = sorted(n for n in names if n and n in on_list)  # the listed channels these threads came from
     fact_ids = [r["id"] for r in con.execute(f"SELECT id FROM fact WHERE source_record_id IN {IN_LIST} ORDER BY id", (json.dumps(ids),))]
+    # what each record holds is bound too, so a message merged into a thread after the preview needs a new one
+    hashes = [r["content_hash"] for r in con.execute(
+        f"SELECT content_hash FROM source_record WHERE id IN {IN_LIST} ORDER BY id", (json.dumps(ids),))]
     # whether the channel is on the list changes the sentence and what the run does, so it is bound too
-    digest = hashlib.sha256(json.dumps([sorted(ids), fact_ids, channels, listed]).encode()).hexdigest()[:16]
+    digest = hashlib.sha256(json.dumps([sorted(ids), fact_ids, channels, listed, hashes]).encode()).hexdigest()[:16]
     return {**what, "ids": ids, "facts": len(fact_ids), "listed": listed, "channels": channels, "digest": digest}
 
 
@@ -1522,10 +1660,54 @@ def forget_sentence(con, inputs: dict) -> tuple[str, str]:
     else:
         target = f"source:{t['source']}:{t['kind']}"
         sentence = f"Hunter will delete {_plural(len(t['ids']), FORGET_KINDS[t['kind']])} from {t['source']} {quoted}"
+        if t["kind"] in IMPORTED_KINDS:
+            sentence += ", with the deals built from them and any person or company known only from them"
         if t["channels"]:
             sentence += f", and take {_listed(['#' + c for c in t['channels']])} off the channel list"
-        sentence += "."
+        sentence += "." + (KEEPS_STOPS if t["kind"] == "outbound" else "")
+    sentence += copies_sentence(copies_elsewhere(con))
     return target, sentence + " This cannot be undone. The log keeps one line saying it happened, with these counts."
+
+
+def _forget_built(con, ids: set[int]) -> dict:
+    """Delete what imported outbound or inbound rows built: each deal whose every property came from them, and each
+    person or company left with no link and no property from anywhere else. A property they set on a person or
+    company that stays is cleared, except a company's domain, which is also its key. Facts a conversation gave
+    about a deleted deal go back to that conversation."""
+    gone = {"deals": 0, "contacts": 0, "accounts": 0}
+    for row in con.execute("SELECT id, prop_source FROM object WHERE type='deal'").fetchall():
+        sources = set(json.loads(row["prop_source"]).values())
+        if sources and sources <= ids:
+            for fact in con.execute("SELECT id, source_record_id FROM fact WHERE object_id=?", (row["id"],)).fetchall():
+                home = con.execute("SELECT id FROM object WHERE type='interaction' AND json_extract(prop_source, '$.file')=?",
+                                   (fact["source_record_id"],)).fetchone()
+                if home and fact["source_record_id"] not in ids:
+                    con.execute("UPDATE OR IGNORE fact SET object_id=? WHERE id=?", (home["id"], fact["id"]))
+                con.execute("DELETE FROM fact WHERE id=? AND object_id=?", (fact["id"], row["id"]))
+            con.execute("DELETE FROM link WHERE from_id=? OR to_id=?", (row["id"], row["id"]))
+            con.execute("DELETE FROM alias WHERE object_id=?", (row["id"],))
+            con.execute("DELETE FROM object WHERE id=?", (row["id"],))
+            gone["deals"] += 1
+    con.execute(f"DELETE FROM link WHERE source_record_id IN {IN_LIST}", (json.dumps(sorted(ids)),))
+    for type_, plural in (("contact", "contacts"), ("account", "accounts")):
+        for row in con.execute("SELECT id, props, prop_source FROM object WHERE type=?", (type_,)).fetchall():
+            props, sources = json.loads(row["props"]), json.loads(row["prop_source"])
+            mine = [k for k, src in sources.items() if src in ids]
+            if not mine:
+                continue
+            linked = con.execute("SELECT 1 FROM link WHERE from_id=? OR to_id=? LIMIT 1", (row["id"], row["id"])).fetchone()
+            if not linked and all(sources.get(k) in ids for k in props):
+                con.execute("DELETE FROM alias WHERE object_id=?", (row["id"],))
+                con.execute("DELETE FROM fact WHERE object_id=?", (row["id"],))
+                con.execute("DELETE FROM object WHERE id=?", (row["id"],))
+                gone[plural] += 1
+                continue
+            for k in mine:
+                if not (type_ == "account" and k == "domain"):
+                    props.pop(k, None), sources.pop(k, None)
+            con.execute("UPDATE object SET props=?, prop_source=?, updated_at=? WHERE id=?",
+                        (json.dumps(props), json.dumps(sources), now(), row["id"]))
+    return gone
 
 
 def forget(con, inputs: dict) -> dict:
@@ -1547,6 +1729,8 @@ def forget(con, inputs: dict) -> dict:
                 clear_props(con, "contact", row["key"], ["role"])
                 roles += 1
         counts = {"records": len(t["ids"]), "interactions": len(interactions), "roles_cleared": roles}
+        if t.get("kind") in IMPORTED_KINDS:
+            counts.update(_forget_built(con, set(t["ids"])))
         counts["facts"] = con.execute(f"DELETE FROM fact WHERE source_record_id IN {IN_LIST}", (ids,)).rowcount
         con.execute(f"DELETE FROM link WHERE source_record_id IN {IN_LIST} OR from_id IN {IN_LIST} OR to_id IN {IN_LIST}",
                     (ids, json.dumps(interactions), json.dumps(interactions)))
@@ -1565,6 +1749,10 @@ def forget(con, inputs: dict) -> dict:
     finally:
         con.execute(f"PRAGMA secure_delete={int(secure)}")
     result = {**what, **counts, "file_rewritten": done}
+    copies = copies_elsewhere(con)
+    if copies:
+        result["not_changed"] = copies
+        result["note_on_copies"] = copies_sentence(copies).strip()
     if not done:
         result["note"] = ("The data is deleted. Hunter could not finish clearing it from the file yet; "
                           "it will try again next time it opens.")
@@ -1644,12 +1832,32 @@ NO_TRANSCRIPTS = ("Hunter does not take conversations or transcripts as records.
                   "as .md or .txt files into one folder, then import that folder with hunter_import.")
 
 
+# Source names Hunter itself uses: the demo, Sellbird's sync, Slack threads and inbound leads. A connector's records
+# under one of them would be read as that source's (a deal from "sellbird" as Hunter's own outreach).
+RESERVED_SOURCES = {"sample", "sellbird", "slack", "inbound"}
+SOURCE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")  # no colon: a record's key is source:id
+
+
+def check_source(source: str) -> str:
+    """A connector's source name, or ValueError: a plain name such as hubspot, and not one Hunter uses itself."""
+    name = str(source or "").strip()
+    if not SOURCE_NAME.match(name):
+        raise ValueError("source must be a plain name such as hubspot: letters, digits, spaces, dots, - or _, "
+                         "at most 64 characters, starting with a letter or digit.")
+    if name.lower() in RESERVED_SOURCES:
+        raise ValueError(f"The source name {name} is one Hunter uses itself. Name the connector the records came "
+                         "from, such as hubspot or salesforce.")
+    return name
+
+
 def import_records(con, kind: str, records: list[dict], source: str = "agent") -> dict:
     """Import records an agent pulled from a connector. Field names are mapped as a CSV's columns are."""
     if kind in ("conversation", "transcript", "interaction", "call", "email"):
         raise ValueError(NO_TRANSCRIPTS)
     if kind not in RECORD_KINDS:
         raise ValueError(f"kind must be one of: {', '.join(RECORD_KINDS)}.")
+    if kind != "slack_message":  # Slack messages are always kept under slack, whatever source says
+        source = check_source(source)
     if len(records) > MAX_RECORDS:
         raise ValueError(f"Send at most {MAX_RECORDS} records per call, and the rest in further calls.")
     refuse_in_demo(con)

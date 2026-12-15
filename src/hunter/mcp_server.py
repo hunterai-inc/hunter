@@ -127,9 +127,9 @@ def hunter_find_patterns(min_deals: int = 5, goal: str = "won", source: str = ""
 
     goal is won (default: who buys), meeting (who books a meeting) or replied (who writes back; needs
     outreach results, such as Sellbird's or another tool's imported export). Each pattern has counts, denominators
-    and a label. counted_by_source says how many compared deals came from each source, such as hubspot, sellbird,
-    "instantly (sequences)", "inbound" or "inbound (CRM)": say it every time. source counts one source only, named
-    as counted_by_source names it, for example "instantly (sequences)".
+    and a label. min_deals can be raised above 5, never lowered. counted_by_source says how many compared deals came
+    from each source, such as hubspot, sellbird, "instantly (sequences)", "inbound" or "inbound (CRM)": say it every
+    time. source counts one source only, named as counted_by_source names it, for example "instantly (sequences)".
     """
     with closing(store.connect()) as con:
         return analyze.patterns(con, min_deals, goal, source or None)
@@ -211,9 +211,9 @@ def hunter_add_records(kind: str, records: list[dict], source: str) -> dict:
     kind is deal, account or contact; slack_message (channel, channel_id, ts, thread_ts, text, author_email,
     channel_type; approved channels only, never direct messages); product_doc (id, title, text, product, date);
     or feedback (each with its own id). Transcripts are not taken as records: import them as files. source names
-    where they came from, such as hubspot. Send at most 200 records per call, with the source's own field names
-    and each record's own id. The result gives the running total Hunter holds for that source: compare it with
-    the source's own count before going on.
+    where they came from, such as hubspot: a plain name, never sample, sellbird, slack or inbound. Send at most 200
+    records per call, with the source's own field names and each record's own id. The result gives the running
+    total Hunter holds for that source: compare it with the source's own count before going on.
     """
     with closing(store.connect()) as con:
         return ingest.import_records(con, kind, records, source)
@@ -313,7 +313,7 @@ def hunter_preview_action(action: str, target_id: int = 0, inputs: dict | None =
     candidate; a set has 3 to 8 checks and at least one must), release_lead, cancel_lead, recheck_lead (target_id: the company), accept_check_change and
     decline_check_change (target_id: the suggestion), set_slack_channels (inputs: channels, each a name with an
     optional account, deal and since; team_domains, the owner's own email domains) and forget_source (inputs:
-    channel, or source and kind). Show will_happen to the person before running it."""
+    channel, or source and kind: slack_thread, feedback, product_doc, outbound or inbound). Show will_happen to the person before running it."""
     with closing(store.connect()) as con:
         return actions.preview(con, action, target_id, inputs)
 

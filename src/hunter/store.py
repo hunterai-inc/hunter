@@ -97,7 +97,35 @@ def connect(workspace: str | None = None) -> sqlite3.Connection:
     con.execute("PRAGMA foreign_keys=ON")
     con.executescript(SCHEMA)
     finish_forget(con)
+    strip_imported_rows(con)
     return con
+
+
+STORED_WHOLE = ("SELECT 1 FROM source_record WHERE kind IN ('outbound', 'inbound') AND (json_type(payload, '$.row') "
+                "IS NOT NULL OR json_type(payload, '$.read.unread') IS NOT NULL) LIMIT 1")
+
+
+def strip_imported_rows(con: sqlite3.Connection) -> None:
+    """Imported outbound and inbound rows stored whole by an earlier version keep only what Hunter read.
+
+    Once per store: the cells of every column, and the values Hunter could not read, are removed, and the file is
+    rewritten so they are not left in it. If the file is busy, the next connect tries again.
+    """
+    try:
+        if con.in_transaction or not con.execute(STORED_WHOLE).fetchone():
+            return
+        secure = con.execute("PRAGMA secure_delete").fetchone()[0]
+        con.execute("PRAGMA secure_delete=ON")
+        try:
+            con.execute("UPDATE source_record SET payload=json_remove(payload, '$.row', '$.read.unread') WHERE kind IN "
+                        "('outbound', 'inbound')")
+            con.commit()
+            try_rewrite(con)
+        finally:
+            con.execute(f"PRAGMA secure_delete={int(secure)}")
+    except sqlite3.Error:
+        if con.in_transaction:
+            con.rollback()
 
 
 def rewrite_file(con: sqlite3.Connection) -> bool:

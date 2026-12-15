@@ -355,7 +355,7 @@ async def test_the_demo_refuses_an_export(con):
 
     await approved_plan(con)
     await planned_draft(con)
-    ingest.import_rows(con, "account", [{"_id": "s1", "name": "Sample Co"}], "sample")
+    ingest.mark_demo(con)  # the demo is marked by its loader, not by a source named sample (audit I7)
     with pytest.raises(ValueError, match="The demo is on"):
         export.preview(con, {"plan_id": 1, "layout": "instantly"})
 

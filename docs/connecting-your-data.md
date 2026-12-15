@@ -24,11 +24,10 @@ Say something like "Set up Hunter with the exports in the Sales exports folder o
 amounts written either way (`12,000.50` or `12.000,50`) and dates that carry a timezone.
 
 **A folder.** Hunter imports every `.csv` in the folder and its subfolders, accounts first, then
-deals, then contacts. Hidden folders, whose names start with a dot, are skipped for `.csv` files
-only. It also imports every `.md` and `.txt` file in the folder and its
-subfolders as a conversation, hidden folders included. Every text file
-under the folder is treated as a conversation, so point Hunter at a folder that holds only
-exports and transcripts.
+deals, then contacts. It also imports every `.md` and `.txt` file in the folder and its
+subfolders as a conversation. Hidden folders and files, whose names start with a dot, such as
+`.git` or `.obsidian`, are skipped. Every other text file under the folder is treated as a
+conversation, so point Hunter at a folder that holds only exports and transcripts.
 
 ### How Hunter tells what a CSV holds
 
@@ -174,7 +173,9 @@ Other things worth knowing:
 - A conversation imported before its deal is linked on the next import, once the deal
   exists.
 - A file is known by its folder and its name, so `notes.md` in two different folders stays
-  two conversations.
+  two conversations. Two files whose folder and file names are both the same, such as
+  `x/calls/notes.md` and `y/calls/notes.md`, are known by their path inside the imported folder.
+- A conversation file over 2 MB is not read. It is listed under `not_imported`.
 - A symbolic link to a file outside the folder is not read. It is listed under `not_imported`.
   A link to a file inside the folder is read.
 - If a file's text changes, it becomes unread again.
@@ -367,8 +368,8 @@ the CRM's, so its companies match.
 ### Columns
 
 **Every vendor column name here is UNVERIFIED.** It is Hunter's reading of each tool's export,
-not checked against a real file yet. A column Hunter does not know is never guessed: it stays in
-the stored row as it was, and the result lists it under `unknown`. Opens, clicks and reply text
+not checked against a real file yet. A column Hunter does not know is never guessed: only its
+name is stored, never its cells, and the result lists it under `unknown`. Opens, clicks and reply text
 are listed under `ignored`, each with its reason, and never stored. A column is taken for reply text
 when its name, with camelCase split, says reply with text, body, message or content, such as
 `replyText` or `Reply Body`, or says last reply. Industry, employees, country and job title

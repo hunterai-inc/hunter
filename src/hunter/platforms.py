@@ -162,6 +162,22 @@ for _words, _meaning in (
     (("not yet contacted", "paused", "draft", "not started"), {"sent": False}),
 ):
     STATUS.update(dict.fromkeys(_words, _meaning))
+# fix-brain (outreach audit I3): a status outside the list above that reads as any kind of stop is a stop, so cold
+# email waits. Matched as words inside the status, after norm (lower case, _ and - read as a space). Bounce first.
+BOUNCE_WORDS = re.compile(r"bounc|undeliver|invalid|deliver(y|ed)? fail|fail(ed)? deliver|not deliver|mailbox (full|unavailable)"
+                          r"|no such (user|mailbox|address)")
+OPT_OUT_WORDS = re.compile(r"unsub|opt(ed|s)? ?out|do ?not (email|e mail|contact|mail|send|call|message)|don ?t (email|contact)"
+                           r"|\bdnc\b|spam|complain|abuse|block|blacklist|suppress|remove(d)? (me|from)|gdpr|stop (email|mail|contact)")
+
+
+def stop_meaning(status) -> dict:
+    """What a status Hunter has no entry for says about a stop: a bounce, an opt-out, or nothing ({})."""
+    word = norm(status)
+    if BOUNCE_WORDS.search(word):
+        return {"bounced": True}
+    if OPT_OUT_WORDS.search(word):
+        return {"unsubscribed": True, "replied": False}
+    return {}
 # Account and contact columns the brain already knows are read through ingest's own synonyms.
 EXTRA = {
     **{norm(name): ("account", field) for field in ("industry", "employees", "country", "revenue")
@@ -202,7 +218,7 @@ def stop_flag(value) -> str:
 
 def columns_of(fields: dict[str, list[str]], ignored: dict[str, str], headers: list[str]) -> dict:
     """Where each column goes: read into a field, read as a company or person detail, ignored with its reason,
-    or unknown. An unknown column stays in the stored row as it was and is never a field or a pattern."""
+    or unknown. An unknown column keeps only its name in the stored row, and is never a field or a pattern."""
     names = {norm(n): field for field, listed in fields.items() for n in listed}
     skip = {norm(n): why for n, why in ignored.items()}
     out: dict = {"fields": {}, "extra": {}, "ignored": [], "unknown": []}
@@ -264,8 +280,8 @@ def read_outbound(cols: dict, raw: dict) -> dict:
     if sent_text and not sent_date:
         unread.append(["sent date", sent_text])
     status = get("status") or ""
-    meaning = STATUS.get(norm(status), {}) if status else {}
-    unreadable = bool(status) and norm(status) not in STATUS
+    meaning = (STATUS.get(norm(status)) or stop_meaning(status)) if status else {}
+    unreadable = bool(status) and not meaning
     if unreadable:
         unread.append(["status", status])
     values, disagree = {}, 0
@@ -353,6 +369,15 @@ def _layout(path: Path, headers: list[str], named: str | None) -> str:
         raise ValueError(f"{path.name} matches two layouts, {' and '.join(TOOL_NAMES[f] for f in found)}, so nothing "
                          "was imported. Ask which tool it came from, and import it again with layout.")
     return found[0] if found else "generic"
+
+
+def stored_payload(read: dict, cols: dict, **extra) -> dict:
+    """What an imported row keeps: the values Hunter read, and only the names of the columns it did not read.
+
+    Never a column's raw cells, so a reply, a phone number or a free-text answer under any column name is not
+    stored. The values Hunter could not read are reported in the import's result and not stored either.
+    """
+    return {**extra, "read": {k: v for k, v in read.items() if k != "unread"}, "unknown_columns": list(cols["unknown"])}
 
 
 def _counted(values: list[list[str]]) -> dict[str, dict[str, int]]:
@@ -460,14 +485,11 @@ def import_outbound(con, path: str | Path, layout: str | None = None) -> dict:
     people: dict[tuple, list[dict]] = {}
     for (campaign, email, _), (_, row) in merged.items():
         people.setdefault((campaign, email), []).append(row)
-    # Replies are counted, not read, and opens and clicks are not used: those columns are never stored.
-    unused = {i["column"] for i in cols["ignored"] if i["reason"] in (OPENS, CLICKS, REPLY_TEXT)}
     with ingest.all_or_nothing(con):
         changed = set()
         for (campaign, email, step), (raw, row) in merged.items():
-            kept = {k: v for k, v in raw.items() if k not in unused}
             _, new = ingest.put_source(con, name, "outbound", f"{campaign}:{email}:{'' if step is None else step}",
-                                       {"layout": name, "row": kept, "read": row}, source_ts=row["sent_date"])
+                                       stored_payload(row, cols, layout=name), source_ts=row["sent_date"])
             if new:
                 counts["new_or_changed"] += 1
                 changed.add((campaign, email))
@@ -571,6 +593,8 @@ def _inbound_deal(con, ident: str, src_id: int, lead: dict) -> None:
              "outcome": lead["outcome"]}
     deal = ingest.upsert_object(con, "deal", f"inbound:{ident}", f"{who} at {where} (inbound{', ' + channel if channel else ''})",
                                 props, src_id)
+    # an import never clears a property, so an outcome or meeting the new reading no longer gives is cleared here
+    ingest.clear_props(con, "deal", f"inbound:{ident}", [k for k in ("outcome", "meeting") if lead[k] is None])
     if account:
         ingest.add_link(con, "deal_account", deal, account, src_id)
     if lead["email"]:
@@ -615,7 +639,7 @@ def import_inbound(con, path: str | Path, outcomes: dict | None = None) -> dict:
     elsewhere = set()
     with ingest.all_or_nothing(con):
         for ident, (raw, lead) in merged.items():
-            src_id, new = ingest.put_source(con, "inbound", "inbound", ident, {"row": raw, "read": lead}, source_ts=lead["date"])
+            src_id, new = ingest.put_source(con, "inbound", "inbound", ident, stored_payload(lead, cols), source_ts=lead["date"])
             if new:
                 _inbound_deal(con, ident, src_id, lead)
             counts["new_or_changed"] += new

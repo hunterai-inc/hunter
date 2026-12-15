@@ -49,7 +49,9 @@ loss and Brier skill with their intervals, and the calibration table.
 
 The success rate in this file drifts over time, so the overall rate of past calls is badly
 calibrated for later ones, and part of a tier's Brier skill against it may come from that. Read
-the whole file's skill next to the base-rate tier's calibration table in `RESULTS.md`.
+the whole file's skill next to the base-rate tier's calibration table in `RESULTS.md`: its eight
+rows estimated 0.05 to 0.109 against observed rates from 0.096 to 0.52. A calibration row never
+splits a run of equal estimates, so the base-rate and segment tiers can have fewer than ten rows.
 
 Neither part is a real B2B pipeline. Bank calls are not B2B email, and invented deals are
 invented. The numbers show the method works on data shaped like Hunter's. They do not show how

@@ -186,3 +186,70 @@ def test_a_channel_put_back_on_the_list_after_the_preview_refuses_the_run(loaded
     with pytest.raises(ValueError, match="changed since it was shown. Preview it again."):
         actions.run(loaded, forget["preview_id"], "chat")
     assert b"DEALS-SENTINEL-4c4c" in db_bytes()
+
+
+# --- fix-brain: imported outbound and inbound rows can be forgotten (audit I3), and other copies are named (I4) ----
+
+PLATFORMS = Path(__file__).parent / "fixtures" / "platforms"
+
+
+def objects(con, type_):
+    return {r["key"] for r in con.execute("SELECT key FROM object WHERE type=?", (type_,))}
+
+
+def test_forgetting_another_tool_s_outbound_rows_deletes_its_deals_and_people_and_keeps_its_stops(crm):
+    from hunter import platforms
+
+    platforms.import_outbound(crm, PLATFORMS / "instantly.csv")
+    stops = platforms.blocked(crm)
+    assert stops and b"ana@brightledger.example" in db_bytes()
+    shown, done = run(crm, {"source": "instantly", "kind": "outbound"})
+    assert shown["will_happen"].startswith("Hunter will delete ")
+    assert "opt-outs and bounces it showed stay on the do-not-contact list" in shown["will_happen"]
+    assert not crm.execute("SELECT 1 FROM source_record WHERE kind='outbound'").fetchone()
+    assert not any(k.startswith("instantly:") for k in objects(crm, "deal")) and done["deals"] > 0
+    assert "ana@brightledger.example" not in objects(crm, "contact") and b"ana@brightledger.example" not in db_bytes()
+    assert {"northwind.example", "Northwind rollout"} <= objects(crm, "account") | {
+        r["name"] for r in crm.execute("SELECT name FROM object WHERE type='deal'")}
+    assert "dana@northwind.example" in objects(crm, "contact")  # the CRM's own contact stays
+    assert platforms.blocked(crm) == stops and platforms.history(crm) == []
+    assert not crm.execute("SELECT 1 FROM link l LEFT JOIN object o ON o.id=l.to_id WHERE o.id IS NULL").fetchone()
+
+
+def test_forgetting_inbound_leads(crm):
+    from hunter import platforms
+
+    platforms.import_inbound(crm, PLATFORMS / "inbound.csv")
+    shown, done = run(crm, {"source": "inbound", "kind": "inbound"})
+    assert "inbound leads from inbound" in shown["will_happen"]
+    assert not crm.execute("SELECT 1 FROM source_record WHERE kind='inbound'").fetchone()
+    assert not any(k.startswith("inbound:") for k in objects(crm, "deal"))
+    assert b"ana@brightledger.example" not in db_bytes() and b"Brightledger" not in db_bytes()
+    assert "northwind.example" in objects(crm, "account") and "Northwind rollout" in {
+        r["name"] for r in crm.execute("SELECT name FROM object WHERE type='deal'")}
+
+
+def test_forgetting_names_the_report_and_sellbird_files_it_does_not_change(loaded, tmp_path):
+    from hunter import report
+
+    paths = report.write(loaded)
+    sellbird_file = tmp_path / "sb" / "skills" / "product_knowledge.md"
+    from hunter.store import log
+    log(loaded, "sellbird_brief_written", "person-approved", file=str(sellbird_file), preview_id="x", backup="b")
+    shown, done = run(loaded, {"channel": "deals"})
+    words = shown["will_happen"]
+    assert "not changed" in words and str(Path(paths["html"]).parent) in words and str(sellbird_file) in words
+    assert done["not_changed"] == {"reports": str(Path(paths["html"]).parent), "sellbird_knowledge": [str(sellbird_file)]}
+    assert "not changed" in done["note_on_copies"]
+
+
+def test_a_preview_is_refused_when_a_thread_it_would_delete_has_grown(loaded):
+    """Audit minor 2: a message merged into a thread after the preview was deleted without a new preview."""
+    before = loaded.execute("SELECT content_hash FROM source_record WHERE source_id='C03/day/2026-01-05'").fetchone()[0]
+    shown = actions.preview(loaded, "forget_source", inputs={"channel": "deals"})
+    late = {"channel": "deals", "channel_id": "C03", "ts": "1767610000.000300", "text": "LATE-MESSAGE-9f9f", "author_email": "x@gmail.com"}
+    ingest.import_records(loaded, "slack_message", [late], "slack")
+    after = loaded.execute("SELECT content_hash FROM source_record WHERE source_id='C03/day/2026-01-05'").fetchone()[0]
+    assert before != after and loaded.execute("SELECT COUNT(*) FROM source_record WHERE source_id LIKE 'C03/%'").fetchone()[0] == 1
+    with pytest.raises(ValueError, match="changed since it was shown. Preview it again."):
+        actions.run(loaded, shown["preview_id"], "chat")

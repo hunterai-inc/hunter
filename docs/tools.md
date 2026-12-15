@@ -43,7 +43,7 @@ Returns:
 | Field | What it holds |
 |---|---|
 | `workspace` | The folder in use |
-| `demo` | `true` while the invented company is loaded |
+| `demo` | `true` while the invented company is loaded, marked by the demo itself, never by a source name |
 | `objects` | How many accounts, contacts, deals, products and interactions |
 | `deals` | Deals by outcome: `won`, `lost`, `open` |
 | `facts` | Facts by status |
@@ -119,7 +119,7 @@ Add records you pulled from a connector the person has plugged in, such as a CRM
 |---|---|---|
 | `kind` | required | `deal`, `account`, `contact`, `slack_message`, `product_doc` or `feedback` |
 | `records` | required | A list of at most 200 records, with the source's own field names and each record's own id |
-| `source` | required | Where they came from, such as `hubspot`. For `slack_message` it is always `slack` |
+| `source` | required | Where they came from, such as `hubspot`: a plain name of letters, digits, spaces, dots, `-` or `_`, at most 64 characters. `sample`, `sellbird`, `slack` and `inbound` are Hunter's own and refused. For `slack_message` it is always `slack` |
 
 `slack_message` records have `channel`, `channel_id`, `ts`, `thread_ts`, `text`, `author_email` and
 `channel_type`; only the channels you approved are taken, never a direct message, and any other field is
@@ -194,7 +194,7 @@ Everything that separates deals where a goal happened from deals where it did no
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `min_deals` | 5 | The fewest decided deals a value needs before it is tested |
+| `min_deals` | 5 | The fewest decided deals a value needs before it is tested. It can be raised; a number under five is read as five |
 | `goal` | `won` | `won` (who buys), `meeting` (who books a meeting) or `replied` (who writes back) |
 | `source` | empty | Count deals from one source only, such as `hubspot`, `sellbird`, `instantly (sequences)`, `inbound` or `inbound (CRM)`. A CRM imported as `hubspot` and HubSpot sequences (`hubspot (sequences)`) are counted apart, by each deal's stored origin, as are inbound leads (`inbound`) and a CRM imported under the name inbound (`inbound (CRM)`) |
 
@@ -391,7 +391,7 @@ against it.
 | Action | Inputs |
 |---|---|
 | `set_slack_channels` | `channels`, each with a `name` and optionally `account`, `deal` and `since`; `team_domains`, your own email domains. Nothing from Slack is imported until a list is approved, and the newest list wins. A channel dropped from it is not deleted: the result says so |
-| `forget_source` | `channel` (a Slack channel name), or `source` with `kind` (`slack_thread`, `feedback` or `product_doc`). Its preview counts what will go. It deletes the records, the conversations built from them, their links, every fact quoting them and any role they set, then rewrites the database file. Result: `records`, `interactions`, `facts`, `roles_cleared`, `file_rewritten`, and a note if the file could not be cleared yet (Hunter tries again the next time it opens) |
+| `forget_source` | `channel` (a Slack channel name), or `source` with `kind` (`slack_thread`, `feedback`, `product_doc`, `outbound` or `inbound`). Its preview counts what will go. It deletes the records, the conversations built from them, their links, every fact quoting them and any role they set, then rewrites the database file. For `outbound` (the source is the tool, such as `instantly`) and `inbound` (the source is `inbound`) it also deletes the deals built from the rows and any person or company known only from them; opt-outs and bounces stay on do-not-contact. Result: `records`, `interactions`, `facts`, `roles_cleared`, for outbound and inbound `deals`, `contacts` and `accounts`, `file_rewritten`, and a note if the file could not be cleared yet (Hunter tries again the next time it opens). When reports or a Sellbird brief written earlier may still quote it, the preview says so and the result names them under `not_changed`, with `note_on_copies` |
 
 ## Outreach tools
 

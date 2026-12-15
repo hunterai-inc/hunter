@@ -117,6 +117,40 @@ still change behaviour.
 
 ### Fixed
 
+- A decided deal with no close date no longer invents a days-open signal: it is seen once, and
+  while any decided deal lacks a close date, days open and the recent conversation count are left
+  out of every estimate, with a note saying why. Before, lost deals with no close date were
+  trained as open until today, and a young open deal could be estimated near 0.8 against a true
+  0.3.
+- The calibration table keeps equal estimates in one row, so it can have fewer than ten rows.
+  Before, ties were split with every "no" first, and the base-rate rows of the UCI benchmark
+  showed observed rates of 0.0 that were an artefact. The benchmark docs quote the corrected rows.
+- `min_deals` can be raised but never lowered below five, so a smaller group never gets a win
+  rate or a label.
+- The demo is marked by a setting its loader writes, not by a source named `sample`, so records
+  imported under that name no longer lock a workspace into the demo. A connector's source must be
+  a plain name and cannot be `sample`, `sellbird`, `slack` or `inbound`.
+- Imported outbound and inbound rows keep only the values Hunter reads and the names of other
+  columns, never their cells: a reply, message, phone number or free-text answer is not stored
+  under any column name. Rows stored whole before are stripped the next time Hunter opens.
+- An import status that reads as a bounce or opt-out, such as Hard Bounce, Spam complaint,
+  Blocked, Do Not Email, Opt-out or Unsubscribed (manual), in any case, stops the address.
+- `forget_source` takes `outbound` and `inbound`, deleting the rows, the deals built from them and
+  anyone known only from them; their opt-outs and bounces stay on do-not-contact. Forgetting names
+  the reports, Sellbird's knowledge file and its backups, which it does not change. Its preview id
+  covers each record's content.
+- A Slack user id outside a mention, such as in a profile link, and an email address with a
+  non-ASCII letter are rewritten before storing.
+- The free-mail list covers about a hundred common providers and their country domains, a
+  subdomain of a shared host (sites.google.com, m.facebook.com) names no company, and the fit
+  checks read the same list. A domain loses its port, query and fragment.
+- A re-imported inbound lead whose outcome or meeting can no longer be read loses the old value.
+- Two conversation files with the same folder and file name no longer overwrite each other;
+  conversation files over 2 MB, and files in hidden folders such as `.git`, are not read.
+- The win/loss report says how many closed deals came from each source when more than one counted.
+- A row from another source no longer renames a company; a CSV cell over 131,072 characters
+  imports; `hs_projected_amount` and `hs_date_entered_closedwon` style columns are skipped as
+  restating the outcome.
 - An import's bounce or unsubscribe is taken from any column that shows it: a status of
   Unsubscribed, Bounced or Do Not Contact stops the address even when its own column is empty, and
   a stop cell holding anything but empty, no, false or 0 (such as `Y` or a date and time) stops it.

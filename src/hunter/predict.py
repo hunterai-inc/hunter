@@ -23,7 +23,7 @@ from .facts import read_ids
 from .ingest import parse_number
 from .store import log, ontology
 
-METHOD = "predict-1"  # part of every backtest fingerprint: change it when the method changes
+METHOD = "predict-2"  # part of every backtest fingerprint: change it when the method changes
 Z90 = 1.6448536269514722  # the 95th percentile of the standard normal: a two-sided 90% interval
 MIN_DECIDED = 20  # under this, "insufficient data"
 MIN_MINORITY_T1 = 10
@@ -783,8 +783,11 @@ def _categories(row: dict, fitted: Fitted) -> dict[str, str]:
 
 def _row_times(unit: Unit, kind: str, at: str) -> list[str]:
     """When a decided unit is seen in training: a deal at its start and each month start before its
-    decision (the latest three), a prospect once, at its first send."""
+    decision (the latest three), a prospect once, at its first send. A decided deal with no close date
+    is seen once, on the day Hunter learned it was decided: how long it was open is not known."""
     end = unit.decided_at or at
+    if not unit.close_known:
+        return [end]
     if kind == "prospect" or not unit.start:
         return [unit.start or end]
     times, month = [unit.start], _month_after(unit.start)
@@ -915,6 +918,13 @@ def fit_tiers(train: list[Unit], at: str, kind: str = "deal", excluded: frozense
         fitted.notes.append(f"Only {fitted.minority} {kind}s were {yes_word if k < n - k else no_word}; segment rates "
                             f"need {MIN_MINORITY_T1}.")
         return fitted
+    undated = sum(not u.close_known for u in train)
+    if undated:
+        # a decided deal with no close date would read as open until today, so it would look old and teach the
+        # model that age means its outcome: leave the dated numbers out for every deal rather than invent one
+        excluded = set(excluded) | {DAYS_OPEN, RECENT}
+        fitted.notes.append(f"{undated} decided {kind}s have no close date, so Hunter cannot tell how long they were "
+                            f"open. Days open and the count of recent conversations were left out of every estimate.")
     rows = [row_at(u, u.decided_at or at) for u in train]
     ys = [u.outcome for u in train]
     kinds: dict[str, str] = {}
@@ -1049,7 +1059,9 @@ def verdict(skill_interval: list[float] | None) -> str:
 
 
 def calibration(predictions: list[tuple[float, int, float, str]], kind: str = "deal") -> dict:
-    """Ten groups of equal weight by estimated chance, or the reason there is no table.
+    """Up to ten groups of about equal weight by estimated chance, or the reason there is no table.
+
+    Equal estimates always share a group, so a model that gives few distinct estimates has fewer rows.
 
     predictions are (estimate, outcome, weight, unit id).
     """
@@ -1060,11 +1072,15 @@ def calibration(predictions: list[tuple[float, int, float, str]], kind: str = "d
     if yes < CALIBRATION_EACH or no < CALIBRATION_EACH:
         return {"shown": False, "reason": f"A calibration table needs {CALIBRATION_EACH} {yes_word} and {CALIBRATION_EACH} "
                                           f"{no_word} among the scored {kind}s. This history has {yes} {yes_word} and {no} {no_word}."}
-    ordered = sorted(predictions)
+    # by estimate, then unit id: sorting whole tuples would put every "no" before every "yes" of one estimate
+    ordered = sorted(predictions, key=lambda p: (p[0], p[3]))
     total, before = sum(w for _, _, w, _ in ordered), 0.0
     groups: list[list[tuple[float, int, float, str]]] = [[] for _ in range(10)]
+    group, last = 0, None
     for p in ordered:
-        groups[min(9, int(10 * before / total))].append(p)
+        if p[0] != last:  # a run of equal estimates stays in one group, so a row never splits a tie by outcome
+            group, last = min(9, max(group, int(10 * before / total))), p[0]
+        groups[group].append(p)
         before += p[2]
     rows = []
     for g in groups:

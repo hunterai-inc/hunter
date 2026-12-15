@@ -67,8 +67,11 @@ written are logged. Two database triggers stop any update or delete on that tabl
 4. Each deal and contact is matched to an account: by the CRM's own id first, then by
    website domain, then by the company name with endings such as "Inc" and "Ltd" removed.
    Two companies with one name and two different domains stay separate, and Hunter lists
-   them as possible duplicates. A free-mail address or a page on a shared host (a social
-   network, for example) is never used to identify a company.
+   them as possible duplicates. A free-mail address (Gmail, Outlook, Live, GMX, Yandex, QQ,
+   Proton and about a hundred other common providers, with their country domains) or a page on
+   a shared host (a social network, for example), or a subdomain of one, is never used to
+   identify a company. A row from another source does not rename a company; a name that is
+   only the domain is replaced by a real one.
 5. Conversation files are stored with their full text and linked to a deal or an account
    when their first lines say which.
 6. Slack threads, product docs and feedback become interactions of their own kind, linked only

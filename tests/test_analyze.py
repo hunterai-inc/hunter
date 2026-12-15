@@ -69,6 +69,16 @@ def test_small_groups_are_listed_as_insufficient(forty):
     assert {"dimension": "tier", "value": "gold", "n": 3} in analyze.patterns(forty)["insufficient"]
 
 
+@pytest.mark.parametrize("asked", [1, 3, 0, -2])
+def test_min_deals_is_never_below_five(forty, asked):
+    """A three-deal group gets no win rate and no label, whatever min_deals the caller passes (AGENTS rule 7)."""
+    result = analyze.patterns(forty, min_n=asked)
+    assert ("tier", "gold") not in {(p["dimension"], p["value"]) for p in result["patterns"]}
+    assert {"dimension": "tier", "value": "gold", "n": 3} in result["insufficient"]
+    gold = analyze.win_loss(forty, "tier", min_n=asked)["groups"][0]
+    assert gold["win_rate"] is None and gold["label"] == "insufficient data"
+
+
 def test_fact_patterns_compare_only_deals_whose_calls_were_read(forty, tmp_path):
     calls = tmp_path / "calls"
     calls.mkdir()
@@ -170,6 +180,18 @@ def test_a_probability_column_is_not_listed_as_a_pattern(con):
     assert not {p["dimension"] for p in result["patterns"]} & {"deal_probability", "weighted_amount", "forecast_category"}
     skipped = {s["dimension"] for s in result["skipped"]}
     assert {"deal_probability", "weighted_amount", "forecast_category"} <= skipped
+
+
+@pytest.mark.parametrize("name", ["hs_projected_amount", "hs_date_entered_closedwon", "hs_date_exited_closedlost",
+                                  "projected_revenue"])
+def test_a_hubspot_column_that_restates_the_outcome_is_skipped(name):
+    """Audit minor 3: these passed the name rule."""
+    assert analyze.OUTCOME_LIKE.search(name)
+
+
+@pytest.mark.parametrize("name", ["industry", "lead_source", "projector_model", "company_size"])
+def test_ordinary_columns_still_pass_the_name_rule(name):
+    assert not analyze.OUTCOME_LIKE.search(name)
 
 
 def test_a_lifecycle_stage_column_is_named_as_skipped(con):

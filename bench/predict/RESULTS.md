@@ -262,9 +262,9 @@ Date: 2026-12-15
     },
     "timed": {
       "decided": 2000,
-      "seconds": 4.1,
+      "seconds": 4.2,
       "under_60_seconds": true,
-      "second_call_seconds": 0.08,
+      "second_call_seconds": 0.1,
       "second_call_reused_the_stored_result": true
     }
   },
@@ -350,7 +350,7 @@ Date: 2026-12-15
       "label": "backtested",
       "origins": 24,
       "resolved": 17495,
-      "seconds": 50.0,
+      "seconds": 50.4,
       "tiers": {
         "T0": {
           "brier": 0.1915,
@@ -371,73 +371,59 @@ Date: 2026-12-15
             "rows": [
               {
                 "mean_estimate": 0.05,
-                "observed_rate": 0.0,
-                "units": 1750,
-                "yes": 0,
-                "no": 1750
+                "observed_rate": 0.111,
+                "units": 2296,
+                "yes": 255,
+                "no": 2041
               },
               {
-                "mean_estimate": 0.05,
-                "observed_rate": 0.168,
-                "units": 1749,
-                "yes": 294,
-                "no": 1455
+                "mean_estimate": 0.051,
+                "observed_rate": 0.113,
+                "units": 1447,
+                "yes": 164,
+                "no": 1283
               },
               {
-                "mean_estimate": 0.057,
-                "observed_rate": 0.071,
-                "units": 1750,
-                "yes": 125,
-                "no": 1625
-              },
-              {
-                "mean_estimate": 0.06,
-                "observed_rate": 0.258,
-                "units": 1749,
+                "mean_estimate": 0.058,
+                "observed_rate": 0.166,
+                "units": 2718,
                 "yes": 451,
-                "no": 1298
+                "no": 2267
               },
               {
                 "mean_estimate": 0.066,
-                "observed_rate": 0.0,
-                "units": 1750,
-                "yes": 0,
-                "no": 1750
-              },
-              {
-                "mean_estimate": 0.066,
-                "observed_rate": 0.0,
-                "units": 1749,
-                "yes": 0,
-                "no": 1749
-              },
-              {
-                "mean_estimate": 0.067,
-                "observed_rate": 0.305,
-                "units": 1750,
+                "observed_rate": 0.096,
+                "units": 5575,
                 "yes": 533,
-                "no": 1217
+                "no": 5042
               },
               {
-                "mean_estimate": 0.076,
-                "observed_rate": 0.403,
-                "units": 1749,
-                "yes": 704,
-                "no": 1045
+                "mean_estimate": 0.071,
+                "observed_rate": 0.375,
+                "units": 642,
+                "yes": 241,
+                "no": 401
               },
               {
-                "mean_estimate": 0.091,
-                "observed_rate": 0.482,
-                "units": 1750,
-                "yes": 843,
-                "no": 907
+                "mean_estimate": 0.079,
+                "observed_rate": 0.381,
+                "units": 1699,
+                "yes": 647,
+                "no": 1052
               },
               {
-                "mean_estimate": 0.108,
-                "observed_rate": 0.537,
-                "units": 1749,
-                "yes": 939,
-                "no": 810
+                "mean_estimate": 0.094,
+                "observed_rate": 0.52,
+                "units": 1511,
+                "yes": 785,
+                "no": 726
+              },
+              {
+                "mean_estimate": 0.109,
+                "observed_rate": 0.506,
+                "units": 1607,
+                "yes": 813,
+                "no": 794
               }
             ]
           }
@@ -464,73 +450,66 @@ Date: 2026-12-15
             "rows": [
               {
                 "mean_estimate": 0.042,
-                "observed_rate": 0.071,
-                "units": 1750,
-                "yes": 124,
-                "no": 1626
+                "observed_rate": 0.074,
+                "units": 1791,
+                "yes": 132,
+                "no": 1659
               },
               {
                 "mean_estimate": 0.048,
-                "observed_rate": 0.136,
-                "units": 1749,
-                "yes": 238,
-                "no": 1511
+                "observed_rate": 0.166,
+                "units": 1773,
+                "yes": 295,
+                "no": 1478
               },
               {
                 "mean_estimate": 0.054,
-                "observed_rate": 0.037,
-                "units": 1750,
-                "yes": 65,
-                "no": 1685
+                "observed_rate": 0.086,
+                "units": 4857,
+                "yes": 417,
+                "no": 4440
               },
               {
-                "mean_estimate": 0.054,
-                "observed_rate": 0.0,
-                "units": 1749,
-                "yes": 0,
-                "no": 1749
+                "mean_estimate": 0.061,
+                "observed_rate": 0.143,
+                "units": 898,
+                "yes": 128,
+                "no": 770
               },
               {
-                "mean_estimate": 0.055,
-                "observed_rate": 0.253,
-                "units": 1750,
-                "yes": 442,
-                "no": 1308
-              },
-              {
-                "mean_estimate": 0.063,
-                "observed_rate": 0.14,
-                "units": 1749,
-                "yes": 244,
-                "no": 1505
+                "mean_estimate": 0.064,
+                "observed_rate": 0.134,
+                "units": 1198,
+                "yes": 161,
+                "no": 1037
               },
               {
                 "mean_estimate": 0.072,
-                "observed_rate": 0.255,
-                "units": 1750,
-                "yes": 446,
-                "no": 1304
+                "observed_rate": 0.269,
+                "units": 1800,
+                "yes": 484,
+                "no": 1316
               },
               {
                 "mean_estimate": 0.081,
-                "observed_rate": 0.288,
-                "units": 1749,
-                "yes": 504,
-                "no": 1245
+                "observed_rate": 0.269,
+                "units": 1687,
+                "yes": 454,
+                "no": 1233
               },
               {
-                "mean_estimate": 0.1,
-                "observed_rate": 0.416,
-                "units": 1750,
-                "yes": 728,
-                "no": 1022
+                "mean_estimate": 0.101,
+                "observed_rate": 0.419,
+                "units": 1772,
+                "yes": 742,
+                "no": 1030
               },
               {
-                "mean_estimate": 0.403,
-                "observed_rate": 0.628,
-                "units": 1749,
-                "yes": 1098,
-                "no": 651
+                "mean_estimate": 0.408,
+                "observed_rate": 0.626,
+                "units": 1719,
+                "yes": 1076,
+                "no": 643
               }
             ]
           }
@@ -565,44 +544,44 @@ Date: 2026-12-15
               {
                 "mean_estimate": 0.049,
                 "observed_rate": 0.079,
-                "units": 1749,
-                "yes": 138,
-                "no": 1611
+                "units": 1763,
+                "yes": 139,
+                "no": 1624
               },
               {
                 "mean_estimate": 0.065,
-                "observed_rate": 0.088,
-                "units": 1750,
-                "yes": 154,
-                "no": 1596
+                "observed_rate": 0.09,
+                "units": 1862,
+                "yes": 167,
+                "no": 1695
               },
               {
-                "mean_estimate": 0.079,
-                "observed_rate": 0.096,
-                "units": 1749,
-                "yes": 168,
-                "no": 1581
+                "mean_estimate": 0.08,
+                "observed_rate": 0.097,
+                "units": 1633,
+                "yes": 158,
+                "no": 1475
               },
               {
                 "mean_estimate": 0.102,
-                "observed_rate": 0.124,
-                "units": 1750,
-                "yes": 217,
-                "no": 1533
+                "observed_rate": 0.12,
+                "units": 1769,
+                "yes": 213,
+                "no": 1556
               },
               {
                 "mean_estimate": 0.135,
-                "observed_rate": 0.152,
-                "units": 1749,
-                "yes": 265,
-                "no": 1484
+                "observed_rate": 0.154,
+                "units": 1724,
+                "yes": 266,
+                "no": 1458
               },
               {
                 "mean_estimate": 0.208,
                 "observed_rate": 0.247,
-                "units": 1750,
-                "yes": 433,
-                "no": 1317
+                "units": 1747,
+                "yes": 432,
+                "no": 1315
               },
               {
                 "mean_estimate": 0.313,
@@ -614,9 +593,9 @@ Date: 2026-12-15
               {
                 "mean_estimate": 0.403,
                 "observed_rate": 0.398,
-                "units": 1750,
+                "units": 1749,
                 "yes": 696,
-                "no": 1054
+                "no": 1053
               },
               {
                 "mean_estimate": 0.631,
@@ -637,5 +616,10 @@ Date: 2026-12-15
 Numbers only: no row, name or value from any dataset. Part 1 is invented deals with known
 chances. Part 2 is UCI Bank Marketing (CC BY 4.0), bank telemarketing calls from 2008 to 2010, with
 `duration` dropped. The bank file's success rate drifts over time, so part of T2's Brier skill
-(0.2623) may come from the overall rate being badly calibrated. Neither is a real B2B pipeline: the numbers show the method works on data
+(0.2623) may come from the overall rate being badly calibrated: the base-rate tier's eight calibration rows
+estimated 0.05 to 0.109 against observed rates from 0.096 to 0.52. Neither is a real B2B pipeline: the numbers show the method works on data
 shaped like Hunter's, not how well it does on a company's own deals.
+
+Calibration rows keep equal estimates together (method `predict-2`). An earlier run split a run of
+equal estimates by outcome, which showed base-rate rows with an observed rate of 0.0 that were an
+artefact of the sort; the scores themselves did not change.

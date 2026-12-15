@@ -47,7 +47,7 @@ def build(con) -> dict:
     closed_dates = sorted(d["close_date"] for d in analyze.deals(con) if d["outcome"] != "open" and d["close_date"])
     return {
         "generated": store.now(),
-        "synthetic": any(s["source"] == "sample" for s in status["sources"]),
+        "synthetic": status["demo"],
         "status": status,
         "analysis": analyze.patterns(con),
         "facts": analyze.fact_tallies(con),
@@ -104,6 +104,14 @@ FOOTNOTE = (
 SYNTHETIC = "Synthetic sample data. Facts were pre-extracted for the demo."
 
 
+def by_source_line(a: dict) -> str:
+    """Where the closed deals came from, when more than one source counted: the headline mixes them otherwise."""
+    counts = a.get("counted_by_source") or {}
+    if len(counts) < 2:
+        return ""
+    return "Counted by source: " + ", ".join(f"{source} {n}" for source, n in counts.items()) + "."
+
+
 def render_text(data: dict) -> str:
     a = data["analysis"]
     lines = ["HUNTER WIN/LOSS REPORT", f"Generated {data['generated']}"]
@@ -111,6 +119,8 @@ def render_text(data: dict) -> str:
         lines.append(SYNTHETIC)
     lines += ["", f"Closed deals: {a['closed']} ({a['won']} won, {a['lost']} lost). Win rate: {pct(a['win_rate'])}. "
                   f"Open deals, not counted: {a['open']}."]
+    if by_source_line(a):
+        lines.append(by_source_line(a))
     if a.get("note"):
         lines.append(a["note"])
     lines += ["", "WHAT SEPARATES WON FROM LOST"]
@@ -176,7 +186,8 @@ def render_html(data: dict) -> str:
         + (f'<p class="banner">{SYNTHETIC}</p>' if data["synthetic"] else "")
         + f'<div class="stats"><div class="stat"><b data-testid="closed">{a["closed"]}</b>closed deals counted</div>'
         f'<div class="stat"><b data-testid="win-rate">{pct(a["win_rate"])}</b>{a["won"]} won of {a["closed"]}</div>'
-        f'<div class="stat"><b>{a["open"]}</b>open deals, not counted</div></div><p class="soft small">Closed between {e(period)}.</p>'
+        f'<div class="stat"><b>{a["open"]}</b>open deals, not counted</div></div><p class="soft small">Closed between {e(period)}.'
+        + (f' {e(by_source_line(a))}' if by_source_line(a) else "") + '</p>'
         f"<h2>What separates won from lost</h2>{patterns}<p class='soft small'>{e(tested_line(a))}</p>"
         + "".join(_facts_html(kind, tallies) for kind, tallies in data["facts"].items())
         + one_sided

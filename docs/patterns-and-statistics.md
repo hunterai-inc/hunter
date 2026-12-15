@@ -86,7 +86,7 @@ The adjusted figure is returned as `q_value`.
 
 Results labelled `no clear difference` are counted and not listed. `hunter_find_patterns`
 returns how many there were. The threshold of five can be raised with its `min_deals`
-parameter.
+parameter, never lowered: a smaller number is read as five.
 
 `hunter_win_loss`, which counts by one dimension without testing, uses two labels: `counted`
 for a group with at least five decided deals, and `insufficient data` for a smaller group,
@@ -131,7 +131,7 @@ A result also lists what Hunter did not test.
 |---|---|
 | `insufficient` | Values with fewer than five decided deals. The 40 largest are listed |
 | `one_sided` | A field recorded for only one outcome, such as a lost reason, when at least three deals have it. It is tallied, not compared, because there is no other side |
-| `skipped` | A dimension not compared, with its reason: more than 30 distinct values, such as a free-text field, or a column that restates whether the deal was won or lost, such as "Closed Reason", or a probability, forecast or weighted field worked out from the stage, or a lifecycle field that a CRM moves to customer at a win |
+| `skipped` | A dimension not compared, with its reason: more than 30 distinct values, such as a free-text field, or a column that restates whether the deal was won or lost, such as "Closed Reason", or a probability, forecast, weighted or projected field worked out from the stage, or a date of entering closed won or closed lost, or a lifecycle field that a CRM moves to customer at a win |
 
 A value that every known deal has is not tested either, because there is nothing to compare
 it with.

@@ -107,6 +107,8 @@ def load(con, folder: str | Path) -> dict:
         row = con.execute("SELECT id FROM object WHERE type='interaction' AND key=?", (f"sample:calls/{entry['file']}",)).fetchone()
         refused += len(facts.record(con, row["id"], entry["facts"], actor="demo")["refused"])
     summary["facts_refused"] = refused
+    ingest.mark_demo(con)  # fix-brain (audit I7): the demo is marked by a setting, not by the source name sample
+    con.commit()
     return summary
 
 

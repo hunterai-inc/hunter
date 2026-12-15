@@ -114,3 +114,20 @@ def test_events_by_type_are_found_through_an_index_and_the_log_stays_append_only
         con.execute("UPDATE event SET type='x'")
     with pytest.raises(sqlite3.DatabaseError):
         con.execute("DELETE FROM event")
+
+
+def test_an_imported_row_stored_whole_by_an_earlier_version_keeps_only_what_hunter_read(con):
+    """Audit I3: rows stored before the fix kept every cell; the next connect strips them."""
+    import json
+
+    old = {"layout": "generic", "row": {"email": "a@b.example", "Reply": "SECRET"},
+           "read": {"email": "a@b.example", "unread": [["status", "SECRET status"]]}}
+    con.execute("INSERT INTO source_record(source, kind, source_id, payload, imported_at, content_hash) VALUES "
+                "('generic', 'outbound', 'c:a@b.example:', ?, 'now', 'x')", (json.dumps(old),))
+    con.commit()
+    again = store.connect()
+    payload = json.loads(again.execute("SELECT payload FROM source_record").fetchone()[0])
+    again.close()
+    assert payload == {"layout": "generic", "read": {"email": "a@b.example"}}
+    path = store.db_path()
+    assert b"SECRET" not in b"".join(p.read_bytes() for p in (path, path.with_name("hunter.db-wal")) if p.exists())

@@ -77,3 +77,22 @@ def test_the_counts_columns_are_short_so_quotes_have_room_on_a_phone(world):
     facts.record(world, facts.unread(world)[0]["id"], [{"type": "objection", "value": "complexity", "quote": COMPLEX}])
     html = report.render_html(report.build(world))
     assert '<th class="n">Lost</th>' in html and "@media (max-width:600px){main{padding:24px 16px 64px}" in html
+
+
+def test_the_headline_says_how_many_closed_deals_came_from_each_source(con):
+    """Audit I10: 30 CRM deals and 40 inbound leads were one headline with no line saying so."""
+    from hunter import platforms
+
+    ingest.import_rows(con, "deal", [{"_id": f"d{i}", "name": f"D{i}", "stage": "Closed Won" if i < 3 else "Closed Lost"}
+                                     for i in range(30)], "hubspot")
+    for i in range(40):
+        platforms._inbound_deal(con, f"lead{i}@x{i}.example:2026-09-01", 1,
+                                {"domain": f"x{i}.example", "email": "", "company": "", "name": "", "title": "",
+                                 "channel": "form", "date": "2026-09-01", "meeting": None, "outcome": "lost", "account": {}})
+    data = report.build(con)
+    line = "Counted by source: inbound 40, hubspot 30."
+    assert line in report.render_text(data) and line in report.render_html(data)
+
+
+def test_one_source_adds_no_by_source_line(world):
+    assert "Counted by source" not in report.render_text(report.build(world))
