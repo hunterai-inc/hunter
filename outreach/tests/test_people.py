@@ -1,0 +1,84 @@
+from types import SimpleNamespace
+
+import pytest
+from conftest import Sleeps, Web, add_company, fit_company
+
+from hunter_outreach import people, sb
+
+HOME = ("<html><body><h1>Lakeview Dental</h1><p>Family dentistry in Denver since 1998. We care for every smile, "
+        "from first teeth to dentures, in a calm and friendly practice by the lake, with parking at the door and "
+        "a team that knows every patient by name.</p><a href=\"/team\">Our team</a> <a href=\"/contact\">Contact</a>"
+        "</body></html>")
+TEAM_PAGE = ('<html><body><script type="application/ld+json">{"@context": "https://schema.org", "@type": "Person", '
+             '"name": "Ana Avery", "jobTitle": "Owner"}</script><p>Dr. Ana Avery, Owner, leads our team.</p></body></html>')
+CONTACT = '<html><body><p>Write to <a href="mailto:hello@lakeview.example">hello@lakeview.example</a>.</p></body></html>'
+
+
+def site(team=True):
+    found = {"/": HOME, "/contact": CONTACT}
+    if team:
+        found["/team"] = TEAM_PAGE
+    return {"lakeview.example": {"robots": "", "pages": found}}
+
+
+def finder(email, status, calls):
+    async def find(first, last, domain, **kwargs):
+        calls.append({"name": (first, last), "domain": domain, **kwargs})
+        return SimpleNamespace(email=email, status=status)
+
+    return find
+
+
+async def ready(con):
+    company, account = await add_company(con)
+    fit_company(con, account)
+    return company, account
+
+
+@pytest.mark.parametrize("address, status, sendable", [
+    ("", "", False), ("a@x.example", "verified", True), ("a@x.example", "risky", False), ("a@x.example", "guess", False),
+])
+def test_only_a_verified_address_is_sendable_unless_the_company_publishes_it(address, status, sendable):
+    assert people.address_ok(address, status, "finder")[0] is sendable
+
+
+@pytest.mark.parametrize("status, sendable", [("verified", True), ("risky", True), ("guess", True), ("invalid", False)])
+def test_an_address_the_company_publishes_is_sendable_unless_graded_invalid(status, sendable):
+    assert people.address_ok("hello@x.example", status, "published")[0] is sendable
+
+
+async def test_the_best_person_on_the_site_is_found_and_their_verified_address_is_sendable(con):
+    _, account = await ready(con)
+    calls = []
+    out = await people.find_person(con, account, http=Web(site()).client(), sleep=Sleeps(),
+                                   finder=finder("ana.avery@lakeview.example", "verified", calls))
+    assert out["person"] == "Ana Avery" and out["sendable"] and out["graded"] == "verified"
+    assert calls[0]["name"] == ("Ana", "Avery") and calls[0]["domain"] == "lakeview.example"
+    st = await sb.state()
+    assert (await st.get_prospect_by_email("ana.avery@lakeview.example")).email_status == "verified"
+    event = con.execute("SELECT payload FROM event WHERE type='person_found'").fetchone()
+    assert '"sendable": true' in event["payload"]
+
+
+async def test_an_address_that_cannot_be_confirmed_is_kept_but_held_with_its_reason(con):
+    _, account = await ready(con)
+    out = await people.find_person(con, account, http=Web(site()).client(), sleep=Sleeps(),
+                                   finder=finder("ana.avery@lakeview.example", "guess", []))
+    assert not out["sendable"] and "could not be confirmed" in out["reason"] and "waits" in out["next"]
+
+
+async def test_with_no_named_person_the_published_inbox_is_graded_and_used(con):
+    _, account = await ready(con)
+
+    async def grade(email, env):
+        return "risky"
+
+    out = await people.find_person(con, account, http=Web(site(team=False)).client(), sleep=Sleeps(),
+                                   finder=finder("", "invalid", []), grade=grade)
+    assert out["email"] == "hello@lakeview.example" and out["title"] == "General inbox" and out["sendable"]
+
+
+async def test_a_company_that_does_not_fit_gets_no_person_search(con):
+    company, account = await add_company(con)
+    with pytest.raises(ValueError, match="not ready for email"):
+        await people.find_person(con, account, http=Web(site()).client(), sleep=Sleeps(), finder=finder("", "", []))

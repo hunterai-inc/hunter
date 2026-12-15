@@ -234,3 +234,20 @@ def fit_company(con, account, domain="lakeview.example"):
         {"slug": "evening_hours", "answer": "yes", "quote": EVENINGS, "url": url},
     ], "test")
     return url
+
+
+async def add_person(con, company, account, email="ana@lakeview.example", status="verified", source="finder"):
+    """A person at the company, as outreach_find_person leaves one."""
+    from hunter.store import log
+    from hunter_outreach import find, people, sb
+
+    st = await sb.state()
+    pid = await st.add_prospect(sb.Prospect(company_id=company, first_name="Ana", last_name="Avery", title="Owner",
+                                            email=email, email_status=status, email_verified=status == "verified",
+                                            source=source), lead_source="hunter")
+    ok, why = people.address_ok(email, status, source)
+    log(con, "person_found", "test", target=f"account:{account}", prospect=pid, status=status, source=source,
+        sendable=ok, reason=why)
+    con.commit()
+    find.sync(con)
+    return pid
