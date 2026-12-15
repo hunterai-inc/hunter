@@ -1,12 +1,12 @@
 {
   "name": "hunter",
-  "description": "Hunter: the open-source Palantir for revenue, as a plugin.",
+  "description": "Hunter: the open-source Revenue Engine, as a plugin.",
   "owner": { "name": "Hunter AI" },
   "plugins": [
     {
       "name": "hunter",
       "source": "./",
-      "description": "A local revenue ontology your agent can query: deals, accounts, conversations and facts with quotes."
+      "description": "The open-source Revenue Engine: a local Revenue Ontology of your deals, accounts and conversations, the patterns behind your wins, and outreach that sends only what you approved."
     }
   ]
 }

@@ -14,12 +14,12 @@ modelling, from one plugin, on your machine.
 | Competitor | What it is | Price seen | What Hunter does differently |
 |---|---|---|---|
 | **Palantir** (Foundry, AIP) | An ontology of any business, built by forward-deployed engineers | Enterprise contracts | One domain, revenue, with the ontology ready-made. Installed, not deployed. |
-| **Rox** | A hosted revenue agent on the customer's data warehouse, for the Global 2000 | From $100/month; key features enterprise-only | Local and open source. No model of its own. v1 explains; it does not act. |
+| **Rox** | A hosted revenue agent on the customer's data warehouse, for the Global 2000 | From $100/month; key features enterprise-only | Local and open source. Hunter has no model of its own. It finds companies like your wins and sends only the email you approved, from your own Gmail. |
 | **Octave** | A hosted GTM ontology that learns from calls and deals | Annual platform fee plus credits, by demo; "we build your instance" | Self-serve. The same idea as open files you own, with a quote behind every claim. |
 | **Attio** | An AI CRM | $0 to $1,000/month; SQL over MCP on the top plan | Not a CRM. Sits on top of whichever one you have. Read-only SQL is free. |
-| **Day AI**, **Lightfield**, **Clarify** | CRMs that build a "company brain" from email and meetings | Day AI $0 to $800/month; Lightfield $999 to $2,999/month | You do not move your CRM. Your data does not leave your machine. |
+| **Day AI**, **Lightfield**, **Clarify** | CRMs that build a "company brain" from email and meetings | Day AI $0 to $800/month; Lightfield $999 to $2,999/month | You do not move your CRM. Your data is stored on your machine. |
 | **Gong**, **Common Room** | Revenue graphs over calls and buyer signals | Sales-led | Open, portable and inspectable down to the source row. |
-| **Sellbird** | Open-source outbound: finds buyers, writes and sends email | Free (AGPL); hosted version announced | A partner, not a rival. Sellbird acts. In the version we read (commit `b9787e4`), its product knowledge is a set of files you edit and its fit score uses set weights. Hunter reads Sellbird's results and hands back what the business's own deals show. |
+| **Sellbird** | Open-source outbound: finds buyers, writes and sends email | Free (AGPL); hosted version announced | A partner, not a rival. Hunter's outreach is built on Sellbird's code, installed at one pinned commit (`b9787e4`). In that version, its product knowledge is a set of files you edit and its fit score uses set weights. Hunter adds what the business's own deals show, and can also read an existing Sellbird's results. |
 | **Cognee**, **Onyx**, **Zep** | Open-source memory and search for agents, any domain | Free and paid tiers | They are built for memory and retrieval in any domain. Hunter is narrower: it knows what a deal is and whether it was won, and it counts. |
 | **Twenty**, **Krayin** | Open-source CRMs | Free | Not a CRM. |
 
@@ -33,16 +33,17 @@ modelling, from one plugin, on your machine.
    outcomes with a published benchmark. That is possible because the domain is narrow.
 4. **Counts, labels and limits.** Denominators on every number, a label on every pattern,
    and "insufficient data" where a chart would otherwise show a rate from two deals.
-5. **Yours.** One SQLite file on your machine, Apache-2.0 code, no model key, no vendor
-   holding your pipeline.
-6. **It closes the loop with outbound.** Hunter reads what Sellbird did and what came of
-   it, and hands back an approved brief that Sellbird's agents read. Both ends are open
-   source and run on your machine.
+5. **Yours.** SQLite files on your machine, open-source code (the brain Apache-2.0, outreach
+   AGPL-3.0-only), no model key, no vendor holding your pipeline.
+6. **It closes the loop with outbound.** Hunter finds companies like your wins, drafts the
+   emails with you and sends only what you approved, from your own Gmail. Replies are sorted
+   in chat, and reply rates are counted by angle, source and fit check. With an existing
+   Sellbird, Hunter can instead hand back an approved brief that Sellbird's agents read.
 
 ## What Hunter does not have
 
-No hosted product, no live CRM connection of its own, no outbound of its own (Sellbird does
-that), no forecasting, no call recording, no permissions or team features, no compliance
+No hosted product, no live CRM connection of its own, no mailbox other than Gmail, no
+forecasting, no call recording, no permissions or team features, no compliance
 certifications, and no customers. Rox, Octave, Attio and Gong each have most of these.
 
 Two limits worth stating plainly. Fields that move together (an industry and a company size

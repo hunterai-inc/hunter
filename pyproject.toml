@@ -1,7 +1,7 @@
 [project]
 name = "hunter-ai"
 version = "0.1.0"
-description = "The open-source Palantir for revenue: a local revenue ontology your coding agent can query, with evidence on every answer."
+description = "The brain of the open-source Revenue Engine: a local Revenue Ontology your agent can query, with evidence on every answer."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"

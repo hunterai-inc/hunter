@@ -5,17 +5,18 @@
   </picture>
 </p>
 
-<p align="center"><strong>The open-source Palantir for revenue.</strong></p>
+<p align="center"><strong>The open-source Revenue Engine.</strong></p>
 
 <p align="center">
-Palantir sends engineers. Hunter is a plugin for Claude.
-You plug in your deal data, your calls and your outbound, and ask why you win, why you lose and who replies.
-Answers come as counts, and every fact about what a buyer said carries their own words.
+Hunter turns the business data you already have into a Revenue Ontology.
+It learns why you win, then finds and follows up with the companies most like your wins.
+It runs as tools inside Claude, and keeps your data on your computer.
+It is your company's revenue second brain.
 </p>
 
 <p align="center">
   <a href="https://github.com/hunterai-inc/hunter/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/hunterai-inc/hunter/actions/workflows/tests.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-333333"></a>
+  <a href="#licenses"><img alt="License: Apache-2.0 and AGPL-3.0" src="https://img.shields.io/badge/license-Apache--2.0%20and%20AGPL--3.0-333333"></a>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-333333?logo=python&logoColor=white">
   <a href="docs/tools.md"><img alt="MCP server" src="https://img.shields.io/badge/MCP-server-333333"></a>
   <a href="#quick-start"><img alt="Claude plugin" src="https://img.shields.io/badge/Claude-plugin-333333"></a>
@@ -39,16 +40,18 @@ Then you ask questions in chat, or ask for the report.
 ## What it does
 
 Everything happens in chat. Hunter is a set of tools Claude uses, and a place the data is kept.
+It works in three layers: the Revenue Ontology holds your data, Intelligence answers from it, and
+Execution acts on it.
 
-| | What happens | More |
-|---|---|---|
-| **Plug in what you have** | CSV exports, call and email transcripts, records from a connector you already added to Claude, or Sellbird on the same computer. Importing the same file twice changes nothing. | [Connecting your data](docs/connecting-your-data.md) |
-| **Read the conversations** | Claude reads each call or thread and records what the buyer said: objections, buying reasons, pains, competitors, decision criteria and buyer roles. Hunter refuses any fact whose quote is not in the source, word for word. | [Facts and quotes](docs/facts-and-quotes.md) |
-| **Count what separates won from lost** | Hunter compares closed deals with Fisher's exact test, corrects for the number of comparisons it made, and labels each pattern strong, preliminary, no clear difference or insufficient data. | [Patterns and statistics](docs/patterns-and-statistics.md) |
-| **Answer in chat** | "Why are we losing deals?" gets counts with their denominators and the quotes behind them. Three goals: who buys, who books a meeting, who replies. | [Tools](docs/tools.md) |
-| **Write the report** | One HTML page and a text file with the same numbers, saved on your computer. | [The report](docs/how-it-works.md#the-report) |
-| **Find and email new customers** | Hunter finds companies like the ones you won, checks each one's fit from its own website, drafts the emails with you, and sends only what you approved, from your own Gmail. | [Outreach](docs/outreach.md) |
-| **Steer an existing Sellbird** | With a Sellbird you already run: Hunter drafts a short brief from the strong patterns. If you approve the exact text, it goes into the knowledge file Sellbird's agents read. | [Outreach](docs/outreach.md#connecting-an-existing-sellbird) |
+| Layer | | What happens | More |
+|---|---|---|---|
+| Revenue Ontology | **Plug in what you have** | CSV exports, call and email transcripts, records from a connector you already added to Claude, or Sellbird on the same computer. Importing the same file twice changes nothing. | [Connecting your data](docs/connecting-your-data.md) |
+| Revenue Ontology | **Read the conversations** | Claude reads each call or thread and records what the buyer said: objections, buying reasons, pains, competitors, decision criteria and buyer roles. Hunter refuses any fact whose quote is not in the source, word for word. | [Facts and quotes](docs/facts-and-quotes.md) |
+| Intelligence | **Count what separates won from lost** | Hunter compares closed deals with Fisher's exact test, corrects for the number of comparisons it made, and labels each pattern strong, preliminary, no clear difference or insufficient data. | [Patterns and statistics](docs/patterns-and-statistics.md) |
+| Intelligence | **Answer in chat** | "Why are we losing deals?" gets counts with their denominators and the quotes behind them. Three goals: who buys, who books a meeting, who replies. | [Tools](docs/tools.md) |
+| Intelligence | **Write the report** | One HTML page and a text file with the same numbers, saved on your computer. | [The report](docs/how-it-works.md#the-report) |
+| Execution | **Find and email new customers** | Hunter finds companies from a free map search, a paid provider you approve, or your own list. It checks each one's fit from its own website, drafts the emails with you, and sends only what you approved, from your own Gmail. | [Outreach](docs/outreach.md) |
+| Execution | **Steer an existing Sellbird** | With a Sellbird you already run: Hunter drafts a short brief from the strong patterns. If you approve the exact text, it goes into the knowledge file Sellbird's agents read. | [Outreach](docs/outreach.md#connecting-an-existing-sellbird) |
 
 ```text
 You:    Set up Hunter with the exports in the Sales exports folder on my Desktop.
@@ -328,8 +331,12 @@ conversations. Full output and caveats: [bench/RESULTS.md](bench/RESULTS.md) and
 ## Not built yet
 
 - Writing anything back to a CRM.
-- Learning that changes the next batch, drafted answers to replies, booking meetings, and mailboxes
-  other than Gmail. See [Roadmap](docs/roadmap.md).
+- A GTM plan that adapts to your results: learning that changes the next batch.
+- Drafted answers to replies, booking meetings, and mailboxes other than Gmail. See
+  [Roadmap](docs/roadmap.md).
+- Predictions checked against your own history.
+- Slack, product docs and customer feedback as sources.
+- Working with outbound tools other than Sellbird.
 - Shared team workspaces.
 - Matching one deal across two sources. A deal that is in both your CRM and Sellbird is
   counted twice, so load one or the other for the same deals.
