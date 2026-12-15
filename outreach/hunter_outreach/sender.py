@@ -487,7 +487,7 @@ async def after_resume(con, done: dict) -> dict:
     st = await sb.state()
     await st.delete_setting(PAUSED)
     await st.set_setting(ERRORS, "0")
-    log(con, "outreach_resumed", "chat")
+    log(con, "outreach_resumed", done.get("actor", "chat"))
     con.commit()
     return {"resumed": True}
 

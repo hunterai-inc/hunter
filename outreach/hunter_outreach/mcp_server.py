@@ -59,18 +59,8 @@ def plain_errors(fn):
     return run
 
 
-def elsewhere() -> str | None:
-    """The workspace the background sender sends from, when it is not the active one (the demo switches it)."""
-    pinned = login.sender_workspace()
-    return pinned if pinned and pinned != store.active_workspace() else None
-
-
-def _refusal(pinned: str) -> str:
-    active = store.active_workspace()
-    demo = " (the demo is on)" if active == "demo" else ""
-    return (f"Hunter's sender sends from the '{pinned}' workspace, but the '{active}' workspace is active{demo}. "
-            "Outreach works only on the sender's own workspace, so nothing was done. Stop the demo first "
-            "(hunter_demo with action stop). \"Pause outreach\" still pauses the sender at once.")
+elsewhere = login.elsewhere  # the workspace rule lives with the sender's own record, for the dashboard too
+_refusal = login.refusal
 
 
 def same_workspace(fn):
@@ -178,16 +168,7 @@ async def outreach_preview(action: str, inputs: dict | None = None) -> dict:
 async def outreach_run(preview_id: str) -> dict:
     """Run a previewed outreach action, once, after the owner said yes to what the preview showed."""
     with closing(store.connect()) as con:
-        done = actions.run(con, preview_id, "chat")
-        hook = registry.HOOKS.get(done["done"])
-        if not hook:
-            return done
-        try:
-            return {**done, "then": await hook(con, done)}
-        except Exception as error:  # the action has committed; say so rather than hide it
-            return {**done, "then": {"error": f"{type(error).__name__}: {error}",
-                                     "note": "The action itself finished; do not run it again. Ask Hunter for the "
-                                             "status to see where things stand."}}
+        return await registry.run(con, preview_id, "chat")
 
 
 @tool

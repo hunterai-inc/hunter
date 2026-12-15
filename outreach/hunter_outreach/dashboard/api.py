@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from contextlib import closing
 from datetime import date, datetime, timezone
 
 from hunter import actions, analyze, checks, ingest, needs, predict, store
 
-from .. import batch, login, plan, replies, report, sb, sendcheck, settings, setup, target
+from .. import batch, login, plan, registry, replies, report, sb, sender, sendcheck, settings, setup, target
 
 DEMO_LABEL = "Demo — invented data"
 PAGE_SIZE = 50
@@ -376,3 +377,60 @@ async def setup_page(con) -> dict:
             "tiers": [{"key": t, "label": TIER_LABELS[t]} for t in TIERS],
             "min_tiers": [{"key": k, "label": label} for k, label in MIN_TIERS],
             "checks": checks.active_set(con), "paused": status["paused"], "sender": login.state()}
+
+
+# --- Changes: preview, Confirm, run, and pause ---------------------------------------------------------------
+
+ALLOWED = ("approve_emails", "save_outreach_settings", "save_needs", "resume_outreach")
+ACTOR = "owner-dashboard"
+
+
+def _same_workspace() -> None:
+    pinned = login.elsewhere()
+    if pinned:
+        raise ValueError(login.refusal(pinned))
+
+
+async def preview(con, action: str, inputs) -> dict:
+    """The same preview chat makes. The dashboard shows its will_happen sentence; nothing changes until Confirm."""
+    _same_workspace()
+    if action not in ALLOWED:
+        raise ValueError(f"The dashboard previews only {', '.join(ALLOWED)}. Ask Claude in chat for '{action}'.")
+    if inputs is None:
+        inputs = {}
+    if not isinstance(inputs, dict):
+        raise ValueError("The inputs must be an object.")
+    if action == "approve_emails":
+        await plan.guard(con)  # as in chat: a guardrail that fires now pauses its arm before the batch is shown
+        return batch.preview(con, inputs.get("item_ids") or None, inputs.get("include") or ())
+    return actions.preview(con, action, 0, inputs)
+
+
+def previewed_action(con, preview_id: str) -> str | None:
+    number = str(preview_id).partition("-")[0]
+    row = con.execute("SELECT payload FROM proposal WHERE id=? AND kind='action_preview'",
+                      (int(number) if number.isdigit() else -1,)).fetchone()
+    return json.loads(row["payload"]).get("action") if row else None
+
+
+async def run(con, preview_id: str, action: str | None = None) -> dict:
+    """Run a preview the owner confirmed, as the owner. Only previews of the four dashboard actions; and when the
+    page names the action it previewed, the preview must be for that action."""
+    _same_workspace()
+    found = previewed_action(con, preview_id)
+    if found is None:
+        raise ValueError("No preview has that id. Preview the action again.")
+    if found not in ALLOWED:
+        raise ValueError(f"The dashboard runs only previews of {', '.join(ALLOWED)}. Ask Claude to run that one in chat.")
+    if action is not None and action != found:
+        raise ValueError("That preview was made for another action. Preview it again here.")
+    return await registry.run(con, preview_id, ACTOR)
+
+
+async def pause(reason: str = "") -> dict:
+    """Stop every send at once, on the workspace the sender sends from, as outreach_pause does."""
+    workspace_ = login.sender_workspace() or store.active_workspace()
+    with closing(store.connect(workspace_)) as con:
+        st = await sb.state(workspace_)
+        await sender.pause(con, st, " ".join(str(reason or "").split())[:200] or "Paused from the dashboard", actor=ACTOR)
+    return {"paused": True, "workspace": workspace_}

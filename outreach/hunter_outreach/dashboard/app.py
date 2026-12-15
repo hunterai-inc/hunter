@@ -189,6 +189,26 @@ async def setup_page(request: Request):
     return await _read_async(api.setup_page)
 
 
+@answer
+async def preview_action(request: Request):
+    given = await body(request)
+    with closing(store.connect()) as con:
+        return await api.preview(con, str(given.get("action") or ""), given.get("inputs"))
+
+
+@answer
+async def run_action(request: Request):
+    given = await body(request)
+    action = given.get("action")
+    with closing(store.connect()) as con:
+        return await api.run(con, str(given.get("preview_id") or ""), str(action) if action else None)
+
+
+@answer
+async def pause_sending(request: Request):
+    return await api.pause(str((await body(request)).get("reason") or ""))
+
+
 API_ROUTES: list[Route] = [
     Route("/api/home", home_page, methods=["GET"]),
     Route("/api/outbound", outbound_page, methods=["GET"]),
@@ -200,6 +220,9 @@ API_ROUTES: list[Route] = [
     Route("/api/people", people_page, methods=["GET"]),
     Route("/api/opportunities", opportunities_page, methods=["GET"]),
     Route("/api/setup", setup_page, methods=["GET"]),
+    Route("/api/preview", preview_action, methods=["POST"]),
+    Route("/api/run", run_action, methods=["POST"]),
+    Route("/api/pause", pause_sending, methods=["POST"]),
 ]
 
 
