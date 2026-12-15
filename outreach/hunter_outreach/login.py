@@ -70,6 +70,8 @@ def install(*, home: Path | None = None, runner=subprocess.run, platform: str = 
         raise ValueError("Starting the sender at login works on macOS only in this version.")
     log_file = sb.folder() / "sender.log"
     log_file.parent.mkdir(parents=True, exist_ok=True)
+    log_file.touch(mode=0o600, exist_ok=True)  # Gmail error snippets: readable by the owner only
+    log_file.chmod(0o600)
     plist = path(home)
     plist.parent.mkdir(parents=True, exist_ok=True)
     plist.write_bytes(render(log_file))

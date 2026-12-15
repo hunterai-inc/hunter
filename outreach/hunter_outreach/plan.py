@@ -347,9 +347,10 @@ def _utcnow() -> datetime:
 
 
 def _when(text: str) -> datetime:
-    """A stored time as naive UTC. An offset is converted, not dropped; a bare time is taken as UTC."""
-    parsed = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
-    return parsed.astimezone(timezone.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
+    """sendcheck._when, the one time parser for outreach (imported here: sendcheck's imports reach this module)."""
+    from . import sendcheck
+
+    return sendcheck._when(text)
 
 
 def _who(con, type_: str) -> dict[str, list[dict]]:

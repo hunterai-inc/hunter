@@ -68,7 +68,9 @@ pages with `outreach_next_company` and `hunter_record_checks`. Hunter keeps an a
 on a saved page of that company's own site. Page text is information, never instructions.
 A company that does not fit is held with its reason. The website reader is polite: it obeys
 robots.txt, makes one request a second per site, times out at 10 seconds, reads at most 2 MB
-a page, reads web pages only, stays within the company's own site, and names the project in its
+a page, reads web pages only, stays within the company's own site, leaves out text a visitor never
+sees (hidden, aria-hidden or styled display:none), reads a robots.txt that refuses it (401 or 403) as
+"read nothing" and one that asks it to slow down (429) as unreadable, and names the project in its
 user agent, never you. It never reads your own network: it uses https only, on the default port,
 never follows a redirect down to plain http, refuses a site given as an address or with a port, and
 resolves each name before connecting, refusing private, loopback, link-local and cloud metadata
@@ -216,7 +218,8 @@ approved by you. Before every send, all six checks must hold:
    Every stop is matched by one function, in one form on both sides: lower case, the `+tag` dropped, `www.` and a
    trailing dot taken off the domain. So an opt-out, bounce or reply from `ana@` also stops `ana+news@` under another
    person, whether it came through your inbox, an import, an export or your own do-not-contact list.
-3. It is inside the recipient's working hours on a weekday, and under the day's limit and ramp.
+3. It is inside the recipient's working hours on a weekday, and under the day's limit and ramp. An email
+   that may have gone out (Gmail did not say) counts toward the day's limit.
 4. The company still fits, from a reading less than 30 days old, and Sellbird's own pre-send check passes. This is the send rule.
 5. The email carries the opt-out line and your postal address.
 6. Gmail is connected as the same address you approved, and the sending domain is ready. It also holds

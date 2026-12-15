@@ -152,3 +152,26 @@ async def test_a_crm_imported_as_hubspot_stays_in_the_draft_patterns_while_hubsp
     platforms.import_outbound(con, path, "hubspot")
     assert drafts.context(con, account)["won_patterns"] == patterns
     assert "hubspot (sequences)" in analyze.win_loss(con, goal="replied")["counted_by_source"]
+
+
+async def test_a_draft_approved_while_a_new_one_is_saved_is_never_cancelled(con, monkeypatch):
+    import sqlite3
+
+    from conftest import DRAFTED_AT, drafted, emails
+    from hunter_outreach import drafts, sb
+
+    account, ids = await drafted(con)
+    real = sb.state
+
+    async def approved_meanwhile(*args, **kwargs):  # the owner's approval lands between the read and the cancel
+        raw = sqlite3.connect(sb.db_path())
+        raw.execute("UPDATE outbox SET status='approved', approved_by='you' WHERE id=?", (ids[0],))
+        raw.commit()
+        raw.close()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(sb, "state", approved_meanwhile)
+    with pytest.raises(ValueError, match="changed"):
+        await drafts.save(con, account, emails(), now=DRAFTED_AT)
+    monkeypatch.setattr(sb, "state", real)
+    assert sb.rows("SELECT status FROM outbox WHERE id=?", (ids[0],))[0]["status"] == "approved"

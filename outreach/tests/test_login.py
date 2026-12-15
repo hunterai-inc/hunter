@@ -37,3 +37,10 @@ def test_installing_records_the_workspace_the_sender_is_pinned_to(con, tmp_path)
     assert login.sender_workspace() is None
     login.install(home=tmp_path, runner=lambda args, **kw: None, platform="darwin")
     assert login.sender_workspace() == "default"
+
+
+def test_the_sender_log_is_created_readable_only_by_the_owner(con, tmp_path):
+    out = login.install(home=tmp_path, runner=lambda args, **kw: None, platform="darwin")
+    from pathlib import Path
+
+    assert Path(out["log"]).stat().st_mode & 0o777 == 0o600

@@ -445,3 +445,19 @@ async def test_check_2_cancels_an_address_graded_invalid_by_itself(con):
     raw.commit()
     raw.close()
     assert await sendcheck.person(await ctx_for(con), item(ids[0])) == ("cancel", "The address bounced")
+
+
+def test_a_time_with_an_offset_is_converted_to_utc_as_the_plan_reads_it():
+    from hunter_outreach import plan
+
+    assert sendcheck._when("2026-12-14T10:00:00+05:00") == datetime(2026, 12, 14, 5, 0)
+    assert sendcheck._when("2026-12-14T10:00:00Z") == sendcheck._when("2026-12-14T10:00:00") == datetime(2026, 12, 14, 10)
+    assert plan._when("2026-12-14T10:00:00+05:00") == datetime(2026, 12, 14, 5, 0)
+
+
+async def test_an_email_whose_outcome_is_unknown_counts_toward_the_day_s_limit(con):
+    _, ids = await sendable(con)
+    st = await sb.state()
+    before = (await ctx_for(con)).sent_today
+    await st.update_outbox_item(ids[0], status="failed", error="may have gone out: RuntimeError")
+    assert (await ctx_for(con)).sent_today == before + 1

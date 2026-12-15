@@ -40,6 +40,12 @@ still change behaviour.
 - The SMTP check that grading runs against a small company's own mail server, from the owner's
   internet address, is disclosed in the settings preview and the docs, and the owner can turn it
   off with `smtp_check` false. The docs now list every network destination outreach reaches.
+- Smaller fixes from the same audit: saving a new draft cancels the old drafts only while they
+  are still waiting, all or none, so an approval that lands meanwhile is never overwritten; one
+  time parser converts a UTC offset everywhere; an email that may have gone out counts toward the
+  day's limit; a robots.txt answered 401 or 403 reads as "read nothing" and 429 as unreadable;
+  hidden page text is not read; export files and the sender's log are created readable by the
+  owner only; another tool's contact is shown under any form of the address.
 
 ### Added
 

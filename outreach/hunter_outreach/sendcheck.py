@@ -41,7 +41,10 @@ class Context:
 
 
 def _when(text: str) -> datetime:
-    return datetime.fromisoformat(str(text).replace("Z", "")).replace(tzinfo=None)
+    """A stored time as naive UTC, the one parser for outreach. An offset is converted, not dropped; a bare time is
+    taken as UTC, as Sellbird stores times."""
+    parsed = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    return parsed.astimezone(timezone.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
 
 
 def _local_day(now: datetime, zone: str) -> tuple[date, str]:
@@ -50,10 +53,16 @@ def _local_day(now: datetime, zone: str) -> tuple[date, str]:
     return local.date(), midnight.replace(tzinfo=None).isoformat(timespec="seconds")
 
 
+UNKNOWN_TODAY = ("SELECT COUNT(*) AS n FROM outbox WHERE kind='sequence' AND updated_at >= ? AND (status='sending' OR "
+                 "(status='failed' AND error LIKE 'may have gone out%'))")
+
+
 async def context(con, st, s: dict, now: datetime) -> Context:
     today, since = _local_day(now, s["timezone"])
+    unknown = sb.rows(UNKNOWN_TODAY, (since,))  # an email that may have gone out counts toward the day's limit
     return Context(con=con, st=st, settings=s, approvals=batch.approvals(con), now=now,
-                   sent_today=await st.count_outbox_sent_today(kind="sequence", since=since),
+                   sent_today=await st.count_outbox_sent_today(kind="sequence", since=since)
+                   + (unknown[0]["n"] if unknown else 0),
                    cap=settings.daily_cap(s, today), gmail_ok=setup.connected(s))
 
 

@@ -171,6 +171,16 @@ def left_out(con, rows: list[dict], include=()) -> tuple[list[dict], list[dict]]
     return keep, [{"to": email, "reason": why} for email, why in left.items()]
 
 
+def contacted_canonical(con) -> dict[str, list[dict]]:
+    """platforms.contacted, keyed by the canonical address, so another tool's contact shows under any form of it."""
+    from . import sendcheck
+
+    out: dict[str, list[dict]] = {}
+    for email, touches in platforms.contacted(con).items():
+        out.setdefault(sendcheck.canonical(email), []).extend(touches)
+    return out
+
+
 def preview(con, item_ids=None, include=()) -> dict:
     from . import plan
 
@@ -201,7 +211,7 @@ def preview(con, item_ids=None, include=()) -> dict:
         payload = json.loads(row["payload"])
         reasons[payload["target"]] = payload
     bound = {i["id"]: i.get("arm") for i in inputs["items"]}  # what is shown is what is bound
-    elsewhere = platforms.contacted(con)
+    elsewhere = contacted_canonical(con)
     emails = []
     for r in rows:
         who, why = people.get(r["prospect_id"], {}), reasons.get(f"outbox:{r['id']}", {})
@@ -210,7 +220,7 @@ def preview(con, item_ids=None, include=()) -> dict:
                        "company": who.get("company"), "subject": r["subject"], "body": r["body"],
                        "not_before": _local(r["send_at"], zone), "angle": why.get("angle"),
                        "sources": why.get("sources", []), "arm": bound.get(r["id"]),
-                       "also_contacted": elsewhere.get(str(r["to_email"]).strip().lower(), [])})
+                       "also_contacted": elsewhere.get(sendcheck.canonical(r["to_email"]), [])})
     if v and rows:
         emails.sort(key=lambda e: (e["arm"] or "", e["id"]))
         return {**shown, "emails": emails, "left_out": left, "split": _split(con, v, inputs, rows), "caveat": plan.CAVEAT}

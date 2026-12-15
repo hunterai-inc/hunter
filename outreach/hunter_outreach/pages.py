@@ -109,10 +109,19 @@ def _named_host(netloc: str) -> bool:
         return not re.fullmatch(r"[\d.]+", host)
 
 
+HIDDEN_STYLE = re.compile(r"(display\s*:\s*none|visibility\s*:\s*hidden)", re.I)
+
+
 def text_of(html: str) -> str:
+    """The text a visitor sees. Text hidden with the hidden attribute, aria-hidden or an inline display:none or
+    visibility:hidden is left out: it is the cheapest place to hide instructions for a model."""
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "noscript", "template", "svg"]):
         tag.decompose()
+    for tag in soup.find_all(lambda t: t.has_attr("hidden") or str(t.get("aria-hidden", "")).lower() == "true"
+                             or bool(HIDDEN_STYLE.search(str(t.get("style", ""))))):
+        if not tag.decomposed:
+            tag.decompose()
     lines = (" ".join(line.split()) for line in soup.get_text("\n").splitlines())
     return "\n".join(line for line in lines if line)[:MAX_TEXT]
 
@@ -225,8 +234,12 @@ class _Reader:
                 reply = None
             if reply is None or reply.body is None or reply.status >= 500 or reply.status in REDIRECTS:
                 raise Unreadable("its robots.txt could not be read")
+            if reply.status == 429:  # "slow down": not a robots.txt that allows everything
+                raise Unreadable("its robots.txt could not be read: the site asked robots to slow down")
             parser = RobotFileParser()
             parser.parse(reply.body.splitlines() if reply.status == 200 else [])
+            if reply.status in (401, 403):  # as Python's own robots reader treats it: read nothing
+                parser.disallow_all = True
             self.rules[origin] = parser
         return self.rules[origin]
 

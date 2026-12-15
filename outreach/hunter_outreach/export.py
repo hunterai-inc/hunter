@@ -339,8 +339,10 @@ async def write(con, inputs: dict, preview_id: str) -> dict:
         texts = {"csv": table(layout, v, leads), "sequence": sequence_text(layout, v, leads, day),
                  "do_not_contact": (guard := guarded(do_not_contact(con)))[0]}
         for key, path in names.items():
-            with path.open("x", encoding="utf-8", newline="") as handle:  # "x": never over a file that appeared meanwhile
-                written.append(path)
+            # O_EXCL: never over a file that appeared meanwhile; 0600: personal data, readable by the owner only
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            written.append(path)
+            with open(descriptor, "w", encoding="utf-8", newline="") as handle:
                 handle.write(texts[key])
         # the stop is recorded before the drafts are cancelled, so a cancel that succeeds can never lose it
         log(con, "campaign_exported", "chat", plan=v["plan"], version=v["version"], layout=layout,

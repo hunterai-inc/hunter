@@ -161,3 +161,14 @@ async def test_a_preview_over_emails_already_approved_cannot_be_run(con):
     raw.close()
     with pytest.raises(ValueError, match="already decided"):
         actions.run(con, shown["preview_id"], "test")
+
+
+async def test_another_tool_s_contact_is_shown_under_any_form_of_the_address(con, tmp_path):
+    from hunter import platforms
+
+    await drafted(con)
+    path = tmp_path / "results.csv"
+    path.write_text("email,campaign,status,sent_date\nAna+spring@WWW.lakeview.example,Spring,sent,2026-10-01\n")
+    platforms.import_outbound(con, path, "generic")
+    shown = batch.preview(con)
+    assert shown["emails"][0]["also_contacted"] and shown["emails"][0]["also_contacted"][0]["campaign"] == "Spring"

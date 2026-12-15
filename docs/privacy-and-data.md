@@ -215,6 +215,8 @@ unless you name them.
 An export for another tool writes three files: the leads with their emails, a sequence file, and
 your do-not-contact list. They hold personal data. They go to the workspace's `exports` folder or
 a folder you name, never inside a Git working tree, and an existing file is never overwritten.
+Each file is created readable by your user account only. A folder you name that a sync service
+such as iCloud Drive or Dropbox copies leaves this computer with it.
 Hunter never deletes them; delete them when you are done. Once the other tool sends, its own rules
 apply, not Hunter's send checks. Whether each tool's terms allow this use of its exports is not
 confirmed; this is Hunter's reading, not legal advice, and you are responsible for the data you
