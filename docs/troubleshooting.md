@@ -160,7 +160,8 @@ bounced, when Gmail errors repeated three times, or when your inbox could not be
 six days. The reason is shown the next time you ask. Resuming needs a preview.
 
 **Nothing is sending after Hunter was updated.** The sender started at login may still point at
-the old copy of Hunter. Ask Claude to start the sender again: it previews `start_sender`.
+the old copy of Hunter. "How's outreach going?" says so and asks to start the sender again. Say
+yes to the preview of `start_sender`, which points the login item at the current copy.
 
 **The Mac asks to let the sender use the keychain.** Allow it. After an update it may ask once
 more. If you refuse, the sender cannot read the Gmail permission and holds every email.

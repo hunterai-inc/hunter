@@ -24,8 +24,24 @@ def path(home: Path | None = None) -> Path:
     return (home or Path.home()) / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 
 
+def state(home: Path | None = None) -> str:
+    """'missing' (no login item), 'current' (it runs the Python this server runs on) or 'stale'.
+
+    The login item runs the Python inside the plugin's own folder. An update can move that folder, and then the
+    login item points at a Python that is gone or is an old copy, and the sender does not run. That reads as stale.
+    """
+    file = path(home)
+    if not file.exists():
+        return "missing"
+    try:
+        program = str(plistlib.loads(file.read_bytes())["ProgramArguments"][0])
+    except (OSError, ValueError, KeyError, IndexError, TypeError, plistlib.InvalidFileException):
+        return "stale"
+    return "current" if program == sys.executable and Path(program).exists() else "stale"
+
+
 def installed(home: Path | None = None) -> bool:
-    return path(home).exists()
+    return state(home) == "current"
 
 
 def record_file() -> Path:

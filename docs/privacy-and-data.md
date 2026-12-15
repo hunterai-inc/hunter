@@ -8,14 +8,16 @@ what **Claude** does when it uses Hunter.
 
 - Hunter keeps everything in one folder on your computer.
 - The brain (`hunter-ai`) makes no network calls, calls no model and holds no keys. The
-  outreach package (`hunter-outreach`) reaches company websites, the search providers you approve
-  and Gmail, and holds the Gmail permission in this computer's keychain. Hunter sends no usage
+  outreach package (`hunter-outreach`) reaches company websites, the search providers you approve,
+  Google's sign-in and Gmail, and a few public services; [the full list](#what-hunter-outreach-reaches-stores-and-keeps)
+  is below. It holds the Gmail permission in this computer's keychain. Hunter sends no usage
   data. The only email it sends is one you approved.
 - Claude is a hosted model. Whatever Claude reads through Hunter to answer you, such as a
   transcript, goes to Anthropic in the same way as anything else in your chat.
-- Hunter writes outside its own folder in one case: one marked section in an existing
-  Sellbird's knowledge file, after you approve the text. Outreach also sends the emails you
-  approved, from your Gmail.
+- Hunter writes outside its own folder in three cases, each after your yes: one marked section
+  in an existing Sellbird's knowledge file; export files, if you name a folder for them; and, on
+  a Mac, one login item (`~/Library/LaunchAgents/ai.hunter.outreach.plist`) when you start the
+  sender. Outreach also sends the emails you approved, from your Gmail.
 
 ## Where your files live
 
@@ -25,12 +27,15 @@ another folder. It is outside any repository on purpose.
 ```text
 ~/.hunter/
   active                      the name of the workspace in use
+  outreach-sender.json        which workspace the background sender sends from
   ontology.toml               optional: your own types, merged over Hunter's
   default/                    your workspace
     hunter.db                 everything Hunter knows, in one SQLite file
     reports/                  win-loss-<date>.html and .txt
     sellbird-backups/         copies of Sellbird's knowledge file, taken before each write
     outreach/data/sellbird.db the outreach records: companies, people, emails, sends, replies
+    outreach/sender.log       the sender's log, readable by your user account only
+    exports/                  files you exported for another outbound tool
   demo/                       the invented company, kept apart from yours
     hunter.db
     sample/                   the invented exports and calls
@@ -47,8 +52,10 @@ Which workspace is used, first match wins:
 3. `default`.
 
 **To start again,** delete the workspace folder. **To remove everything,** delete the home
-folder. There is nothing else to clean up, apart from a section you applied to Sellbird's
-knowledge file, which Hunter can remove for you.
+folder. Outside it, three things may be left: a section you applied to Sellbird's knowledge file,
+which Hunter can remove for you; export files in a folder you named; and, on a Mac, the sender's
+login item. To remove the login item, pause outreach, then delete
+`~/Library/LaunchAgents/ai.hunter.outreach.plist`.
 
 ## What Hunter reads
 
@@ -76,6 +83,8 @@ for Sellbird, the default folder for your system.
 | The demo's invented files | `sample/` in the demo workspace |
 | One marked section | Sellbird's `skills/product_knowledge.md`, only with the id of a text you previewed |
 | Export files for another outbound tool | `exports/` in the workspace, or a folder you name, never inside a Git working tree, and only after you approved the preview |
+| The sender's login item, on a Mac | `~/Library/LaunchAgents/ai.hunter.outreach.plist`, only after you approved starting the sender. To remove it, pause outreach, then delete the file |
+| Which workspace the sender sends from | `outreach-sender.json` in the home folder, when the sender is started |
 
 It never writes to a CRM. It never changes the files you import. It never changes an existing
 Sellbird's database. Outreach keeps its own records in Sellbird's database format, in the
@@ -93,18 +102,24 @@ Hunter is unsure. See [Outreach](outreach.md#the-six-send-checks).
   Hunter's repository and never you. It never reaches your own network or computer: a name that
   resolves to a private, loopback, link-local or cloud metadata address is refused, on every
   redirect too, and only https on the default port is read.
-- **Search providers.** OpenStreetMap's place search and map data are used first. A paid
-  provider is used only after you approve the spend.
+- **Search providers.** OpenStreetMap's place search (Nominatim) and map data (Overpass) are used
+  first; the map data is © OpenStreetMap contributors (ODbL). A paid provider is used only after
+  you approve the spend. Every search is shown in a preview first.
 - **Wikidata.** Its public query service at query.wikidata.org, only for a plan segment you approved: one query at a time, with the HunterBot user agent, never your name, address or domain. Wikidata's data is CC0; nothing from it is committed.
 - **Email-checking providers**, only if you saved their keys. Each person found can use one paid
   check, and Claude asks you first.
-- **Gmail.** To send the emails you approved, and to read replies on threads it started.
+- **Google's sign-in and Gmail.** To send the emails you approved, and to read your inbox about
+  once a minute for replies, bounces and opt-outs. Before each follow-up it also reads who wrote
+  in that email's thread. The permission asked for is `gmail.modify`. The Google client file is
+  your own download; Hunter keeps its id and secret in the keychain, and you can delete the file
+  after connecting.
 - **A company's own mail server, from your internet address.** When Hunter grades a person's
   address at a company with its own small mail server, it asks that server over SMTP on port 25
   whether the address exists, and tries a made-up address to spot one that accepts everything.
   Nothing is sent, but the company's mail server sees your computer's internet address. It is on
   until you save the outreach settings with `smtp_check` false, and the settings preview says
-  which. See [Outreach](outreach.md#find-the-person).
+  which. **To turn it off,** say "turn off the SMTP check": Claude previews the settings with
+  `smtp_check` false. See [Outreach](outreach.md#find-the-person).
 - **DNS and a few public services, through Sellbird's code.** DNS lookups for mail records and
   DNS blocklists, rdap.org for your sending domain's age, and OpenStreetMap's Nominatim and
   Overpass for an OpenStreetMap search. These requests carry Sellbird's user agent where they

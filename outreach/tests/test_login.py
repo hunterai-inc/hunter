@@ -44,3 +44,29 @@ def test_the_sender_log_is_created_readable_only_by_the_owner(con, tmp_path):
     from pathlib import Path
 
     assert Path(out["log"]).stat().st_mode & 0o777 == 0o600
+
+
+def test_a_login_item_whose_python_is_this_one_reads_as_started(con, tmp_path):
+    login.install(home=tmp_path, runner=lambda args, **kw: None, platform="darwin")
+    assert login.state(tmp_path) == "current" and login.installed(tmp_path)
+
+
+def test_no_login_item_reads_as_missing(con, tmp_path):
+    assert login.state(tmp_path) == "missing" and not login.installed(tmp_path)
+
+
+@pytest.mark.parametrize("program", ["/nowhere/old-plugin-copy/.venv/bin/python3", "elsewhere"])
+def test_a_login_item_left_pointing_at_an_old_copy_of_hunter_reads_as_stale_not_started(con, tmp_path, program):
+    login.install(home=tmp_path, runner=lambda args, **kw: None, platform="darwin")
+    data = plistlib.loads(login.path(tmp_path).read_bytes())
+    data["ProgramArguments"][0] = program if program.startswith("/") else str(tmp_path / "python3")
+    if not program.startswith("/"):
+        (tmp_path / "python3").write_text("")  # exists, but is not the Python this server runs on
+    login.path(tmp_path).write_bytes(plistlib.dumps(data))
+    assert login.state(tmp_path) == "stale" and not login.installed(tmp_path)
+
+
+def test_an_unreadable_login_item_reads_as_stale(con, tmp_path):
+    login.path(tmp_path).parent.mkdir(parents=True)
+    login.path(tmp_path).write_bytes(b"not a plist")
+    assert login.state(tmp_path) == "stale"

@@ -16,6 +16,7 @@ MAX_SPEND = 20.0
 MAX_ROWS = 500
 FREE_FIRST = ("osm", "wikidata")
 MENU_FIELDS = ("key", "label", "kind", "cost_note", "free_tier", "configured", "needs_key", "env_keys", "caveat")
+OSM_CREDIT = "Map data \u00a9 OpenStreetMap contributors (ODbL)."  # OpenStreetMap's licence asks for this credit
 WIKIDATA = {"key": "wikidata", "label": "Wikidata", "kind": "companies", "cost_note": "free, no key", "free_tier": True,
             "configured": True, "needs_key": False, "env_keys": [], "caveat": wikidata.SKEW}
 
@@ -27,6 +28,8 @@ def sync(con) -> dict:
 
 def _menu() -> dict[str, dict]:
     menu = {p["key"]: {k: p.get(k) for k in MENU_FIELDS} for p in sb.provider_menu(keychain.env().model_dump())}
+    if "osm" in menu:
+        menu["osm"]["credit"] = OSM_CREDIT
     return {**menu, "wikidata": dict(WIKIDATA)}
 
 
@@ -179,7 +182,7 @@ def _describe(con, target_id, inputs):
             f"Hunter will search {wikidata.describe(s['filters'])}, for up to {s['count']} companies, at a cost of "
             f"$0. {known} {wikidata.SKEW}{_split_text(s)} The companies found are saved to be checked for fit. "
             "Nothing is sent.")
-    place = (" Hunter also looks up where each place is, through OpenStreetMap's free place search."
+    place = (" Hunter also looks up where each place is, through OpenStreetMap's free place search. " + OSM_CREDIT
              if s["provider"] == "osm" else "")
     return "outreach:find", (
         f"Hunter will search {s['label']} for {', '.join(s['industries'])} in {'; '.join(s['cities'])}, "
@@ -268,7 +271,8 @@ async def after_run(con, done: dict, *, http=None) -> dict:
         _found_under(con, search, search["provider"], list(seen | fresh))
     con.commit()
     sync(con)
-    return {**summary, "problems": list(report.errors)[:5],
+    credit = {"credit": OSM_CREDIT} if search["provider"] == "osm" else {}
+    return {**summary, "problems": list(report.errors)[:5], **credit,
             "next": "Check fit one company at a time with outreach_next_company."}
 
 

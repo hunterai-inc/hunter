@@ -56,9 +56,10 @@ Where an item says it is for the security review, that review has not been done 
   start the sender another way. Cold email: no. A sender that is not running sends nothing.
 - **After the plugin is updated, the sender's login item can point at the old copy.** The login
   item runs the Python inside the plugin's own folder. If an update moves that folder, the sender
-  stops, and `outreach_status` still reports it as started, because it checks only that the login
-  item exists. Cold email: no. A sender that is not running sends nothing; after six days without
-  an inbox read, sending pauses itself. Ask Claude to start the sender again after an update.
+  stops until it is started again. `outreach_status` reads the login item and says to start the
+  sender again when its Python is gone or is not the one the server runs on; it does not watch
+  for this between check-ins. Cold email: no. A sender that is not running sends nothing; after
+  six days without an inbox read, sending pauses itself.
 - **A Google sign-in client left in "Testing" stops working after 7 days.** This is Google's
   documented behaviour for an External client in Testing. Cold email: no. Every email waits until
   you sign in again. See [Setting up outreach](setup-outreach.md#the-7-day-limit-and-why-it-matters).
@@ -132,16 +133,11 @@ Where an item says it is for the security review, that review has not been done 
 
 ## The benchmark
 
-- **The check benchmark (`bench/checks`) scores a quote as matching when it overlaps the true
-  quote in either direction.** A quote that is much longer or shorter than the true one can
+- **The check benchmark (`outreach/bench/checks`) scores a quote as matching when it overlaps the
+  true quote in either direction.** A quote that is much longer or shorter than the true one can
   still score as right, so the measured numbers can read a little high. Cold email: no. That
-  benchmark grades a fixed prompt (`outreach/hunter_outreach/judge.py`), not the reading Claude
-  does in chat with the skill, and it never decides a send.
-- **The check benchmark sits outside the two rules it touches.** `bench/checks/run.py` asks the
-  Claude Code CLI, and imports Sellbird's `claude_runtime` directly, not through `sb.py`, from a
-  folder under the Apache-2.0 root. It is run by hand only, never by the tests or CI, and is not
-  part of either Python package. [AGENTS.md](../AGENTS.md) names it as the one exception to each
-  rule. Cold email: no. It should move under `outreach/` and reach Sellbird through `sb.py`.
+  benchmark grades a fixed prompt (`judge.py`, beside it), not the reading Claude does in chat
+  with the skill, and it never decides a send.
 
 ## The preview id
 

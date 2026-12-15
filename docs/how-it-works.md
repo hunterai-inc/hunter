@@ -170,8 +170,8 @@ src/hunter/
   cli.py          the hunter command, for developers
 skills/           six skills: onboard, read calls, analyze, Sellbird, the hunt, outreach
 outreach/         hunter-outreach (AGPL-3.0-only): finding, website reading, drafts, approval, the sender
+outreach/bench/checks/  the benchmark for check answers, run by hand
 bench/            the benchmark and its measured results
-bench/checks/     the benchmark for check answers
 bench/predict/    the benchmark for estimated chances
 tests/            one test file per module, plus one test per review finding
 ```

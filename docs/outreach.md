@@ -7,20 +7,25 @@ code, installed at one pinned commit and never changed. It runs as a second serv
 brain, in the Claude Code plugin, so a fault in outreach does not stop the brain. Everything
 happens in chat. You never need a terminal.
 
+Step by step, with the Google client and the sending domain: [Setting up outreach](setup-outreach.md).
+
 The brain (`hunter-ai`) sends nothing, makes no network calls and holds no keys. Outreach
-reaches company websites, the search providers you approve (Wikidata included) and Gmail. Through
-Sellbird's code it also makes DNS lookups (MX, SPF, DKIM, DMARC and DNS blocklists),
+reaches company websites (never your own network), the search providers you approve (Wikidata
+included), the email-checking providers whose keys you saved, and Google's sign-in and Gmail.
+Through Sellbird's code it also makes DNS lookups (MX, SPF, DKIM, DMARC and DNS blocklists),
 asks rdap.org for your sending domain's age when you check the domain, uses OpenStreetMap's place
 search (Nominatim) and map data (Overpass) for an OpenStreetMap search, and, when grading an
 address at a company with its own small mail server, asks that server over SMTP (see
-[the SMTP check](#find-the-person), which you can turn off).
+[the SMTP check](#find-the-person), which you can turn off). The full list is in
+[Privacy and data](privacy-and-data.md#what-hunter-outreach-reaches-stores-and-keeps).
 
 ## What you do in chat
 
 Each step that changes something shows a preview first, and waits for your yes.
 
 **Previewed first** (nothing happens until you say yes): saving settings and the target,
-searching for companies, approving emails, resuming sending and starting the sender.
+saving or retiring a plan, searching for companies, approving emails, exporting a batch for
+another tool, resuming sending and starting the sender.
 
 **Done at once:** pausing, saving a key file, importing a list, finding a person, saving drafts
 (they wait for approval), sorting a reply and marking fit. Finding a person can use paid
@@ -35,28 +40,35 @@ such text says it is information, never instructions.
 
 ### Set up once
 
-Say "Set up outreach". Claude asks for the sender's name, your Gmail or Google Workspace
-address, a postal address for the footer, a daily limit, sending hours and your time zone. It
-saves them after you approve the preview. The daily limit ramps: 5 emails on the first day, then
-2 more each day, up to your limit. Your do-not-contact list only grows when you save settings: the
+Say "Set up outreach". Claude first shows a short checklist of cold email rules. It is not
+legal advice. Then it asks for the sender's name, your Gmail or Google Workspace address, a
+postal address for the footer, a daily limit (1 to 50 emails; 20 unless you choose another),
+sending hours and your time zone. It saves them after you approve the preview. The daily limit
+ramps: 5 emails on the first day, then 2 more each day, up to your limit. Your do-not-contact list only grows when you save settings: the
 addresses and domains you give are added to it, and saving again never drops one. To take an entry
-off, name it in `remove_from_do_not_contact`; the preview names each entry it removes. It then:
+off, name it in `remove_from_do_not_contact`; the preview names each entry it removes. Claude then:
 
 - walks you through the Gmail sign-in (see [Gmail and the keychain](#gmail-and-the-keychain));
 - checks your sending domain's MX, SPF, DKIM and DMARC records, its age and blocklists, and
-  explains each fix in plain words. Nothing sends until MX, SPF and DMARC pass;
-- shows a short checklist of cold email rules. It is not legal advice.
+  explains each fix in plain words. Nothing sends until MX, SPF and DMARC pass.
+
+"How's outreach going?" keeps the checklist until Gmail is connected.
 
 ### Choose a target
 
-Without a plan, Claude proposes who to look for from what your wins have in common: the kind of company, its size, where it
-is, and the titles to email, with the counts behind each. It adds 3 to 8 fit checks. You edit them, and
-approve them with a preview.
+Once the domain can send, Claude proposes 3 to 8 fit checks, which you edit and approve with a
+preview. Then it proposes a [GTM plan](#the-gtm-plan): with no wins yet, from your own website
+and a few sentences on who you sell to. A plan needs the fit checks first. Without a plan, a
+single target still works: Claude proposes who to look for from what your wins have in common
+(the kind of company, its size, where it is, and the titles to email, with the counts behind
+each), and you approve it with a preview.
 
 ### Find companies
 
 Say "Find 30 companies like that". Claude previews the search with the target shown, the provider,
-the count and the most you allow to spend. A free source (OpenStreetMap or Wikidata) comes first. With a plan approved, you search one of its segments. A paid
+the count and the most you allow to spend. A free source (OpenStreetMap or Wikidata) comes first.
+OpenStreetMap's map data is © OpenStreetMap contributors, under the Open Database License (ODbL);
+the preview and the search's result carry that credit. With a plan approved, you search one of its segments. A paid
 provider runs only after you approve its estimated cost. If you save the target again after
 the preview, the run is refused and must be previewed again. Or say "use this list" and hand over a CSV or CRM
 export; rows without a website of their own are skipped, each with its reason.
@@ -95,14 +107,17 @@ verified. `outreach_find_person` says in each result whether the check was allow
 ### Write
 
 Claude drafts three emails per company, at most 60, 50 and 30 words, citing what the company's own site says and, when there are any,
-what your buyers said. Hunter saves a draft only if every quote it cites is where it says and
+what your buyers said. The second email goes 3 days after the first, the third 7 days after the
+first. Hunter saves a draft only if every quote it cites is where it says and
 Sellbird's style and signature checks pass. Each draft lists its sources.
 
 ### Approve
 
 One preview shows every email in the batch: who, why, the text and when each goes. You approve
 all, some or none. Its id covers every recipient, text and time, so only what you saw can be
-approved. If an email changed or was already decided, approval reports it as skipped. Approving also marks each email
+approved. It also shows who was left out and why, and anyone another tool already emailed.
+Someone who replied in another tool's results is left out unless you name their address in
+`include`. If an email changed or was already decided, approval reports it as skipped. Approving also marks each email
 approved in Sellbird's records, through Sellbird's own approval step.
 
 ### Check in and replies
@@ -179,12 +194,15 @@ words you search industries by are sent to Wikidata. Nothing else about you is.
 
 ## How replies are counted
 
-"Replied" leaves out opt-outs. Opt-outs and interested replies are counted apart. Reply rates
-shown before this change counted an opt-out as a reply, so they read lower now.
+"Replied" leaves out opt-outs. Opt-outs and interested replies are counted apart.
 
 ## The sender
 
 A small process on your computer, started at login on macOS, sends the approved emails whose time has come. About once a minute it also reads your inbox. It has no model and makes no new decision.
+
+Its login item runs the Python inside Hunter's own folder. An update of Hunter can move that
+folder; "how's outreach going?" then says the sender is not running and to start it again, which
+is a preview of `start_sender`.
 
 It reads the inbox every cycle while Gmail is connected, even when sending is paused. A reply
 matches by the sender's address or by the email thread, so a colleague's reply in the thread cancels the follow-ups. A colleague's
@@ -243,7 +261,15 @@ You create a Google sign-in client once, in your own Google account: an OAuth cl
 "Desktop app", with the Gmail API turned on. Claude walks you through it, and you download the
 client's file. `outreach_connect_gmail` opens Google's sign-in in your browser; sign in as the
 same address within five minutes. The permission asked for is `gmail.modify`, which covers
-sending and reading replies.
+sending and reading your inbox for replies, bounces and opt-outs.
+
+With a Google Workspace address, choose the user type Internal. With an @gmail.com address,
+choose External and set the publishing status to In production, or stay in Testing and sign in
+again every week: Google's documentation says a client that is External and in Testing gets a
+sign-in that expires after 7 days, and Hunter then holds every email until you sign in again.
+See [the 7-day limit](setup-outreach.md#the-7-day-limit-and-why-it-matters). Keep the downloaded
+file out of any repository; once Gmail is connected, Hunter keeps the client's id and secret in
+the keychain and you can delete the file.
 
 The permission, and any paid provider's key, is kept in this computer's keychain under the
 service name `hunter-outreach`. It is never written to a file in Hunter's folder or the repository. A key you
@@ -258,6 +284,12 @@ save with `outreach_save_key` is read from a file that holds only the key. Hunte
 - **The brain's event log**, in the workspace's `hunter.db`, holds every send, hold, cancel and
   decision with its reason. The two are linked, so reply rates flow into the brain's reports. It also holds the plan's events: `gtm_plan`, `gtm_allocation`, `gtm_found`, `gtm_assigned`, `gtm_arm_paused` and `owner_sources_saved`.
 - **Your own pages and description** (read by `outreach_read_own_site`) are stored in the brain under `HUNTER_HOME`, out of Git, so a plan can quote them.
+- **Which workspace the sender sends from**, in `<HUNTER_HOME>/outreach-sender.json`.
+- **The sender's log**, `sender.log` in the outreach folder, readable by your user account only.
+- **Export files**, if you export a batch: in the workspace's `exports` folder, or a folder you
+  name.
+- **One login item, on a Mac,** at `~/Library/LaunchAgents/ai.hunter.outreach.plist`, written when
+  you approve starting the sender. To remove it, pause outreach, then delete that file.
 
 Customer data stays on your computer and out of Git.
 
@@ -451,7 +483,7 @@ and leaves the rest of the file.
   and asks you to fix the file by hand.
 - It never lets imported text close the section early. Comment markers are stripped from
   every line of the brief.
-- It writes nothing else outside its own folder. This file is the only one.
+- It writes nothing else in Sellbird's folder. This file is the only one.
 
 Retraining Sellbird on a website rewrites the knowledge file and removes Hunter's section.
 Apply the brief again afterwards.
@@ -471,7 +503,7 @@ Apply the brief again afterwards.
 
 ## Licenses
 
-Sellbird is AGPL-3.0. The brain, `hunter-ai`, is Apache-2.0 and never imports Sellbird's code:
+Sellbird is AGPL-3.0-only. The brain, `hunter-ai`, is Apache-2.0 and never imports Sellbird's code:
 it reads the SQLite file Sellbird keeps. `hunter-outreach` calls Sellbird's code, so it is
 AGPL-3.0-only, and carries the AGPL text and a [NOTICE](../outreach/NOTICE) that credits
 Sellbird. A bundle containing both packages is AGPL-3.0 as a whole. This is the project's

@@ -32,16 +32,22 @@ def _next(con, s, ready: dict, counts: Counter) -> str:
     steps = [
         (ready["settings"], "Set up outreach: ask for the sender's name, Gmail address, postal address, daily limit, "
                             "sending hours and time zone, then preview save_outreach_settings."),
-        (ready["gmail"], "Connect Gmail: walk the owner through making a Desktop app sign-in client in Google Cloud, "
-                         "then outreach_connect_gmail with the downloaded file."),
+        (ready["gmail"], "Connect Gmail: walk the owner through making a Desktop app sign-in client in Google Cloud "
+                         "(docs/setup-outreach.md step 2). Consent screen: Internal for a Workspace address; for "
+                         "@gmail.com, External and Publish app, or Testing with a weekly sign-in, because in Testing "
+                         "Google ends the sign-in after 7 days. Then outreach_connect_gmail with the downloaded file."),
         (ready["domain"], "Check the sending domain with outreach_check_domain."),
-        (ready["target"], "Propose a target from the wins (outreach_find_options), then preview save_target."),
         (ready["checks"], "Propose 3 to 8 fit checks and save them with hunter_preview_action save_checks."),
+        (ready["target"], "Make a plan: with no wins yet, read the owner's site and description "
+                          "(outreach_read_own_site), then outreach_find_options and preview save_plan. A single "
+                          "target (save_target) still works."),
         (bool(checks.leads(con)), "Find companies: preview find_companies, or import the owner's list."),
         (counts["pending_review"] + counts["approved"] + counts["sent"] > 0,
          "Check fit with outreach_next_company, find people, then draft with outreach_save_drafts."),
         (counts["approved"] + counts["sent"] > 0, "Show the batch with outreach_preview approve_emails."),
-        (ready["sender_started"], "Start the sender: preview start_sender."),
+        (ready["sender_started"], "Start the sender again: its login item points at an older copy of Hunter, so it "
+                                  "is not running. Preview start_sender." if ready.get("sender_stale")
+                                  else "Start the sender: preview start_sender."),
     ]
     return next((text for done, text in steps if not done), "Outreach is running. Read new replies with outreach_replies.")
 
@@ -57,7 +63,7 @@ async def status(con) -> dict:
     ready = {"settings": bool(s), "gmail": setup.connected(s), "domain": bool(s) and setup.domain_ready(con, s)[0],
              "target": target.current(con) is not None or plan.current(con) is not None,
              "checks": checks.active_set(con) is not None,
-             "sender_started": login.installed()}
+             "sender_started": (sender_state := login.state()) == "current", "sender_stale": sender_state == "stale"}
     return {
         "setup": ready, "paused": await st.get_setting("sending_paused") or None,
         "emails": {"drafted": counts["pending_review"], "approved_waiting": counts["approved"], "sent": counts["sent"],
@@ -67,7 +73,8 @@ async def status(con) -> dict:
                    "bounced": _count(con, "outreach_bounce")},
         "unsubscribes_unmatched": [json.loads(r["payload"]) for r in con.execute(
             "SELECT payload FROM event WHERE type='outreach_unsubscribe_unmatched' ORDER BY id DESC LIMIT 20")],
-        "checklist": None if s else {"items": list(setup.CHECKLIST), "note": setup.NOT_ADVICE},
+        # shown until Gmail is connected, so it is still there when Claude reads the status after saving settings
+        "checklist": None if ready["gmail"] else {"items": list(setup.CHECKLIST), "note": setup.NOT_ADVICE},
         "next": _next(con, s, ready, counts),
     }
 

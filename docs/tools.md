@@ -407,7 +407,10 @@ pausing, saving a key file, importing a list, finding a person, saving drafts, s
 ### `outreach_status`
 
 No parameters. Where outreach stands: setup, emails drafted, waiting, sent and held (with
-reasons), replies, opt-outs and bounces, whether sending is paused, and the next step.
+reasons), replies, opt-outs and bounces, whether sending is paused, and the next step. `checklist`
+holds the short cold email checklist until Gmail is connected. `setup.sender_started` is true only
+when the Mac login item runs the Python this server runs on; `setup.sender_stale` is true when it
+points at an older copy of Hunter, and `next` then says to start the sender again.
 
 ### `outreach_preview`
 
@@ -466,7 +469,9 @@ Keeps the key in the keychain. The key is never shown.
 What to plan from: the search sources (free and ready ones first, Wikidata among the free ones,
 with costs), the current plan and saved target, what your wins have in common, patterns for won,
 meeting and replied, buyer quotes with fact ids, the owner's own pages and description
-(`owner_sources`), the plan's rules (`plan_rules`) and the caveat.
+(`owner_sources`), the plan's rules (`plan_rules`) and the caveat. The OpenStreetMap source
+carries its `credit`, "Map data © OpenStreetMap contributors (ODbL).", which an OpenStreetMap
+search's preview and result repeat.
 
 ### `outreach_import_list`
 

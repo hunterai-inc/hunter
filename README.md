@@ -83,7 +83,7 @@ does the counting.
 |---|---|
 | Model API key | **None.** Hunter calls no model. |
 | CRM key | **None.** A connector you added to Claude pulls the records, and Claude passes them over. |
-| Network | The brain (`hunter-ai`) makes **no network calls** and holds no keys. The outreach package (`hunter-outreach`) reaches company websites, Wikidata's public query service, the search providers you approve, and Gmail. It keeps the Gmail permission in this computer's keychain. |
+| Network | The brain (`hunter-ai`) makes **no network calls** and holds no keys. The outreach package (`hunter-outreach`) reaches company websites (never your own network), the search providers you approve (OpenStreetMap and Wikidata among them), the email-checking providers whose keys you save, Google's sign-in and Gmail, DNS and rdap.org for the domain check, and, unless you turn it off, a small company's own mail server to check an address. [Privacy and data](docs/privacy-and-data.md#what-hunter-outreach-reaches-stores-and-keeps) lists each one. It keeps the Gmail permission in this computer's keychain. |
 | Your data | SQLite files in a folder on your computer. |
 | Price | Free and open source. You pay for your Claude plan and nothing for Hunter. A paid search or email-checking provider costs money only if you choose one and approve the spend. |
 
@@ -324,7 +324,7 @@ Everything lives in one folder, outside any repository.
 Inside it, each workspace is a folder with one SQLite file, `hunter.db`. Your data is in the
 workspace `default`. The demo's invented company is in the workspace `demo`, apart from
 yours. Reports go in the workspace's `reports` folder, and backups of Sellbird's knowledge
-file in `sellbird-backups`. Outreach keeps its records in the workspace's `outreach` folder. To remove everything Hunter holds, delete the folder.
+file in `sellbird-backups`. Outreach keeps its records in the workspace's `outreach` folder. To remove everything Hunter holds, delete the folder. Outside it, Hunter may have written export files to a folder you named and, on a Mac, the sender's login item; Privacy and data says how to remove each.
 
 More: [Privacy and data](docs/privacy-and-data.md#where-your-files-live).
 
@@ -444,7 +444,7 @@ the email you approved.
 | Package | Folder | License | Network and keys |
 |---|---|---|---|
 | `hunter-ai`, the brain | `src/hunter` | Apache-2.0 | None |
-| `hunter-outreach` | `outreach/` | AGPL-3.0-only, because it is built on Sellbird's AGPL-3.0-only code | Company websites, approved search providers, Gmail; the Gmail permission is kept in the keychain |
+| `hunter-outreach` | `outreach/` | AGPL-3.0-only, because it is built on Sellbird's AGPL-3.0-only code | Company websites, approved search providers, email-checking providers with saved keys, Google's sign-in and Gmail, DNS, rdap.org and, unless turned off, a company's mail server; the Gmail permission is kept in the keychain |
 
 A bundle containing both packages is AGPL-3.0-only as a whole. See [outreach/NOTICE](outreach/NOTICE).
 Outreach's free map search uses OpenStreetMap data, © OpenStreetMap contributors, available

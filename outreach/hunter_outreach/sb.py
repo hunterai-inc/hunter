@@ -50,6 +50,18 @@ from sellbird.signals import seed_signal_catalog  # noqa: E402
 from sellbird.state import StateManager  # noqa: E402
 
 
+def claude_cli():
+    """Sellbird's Claude Code CLI runtime and its JSON reader, for the check benchmark only.
+
+    outreach/bench/checks/run.py, run by hand, is the one caller. Nothing in this package calls a model; this only
+    hands the benchmark Sellbird's modules, so that it reaches Sellbird through this file like everything else.
+    """
+    from sellbird import claude_runtime
+    from sellbird.brain import Brain
+
+    return claude_runtime, Brain._extract_json
+
+
 async def thread_senders(gmail, thread_ref: str) -> list[str]:
     """The lower-cased From address of every message in one Gmail thread, or raise.
 

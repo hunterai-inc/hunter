@@ -114,3 +114,58 @@ async def test_sends_by_another_tool_are_a_separate_line_and_never_added_to_hunt
     assert out["sent_by_another_tool"]["by_tool"] == {"another tool": {"sent": 2, "replied": 1, "interested": 1,
                                                                        "meetings": 0, "bounced": 0, "opted_out": 0}}
     assert "never added" in out["sent_by_another_tool"]["note"]
+
+
+async def test_with_no_target_or_plan_the_next_step_makes_checks_then_a_plan_from_the_owner_s_site(con):
+    from conftest import connect, domain_checked
+
+    save_settings(con)
+    connect()
+    domain_checked(con)
+    out = await report.status(con)
+    assert "save_checks" in out["next"] and "save_target" not in out["next"]  # save_plan needs a check set first
+
+
+async def test_with_checks_but_no_plan_the_next_step_is_a_plan_from_the_owner_s_site_not_a_target_from_wins(con):
+    from conftest import CHECKS, connect, domain_checked
+
+    from hunter import checks
+
+    save_settings(con)
+    connect()
+    domain_checked(con)
+    checks.save_set(con, CHECKS, "A phone answering service for busy dental practices.", "test")
+    con.commit()
+    out = await report.status(con)
+    assert out["next"].startswith("Make a plan") and "outreach_read_own_site" in out["next"]
+    assert "save_plan" in out["next"] and "from the wins" not in out["next"]
+
+
+async def test_the_checklist_is_returned_until_gmail_is_connected_so_it_can_be_shown_after_saving(con):
+    from conftest import connect
+
+    save_settings(con)
+    out = await report.status(con)
+    assert out["checklist"]["items"] and "not legal advice" in out["checklist"]["note"]
+    connect()
+    assert (await report.status(con))["checklist"] is None
+
+
+async def test_a_login_item_that_points_at_another_python_reads_as_not_started_and_says_start_again(con, monkeypatch):
+    from hunter_outreach import login
+
+    from conftest import save_target
+
+    monkeypatch.setattr(login, "state", lambda home=None: "stale")
+    await sendable(con)
+    save_target(con)
+    out = await report.status(con)
+    assert out["setup"]["sender_started"] is False and out["setup"]["sender_stale"] is True
+    assert "Start the sender again" in out["next"] and "start_sender" in out["next"]
+
+
+async def test_the_gmail_step_names_the_consent_screen_choice_and_the_7_day_limit(con):
+    save_settings(con)
+    out = await report.status(con)
+    assert out["next"].startswith("Connect Gmail") and "Internal" in out["next"] and "7 days" in out["next"]
+    assert "docs/setup-outreach.md" in out["next"]

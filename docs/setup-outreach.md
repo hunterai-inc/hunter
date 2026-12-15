@@ -90,7 +90,8 @@ signed in as the address you will send from.
    application type **Desktop app**, give it any name, and click **Create**.
 5. **Download its file.** Click the download button next to the new client. You get a JSON
    file whose name starts with `client_secret`. Leave it in your Downloads folder.
-6. **Connect.** In chat, say "Connect Gmail" and tell Claude where the file is. Your browser
+6. **Connect.** Gmail connects only once the settings are saved (step 3); in chat, Claude asks
+   for them first. Then say "Connect Gmail" and tell Claude where the file is. Your browser
    opens Google's sign-in. Sign in as the same address you saved in the settings, within five
    minutes. Hunter asks for one permission, `gmail.modify`, which covers sending and reading
    your inbox for replies, bounces and opt-outs. On a Mac, the keychain may ask to let Hunter
@@ -133,7 +134,9 @@ still connected eight days after you first connect.
 
 ## 3. Save the settings
 
-Say "Set up outreach". Claude asks for:
+Say "Set up outreach". Claude first shows a short checklist of cold email rules, such as stopping
+at once when someone opts out and checking whether the countries you email need consent first.
+It is not legal advice. Claude then asks for:
 
 - **The sender's name,** as it appears on each email.
 - **The address** you send from (step 1).
@@ -145,9 +148,12 @@ Say "Set up outreach". Claude asks for:
   those hours in each recipient's own time zone.
 - **Your time zone,** as a name like `America/Denver` or `Europe/London`.
 
-Claude shows a preview of the settings, and saves them after your yes. Claude then shows a short
-checklist of cold email rules, such as stopping at once when someone opts out and checking
-whether the countries you email need consent first. It is not legal advice.
+Claude shows a preview of the settings, and saves them after your yes. The preview also says
+whether the SMTP check is on: to grade an address at a company with its own small mail server,
+Hunter asks that server from your computer's internet address whether the address exists.
+Nothing is sent, but that server sees your address. Say if you want it off; see
+[the SMTP check](outreach.md#find-the-person). Your do-not-contact list only grows when you save
+settings; to take an entry off, name it, and the preview lists each one removed.
 
 ### The daily ramp
 
@@ -166,8 +172,8 @@ that, emails wait until you check again.
 
 ## 5. The first batch
 
-Setup is done. Next, Claude proposes a GTM plan: who to look for, what to say, and how to split
-each batch. With no won deals in Hunter yet, the plan comes from your own website and a few
+Setup is done. Next, Claude proposes 3 to 8 fit checks for you to approve, then a GTM plan: who
+to look for, what to say, and how to split each batch. With no won deals in Hunter yet, the plan comes from your own website and a few
 sentences, in your words, on who you sell to. Then Hunter finds companies, Claude checks each
 one's fit from its own website, and drafts the emails with you. Nothing goes out until you
 approve it in one preview. The details are in [Outreach](outreach.md#the-gtm-plan).
@@ -175,7 +181,8 @@ approve it in one preview. The details are in [Outreach](outreach.md#the-gtm-pla
 The background sender starts only after you approve starting it. On a Mac it is then started
 at login, so it keeps sending at the approved times while Claude Code is closed. Starting it at
 login on Windows and Linux is not built. When the computer
-is off, nothing is sent.
+is off, nothing is sent. After Hunter is updated, the login item can point at the old copy;
+"how's outreach going?" then says to start the sender again, and Claude previews it.
 
 ## If something goes wrong
 

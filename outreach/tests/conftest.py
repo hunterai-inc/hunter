@@ -46,6 +46,15 @@ def memory_keyring():
     return ring
 
 
+@pytest.fixture(autouse=True)
+def no_real_login_item(tmp_path, monkeypatch):
+    """Tests never read the owner's ~/Library: the login item lives under each test's own folder."""
+    from hunter_outreach import login
+
+    real = login.path
+    monkeypatch.setattr(login, "path", lambda home=None: real(home or tmp_path / "home"))
+
+
 @pytest.fixture
 def con(tmp_path, monkeypatch):
     from hunter_outreach import registry

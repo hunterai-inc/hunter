@@ -88,7 +88,7 @@ numbers as printed.
 
 ## Check answers
 
-A benchmark for check answers is in [bench/checks](../bench/checks/README.md). It has not been
+A benchmark for check answers is in [outreach/bench/checks](../outreach/bench/checks/README.md). It has not been
 run yet, so there is no result to report. It grades a fixed prompt, not the reading Claude does
 in chat with the outreach skill, which is how fit is checked now.
 

@@ -47,6 +47,29 @@ still change behaviour.
   hidden page text is not read; export files and the sender's log are created readable by the
   owner only; another tool's contact is shown under any form of the address.
 
+### Fixed (the design and docs audit's outreach items)
+
+- `outreach_status` and the outreach skill agree for an owner with no wins: after the domain
+  check, `next` says to save fit checks, then make a plan from the owner's own site
+  (`outreach_read_own_site`, `outreach_find_options`, `save_plan`), with a single target still
+  possible. The domain check's own `next` says "Make a plan next". The Gmail step's `next` names
+  the consent-screen choice, the 7-day limit in "Testing" and the setup guide.
+- The cold email checklist stays in `outreach_status` until Gmail is connected, and the skill
+  shows it before asking for the settings, so it is never skipped.
+- After an update moves Hunter's folder, the Mac login item can point at a Python that is gone
+  or is an old copy. `outreach_status` now reads the login item, reports `sender_started` false
+  and `sender_stale` true, and says to start the sender again.
+- An OpenStreetMap search credits its data: "Map data © OpenStreetMap contributors (ODbL)." is in
+  the search's preview and result and in `outreach_find_options`.
+- The check benchmark moved from `bench/checks` to `outreach/bench/checks`, on the AGPL-3.0-only
+  side, with its fixed prompt (`judge.py`, no longer in the shipped package). It reaches
+  Sellbird's Claude Code runtime through `sb.py`, so AGENTS.md's Sellbird rule has no exception.
+- The outreach skill covers the Gmail consent screen and the 7-day limit in "Testing", the daily
+  limit's range, Wikidata searches through `outreach_find_options`, exporting a batch for another
+  tool, the follow-up days, and starting the sender again after an update. `docs/outreach.md`,
+  `docs/privacy-and-data.md`, the README and AGENTS.md list every network destination outreach
+  reaches, and everything Hunter writes outside its folder: export files and the Mac login item.
+
 ### Added
 
 - Working with other outbound tools, as CSV import and export (sub-project 5). `hunter_import`

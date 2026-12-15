@@ -5,10 +5,21 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bench" / "checks"))
+BENCH = Path(__file__).resolve().parents[1] / "bench" / "checks"
+sys.path.insert(0, str(BENCH))
 
 import run  # noqa: E402
 import sites  # noqa: E402
+
+
+def test_the_benchmark_lives_on_the_agpl_side_and_reaches_sellbird_only_through_sb():
+    import importlib.util
+
+    assert not (Path(__file__).resolve().parents[2] / "bench" / "checks").exists()
+    assert importlib.util.find_spec("hunter_outreach.judge") is None  # the prompt is the benchmark's, not shipped
+    source = (BENCH / "run.py").read_text()
+    assert "from sellbird" not in source and "import sellbird" not in source
+    assert "sb.claude_cli()" in source
 
 
 def _answer(site, slug, answer, quote, url):

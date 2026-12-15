@@ -106,6 +106,7 @@ async def test_a_domain_without_spf_or_dmarc_cannot_send_until_fixed(con, monkey
     out = await setup.check_domain(con)
     assert out["domain"] == "owner.example" and out["ready"] is ready
     assert setup.domain_ready(con, s)[0] is ready
+    assert ("Make a plan next" in out["next"]) is ready and "target" not in out["next"]
 
 
 def test_a_domain_check_older_than_thirty_days_must_be_run_again(con):

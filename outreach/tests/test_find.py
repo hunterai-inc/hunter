@@ -35,6 +35,15 @@ def test_a_search_preview_shows_the_provider_and_sellbird_s_cost_estimate(con):
     assert "dentist" in shown["will_happen"] and "Denver, CO" in shown["will_happen"]
 
 
+async def test_an_openstreetmap_search_credits_its_map_data_under_the_odbl(con):
+    save_settings(con)
+    save_target(con)
+    shown = find.preview(con, {"provider": "osm", "count": 30, "max_spend": 0})
+    assert "Map data \u00a9 OpenStreetMap contributors (ODbL)." in shown["will_happen"]
+    by_key = {p["key"]: p for p in (await find.options(con))["providers"]}
+    assert by_key["osm"]["credit"] == find.OSM_CREDIT and by_key["serper"].get("credit") is None
+
+
 def test_a_paid_source_without_its_key_or_over_the_allowed_spend_is_refused(con, tmp_path):
     save_settings(con)
     save_target(con)
@@ -76,6 +85,7 @@ async def test_an_approved_search_runs_sellbird_s_discovery_and_its_companies_be
     assert calls[0]["industries"] == ["dentist"] and "FOUND_IN_SERP" in calls[0]["signals"]
     assert [lead["name"] for lead in checks.leads(con)] == ["Lakeview Dental"]
     assert con.execute("SELECT COUNT(*) FROM event WHERE type='companies_found'").fetchone()[0] == 1
+    assert out["credit"] == find.OSM_CREDIT  # OpenStreetMap's data comes with its credit
 
 
 async def test_a_failed_search_is_logged_and_changes_nothing_else(con, monkeypatch):
