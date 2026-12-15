@@ -1051,3 +1051,12 @@ def test_decided_deals_with_no_close_date_are_seen_once_with_no_dated_numbers():
 def test_with_every_close_date_known_days_open_still_counts(con):
     result = predict.predict(no_close_dates(con, lost_dated=True), "deal", limit=100)
     assert not any("no close date" in n for n in result["notes"])
+
+
+def test_a_prospect_unit_names_the_company_it_was_found_at(con):
+    event(con, "2026-01-04T10:00:00Z", "person_found", target="account:7", prospect="p-1", sendable=True)
+    sent(con, "p-1", "2026-01-05")
+    sent(con, "p-2", "2026-01-05")
+    con.commit()
+    units = {u.id: u for u in predict.prospect_units(con, "2026-03-31")[0]}
+    assert units["p-1"].account == 7 and units["p-2"].account is None

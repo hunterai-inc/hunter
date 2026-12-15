@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 
-from . import checks, facts, ingest
+from . import analyze, checks, facts, ingest, predict
 from .store import log, now
 
 MIN_SIGNALS, MAX_SIGNALS = 3, 8
@@ -33,6 +33,10 @@ OFF_SITE = "page not on this company's own site"
 REJECTED = "its quote was rejected"
 ALLOWED = {"any": TIERS, "some": ("strong", "some"), "strong": ("strong",)}
 NOT_YET = "not checked against these signals yet"
+RESULTS_NOTE = ("Each person emailed from Hunter counts once their answer is decided: yes when their reply is sorted "
+                "interested; no when it is sorted not now or no, when they opt out, or 14 days after the last email "
+                "with no answer. Tiers are today's, not those at the time of sending. A difference in reply rates is "
+                "not a cause.")
 
 
 def _text(signal: dict, key: str) -> str:
@@ -260,3 +264,45 @@ def hold_reason(con, account_id: int) -> str:
         return ""
     got = for_account(con, account_id, current)
     return "" if got["tier"] in ALLOWED[level] else f"Need evidence below the level you chose ({got['label']})"
+
+
+# --- results -------------------------------------------------------------------------
+
+
+def _side(group: list[bool]) -> dict:
+    n = len(group)
+    return {"decided": n, "interested": sum(group), "rate": round(sum(group) / n, 3) if n >= analyze.MIN_N else None}
+
+
+def _compare(key: str, title: str, first: tuple, second: tuple) -> dict:
+    (a_name, a), (b_name, b) = first, second
+    out = {"key": key, "title": title, a_name: _side(a), b_name: _side(b), "p_value": None,
+           "label": "insufficient data"}
+    if len(a) >= analyze.MIN_N and len(b) >= analyze.MIN_N:
+        x, y = sum(a), sum(b)
+        out["p_value"] = round(analyze.fisher_exact(x, len(a) - x, y, len(b) - y), 6)
+    return out
+
+
+def results(con) -> dict:
+    """Interested-reply rates by need tier, and for each signal seen against not seen, for people whose answer is
+    decided, with analyze's labels and minimums."""
+    current = active_set(con)
+    if not current:
+        return {"decided": 0, "by_tier": [], "by_signal": [], "note": RESULTS_NOTE}
+    units, _ = predict.prospect_units(con, predict.today())
+    decided = [(u.account, u.outcome == 1) for u in units if u.outcome is not None and u.account is not None]
+    got = {a: findings(con, a, current) for a in {a for a, _ in decided}}
+    tiers = {a: score(current, got[a])["tier"] for a in got}
+
+    def seen(account: int, signal: dict) -> bool:
+        wanted = "evidenced" if signal["polarity"] == "need" else "met"
+        return ((got[account] or {}).get(signal["slug"]) or {}).get("state") == wanted
+
+    by_tier = [_compare(t, LABELS[t], ("this", [r for a, r in decided if tiers[a] == t]),
+                        ("the rest", [r for a, r in decided if tiers[a] != t])) for t in TIERS]
+    by_signal = [_compare(s["slug"], s["question"], ("seen", [r for a, r in decided if seen(a, s)]),
+                          ("not seen", [r for a, r in decided if not seen(a, s)])) for s in current["signals"]]
+    checks._label(by_tier)
+    checks._label(by_signal)
+    return {"decided": len(decided), "by_tier": by_tier, "by_signal": by_signal, "note": RESULTS_NOTE}

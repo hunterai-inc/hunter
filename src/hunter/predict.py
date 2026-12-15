@@ -377,6 +377,7 @@ class Unit:
     open_now: bool | None = None  # still open in today's record; None means "open as of the as-of day"
     close_known: bool = True  # False for a decided deal with no close date: decided_at is then the as-of day,
     # and the replay cannot place it in time
+    account: int | None = None  # the company a prospect was found at; None for a deal
 
 
 def _days(earlier: str, later: str) -> int:
@@ -701,7 +702,8 @@ def prospect_units(con, as_of: str) -> tuple[list[Unit], dict]:
         fit = fit_at(con, int(account_id), first) if str(account_id or "").isdigit() else None
         if fit:
             features.append(Feature("fit", fit, None, "event_time"))
-        out.append(Unit(pid, f"prospect {pid}", first[:10], decided_at, outcome, features))
+        out.append(Unit(pid, f"prospect {pid}", first[:10], decided_at, outcome, features,
+                        account=int(account_id) if str(account_id or "").isdigit() else None))
     return out, info
 
 

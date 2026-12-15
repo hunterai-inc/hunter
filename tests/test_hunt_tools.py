@@ -1,5 +1,5 @@
 import pytest
-from conftest import BOOKING, CHECKS, TEAM
+from conftest import BOOKING, CHECKS, NEED_PAGE, NEED_URL, NEEDS, TEAM, need
 from mcp.server.mcpserver.exceptions import ToolError
 
 from hunter import analyze, checks, mcp_server
@@ -68,3 +68,21 @@ def test_hunter_leads_ranks_the_leads_once(con, lead, monkeypatch):
     listed = mcp_server.hunter_leads()
     assert len(calls) == 1
     assert listed["counts"]["not checked"] == {"value": 1, "shown": "1", "label": "companies", "rows": "leads?fit=not+checked"}
+
+
+def test_need_signals_are_saved_answered_and_ranked_from_chat(con, lead):
+    shown = mcp_server.hunter_preview_action("save_needs", 0, {"signals": NEEDS, "offer": "AI receptionists"})
+    assert "only change the order of leads that fit" in shown["will_happen"]
+    mcp_server.hunter_run_action(shown["preview_id"])
+    checks.save_page(con, lead, NEED_URL, NEED_PAGE)
+    con.commit()
+    out = mcp_server.hunter_record_checks(lead, needs=[need("voicemail_language"), need("call_to_book")])
+    assert "answers" not in out and out["needs"]["voicemail_language"]["state"] == "evidenced"
+    assert out["need"]["label"] == "Strong need evidence" and out["fit"] == "not checked"
+    listed = mcp_server.hunter_leads()
+    assert listed["leads"][0]["need"]["tier"] == "strong" and listed["need_set"]["min_tier"] == "any"
+    assert listed["need_results"]["decided"] == 0 and listed["need_results"]["by_tier"]
+    detail = mcp_server.hunter_lead(lead)
+    assert [n["state"] for n in detail["needs"]] == ["evidenced", "evidenced", "not_checked", "not_checked"]
+    with pytest.raises(ToolError, match="Give answers to the checks, needs, or both"):
+        mcp_server.hunter_record_checks(lead)

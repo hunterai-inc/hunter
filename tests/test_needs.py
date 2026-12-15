@@ -195,3 +195,64 @@ def test_one_lead_shows_each_signal_with_its_quote_or_the_pages_read(con, ready)
 def test_one_lead_not_yet_read_against_the_signals_says_so(con, ready):
     shown = checks.lead_detail(con, ready)["needs"]
     assert {n["state"] for n in shown} == {"not_checked"} and {n["reason"] for n in shown} == {needs.NOT_YET}
+
+
+def event(con, ts, type_, **payload):
+    con.execute("INSERT INTO event(ts, type, actor, payload) VALUES (?,?,?,?)", (ts, type_, "test", json.dumps(payload)))
+
+
+def emailed(con, account, pid, interested):
+    """One person at a company, emailed once in January: interested, or no answer after 14 days."""
+    event(con, "2026-01-04T10:00:00Z", "person_found", target=f"account:{account}", prospect=pid, sendable=True)
+    event(con, "2026-01-05T10:00:00Z", "outreach_sent", target=f"outbox:{pid}-1", step=1, prospect=pid)
+    if interested:
+        event(con, "2026-01-07T11:00:00Z", "outreach_reply", target=f"prospect:{pid}", conversation=f"c-{pid}")
+        event(con, "2026-01-07T12:00:00Z", "reply_sorted", target=f"prospect:{pid}", conversation=f"c-{pid}",
+              sort="interested", quote="a quote from the reply")
+
+
+def company(con, cid, given):
+    ingest.import_rows(con, "account", [{"_id": cid, "name": f"Practice {cid}", "domain": f"{cid}.example"}], "sellbird")
+    account = ingest.find_alias(con, "account", f"id:sellbird:{cid}")
+    url = f"https://{cid}.example/"
+    checks.save_page(con, account, url, NEED_PAGE)
+    con.commit()
+    needs.record(con, account, [need(slug, state, url) for slug, state in given], "test")
+    return account
+
+
+def test_results_are_empty_without_a_need_set(con):
+    assert needs.results(con) == {"decided": 0, "by_tier": [], "by_signal": [], "note": needs.RESULTS_NOTE}
+
+
+def test_reply_rates_by_tier_and_by_signal_carry_counts_and_labels(con):
+    needs.save_set(con, NEEDS, "x", "test")
+    con.commit()
+    strong = company(con, "c1", [("voicemail_language", "evidenced"), ("call_to_book", "evidenced")])
+    none = company(con, "c2", [(s["slug"], "not_found") for s in NEEDS])
+    for i in range(10):
+        emailed(con, strong, f"s{i}", i < 8)
+        emailed(con, none, f"n{i}", i < 1)
+    con.commit()
+    out = needs.results(con)
+    tiers = {t["key"]: t for t in out["by_tier"]}
+    assert out["decided"] == 20 and list(tiers) == list(needs.TIERS)
+    assert tiers["strong"]["title"] == "Strong need evidence"
+    assert tiers["strong"]["this"] == {"decided": 10, "interested": 8, "rate": 0.8}
+    assert tiers["strong"]["the rest"] == {"decided": 10, "interested": 1, "rate": 0.1}
+    assert tiers["strong"]["label"] == "strong" and tiers["some"]["label"] == "insufficient data"
+    voice = next(s for s in out["by_signal"] if s["key"] == "voicemail_language")
+    assert voice["seen"] == {"decided": 10, "interested": 8, "rate": 0.8} and voice["not seen"]["decided"] == 10
+    met = next(s for s in out["by_signal"] if s["key"] == "answering_service")
+    assert met["seen"]["decided"] == 0 and met["label"] == "insufficient data"
+
+
+def test_a_few_people_get_counts_but_no_rate(con):
+    needs.save_set(con, NEEDS, "x", "test")
+    con.commit()
+    account = company(con, "c1", [("voicemail_language", "evidenced")])
+    emailed(con, account, "p1", True)
+    emailed(con, account, "p2", False)
+    con.commit()
+    some = next(t for t in needs.results(con)["by_tier"] if t["key"] == "some")
+    assert some["this"] == {"decided": 2, "interested": 1, "rate": None} and some["label"] == "insufficient data"
