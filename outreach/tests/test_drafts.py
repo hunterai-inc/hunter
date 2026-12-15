@@ -107,3 +107,14 @@ async def test_a_buyer_source_must_be_a_quote_from_a_won_deal(con, tmp_path):
     out = await drafts.save(con, account, emails(url, buyer=other), now=DRAFTED_AT)
     assert not out["saved"] and any(f"Fact {other} is not a quote" in p for p in out["problems"])
     assert (await drafts.save(con, account, emails(url, buyer=won), now=DRAFTED_AT))["saved"]
+
+
+async def test_the_draft_context_says_who_else_contacted_the_person(con, tmp_path):
+    from hunter import platforms
+
+    account, _ = await prepared(con)
+    path = tmp_path / "results.csv"
+    path.write_text("email,campaign,status,sent_date\nana@lakeview.example,Spring,sent,2026-10-01\n")
+    platforms.import_outbound(con, path, "generic")
+    assert drafts.context(con, account)["also_contacted"] == [
+        {"tool": "another tool", "campaign": "Spring", "first_sent": "2026-10-01", "replied": False}]

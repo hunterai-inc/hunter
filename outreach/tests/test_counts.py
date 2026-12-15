@@ -112,3 +112,24 @@ async def test_a_sent_first_email_with_no_outbox_row_is_sent_but_never_counted(c
     con.commit()
     got = plan.counts(con, v, now=CLOSED + timedelta(days=365))[a]
     assert (got["sent"], got["counted"]) == (1, 0)
+
+
+async def test_imported_history_never_changes_an_arm_s_counts_even_for_a_person_hunter_exported(con, tmp_path):
+    from hunter import platforms
+    from hunter_outreach import report
+
+    _, v = await approved_plan(con)
+    arm = v["arms"][0]["id"]
+    await first_sent(con, arm, "p1", "2026-11-01T15:00:00")
+    before = plan.counts(con, v)
+    log(con, "campaign_exported", "chat", plan=v["plan"], version=v["version"], layout="generic", files=[],
+        preview_id="1-x", leads=[{"email": "ana@haulier9.example", "arm": arm}])
+    con.commit()
+    path = tmp_path / "results.csv"
+    path.write_text("email,campaign,status,sent_date\nana@haulier9.example,Plan 1,interested,2099-01-01\n"
+                    "p1@people.example,Spring,unsubscribed,2026-10-01\n")
+    platforms.import_outbound(con, path, "generic")
+    assert plan.counts(con, v) == before
+    linked = report.other_tools(con)["exported_plans"]
+    assert linked == [{"tool": "another tool", "plan_version": "1.1", "arm": arm, "sent": 1, "replied": 1,
+                       "interested": 1, "meetings": 0, "bounced": 0, "opted_out": 0}]

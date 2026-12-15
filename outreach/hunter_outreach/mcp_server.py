@@ -72,9 +72,11 @@ async def outreach_preview(action: str, inputs: dict | None = None) -> dict:
     sender_name, address, postal_address, signature, daily_limit, hours_start, hours_end, timezone, opt_out_line,
     do_not_contact, ramp_start), save_target (industries, cities, company_size, titles, offer), find_companies
     (provider, count, max_spend; with a plan: segment, count, max_spend), approve_emails (item_ids; empty for every
-    draft waiting), resume_outreach, start_sender, save_plan (segments, check_set, offer, angles, arms, batch_size,
+    draft waiting; include: addresses the owner named to approve although they replied in another tool's results),
+    resume_outreach, start_sender, save_plan (segments, check_set, offer, angles, arms, batch_size,
     spend_cap, and new_plan true to start a new plan; see plan_rules in outreach_find_options) and retire_plan.
-    Show will_happen, and for approve_emails every email and the split, before running it."""
+    Show will_happen, and for approve_emails every email, the split, who is left_out and why, and each also_contacted
+    (another tool already emailed that person), before running it."""
     if action not in OUTREACH_ACTIONS:
         raise ValueError(f"'{action}' is not an outreach action. Use one of: {', '.join(OUTREACH_ACTIONS)}.")
     with closing(store.connect()) as con:
@@ -84,7 +86,7 @@ async def outreach_preview(action: str, inputs: dict | None = None) -> dict:
             return plan.retire_preview(con)
         if action == "approve_emails":
             await plan.guard(con)  # a guardrail that fires now pauses its arm before the batch is shown
-            return batch.preview(con, (inputs or {}).get("item_ids") or None)
+            return batch.preview(con, (inputs or {}).get("item_ids") or None, (inputs or {}).get("include") or ())
         if action == "find_companies":
             if plan.current(con):
                 return await find.preview_segment(con, inputs or {})

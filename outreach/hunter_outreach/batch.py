@@ -11,7 +11,7 @@ import json
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from hunter import actions
+from hunter import actions, platforms
 
 from . import sb, settings
 
@@ -149,13 +149,38 @@ def _no_arms(con, rows: list[dict]) -> None:
             "again." for r in stale))
 
 
-def preview(con, item_ids=None) -> dict:
+def left_out(con, rows: list[dict], include=()) -> tuple[list[dict], list[dict]]:
+    """(drafts kept, people left out with the reason). Left out: an address another tool's results stopped or that
+    Hunter exported, which no one can override; and someone who replied in another tool's results, unless the
+    owner named their address in include."""
+    from . import sendcheck
+
+    named = {str(e).strip().lower() for e in include or ()}
+    replied = {h["email"]: h for h in platforms.history(con) if h["replied"]}
+    keep, left = [], {}
+    for r in rows:
+        email = str(r["to_email"]).strip().lower()
+        why = sendcheck.stop_reason(con, email)
+        if not why and email in replied and email not in named:
+            h = replied[email]
+            why = (f"They replied in {platforms.TOOL_NAMES[h['source']]}'s results ({h['campaign']}). Name them in "
+                   "include to approve these emails anyway")
+        if why:
+            left.setdefault(email, why)
+        else:
+            keep.append(r)
+    return keep, [{"to": email, "reason": why} for email, why in left.items()]
+
+
+def preview(con, item_ids=None, include=()) -> dict:
     from . import plan
 
     s = settings.current(con)
     if not s:
         raise ValueError("Save the outreach settings first.")
-    rows = drafts(item_ids)
+    rows, left = left_out(con, drafts(item_ids), include)
+    if left and not rows:
+        raise ValueError("There are no drafts to approve. Left out:\n- " + "\n- ".join(f"{x['to']}: {x['reason']}" for x in left))
     inputs = {"items": [{"id": r["id"], "fingerprint": fingerprint(r)} for r in rows], "from": s["address"]}
     v = plan.current(con)
     if v and rows:
@@ -171,6 +196,7 @@ def preview(con, item_ids=None) -> dict:
         payload = json.loads(row["payload"])
         reasons[payload["target"]] = payload
     bound = {i["id"]: i.get("arm") for i in inputs["items"]}  # what is shown is what is bound
+    elsewhere = platforms.contacted(con)
     emails = []
     for r in rows:
         who, why = people.get(r["prospect_id"], {}), reasons.get(f"outbox:{r['id']}", {})
@@ -178,11 +204,12 @@ def preview(con, item_ids=None) -> dict:
                        "person": " ".join(filter(None, [who.get("first_name"), who.get("last_name")])) or None,
                        "company": who.get("company"), "subject": r["subject"], "body": r["body"],
                        "not_before": _local(r["send_at"], zone), "angle": why.get("angle"),
-                       "sources": why.get("sources", []), "arm": bound.get(r["id"])})
+                       "sources": why.get("sources", []), "arm": bound.get(r["id"]),
+                       "also_contacted": elsewhere.get(str(r["to_email"]).strip().lower(), [])})
     if v and rows:
         emails.sort(key=lambda e: (e["arm"] or "", e["id"]))
-        return {**shown, "emails": emails, "split": _split(con, v, inputs, rows), "caveat": plan.CAVEAT}
-    return {**shown, "emails": emails}
+        return {**shown, "emails": emails, "left_out": left, "split": _split(con, v, inputs, rows), "caveat": plan.CAVEAT}
+    return {**shown, "emails": emails, "left_out": left}
 
 
 async def after_run(con, done: dict) -> dict:

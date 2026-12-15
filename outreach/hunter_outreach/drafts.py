@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
-from hunter import analyze, checks, facts, ingest
+from hunter import analyze, checks, facts, ingest, platforms
 from hunter.store import log
 
 from . import owner, sb, settings
@@ -106,6 +106,8 @@ def context(con, account_id: int, *, now: datetime | None = None) -> dict:
         "fit": [{k: c.get(k) for k in ("question", "answer", "quote")} for c in detail["checks"]],
         "pages": detail["pages"], "note": detail["note"], "buyer_quotes": buyer_quotes(con), "won_patterns": angles,
         "offer": (checks.active_set(con) or {}).get("offer", ""), "rules": RULES, "footer_added": footer(s),
+        # who else emailed this person, from the results imported from other tools: say so, never repeat their pitch
+        "also_contacted": platforms.contacted(con).get(str(person["email"]).strip().lower(), []),
     }
     if arm:
         out.update(arm=_arm_out(arm), offer=plan.current(con)["offer"], rules=(*RULES, PLAN_RULE))

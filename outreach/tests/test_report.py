@@ -97,3 +97,20 @@ async def test_an_opt_out_sorted_interested_is_not_counted_as_interested(con):
     measured, trial = report.measures(con), report.trial(con)
     assert (measured["opted_out"], measured["interested"]) == (1, 0)
     assert (trial["opted_out"], trial["interested"]) == (1, 0)
+
+
+async def test_sends_by_another_tool_are_a_separate_line_and_never_added_to_hunter_s_own(con, tmp_path):
+    from hunter import platforms
+
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    path = tmp_path / "results.csv"
+    path.write_text("email,campaign,status,sent_date\nzed@zinc.example,Spring,interested,2026-10-01\n"
+                    "yan@yew.example,Spring,sent,2026-10-01\n")
+    platforms.import_outbound(con, path, "generic")
+    out = report.measures(con)
+    assert out["contacted"] == 1 and out["replied"] == 0
+    assert out["sent_by_another_tool"]["by_tool"] == {"another tool": {"sent": 2, "replied": 1, "interested": 1,
+                                                                       "meetings": 0, "bounced": 0, "opted_out": 0}}
+    assert "never added" in out["sent_by_another_tool"]["note"]

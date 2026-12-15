@@ -84,3 +84,55 @@ async def test_an_email_edited_between_the_approval_and_the_hook_is_skipped_and_
     assert out["approved"] == 2
     assert out["skipped"] == [{"id": ids[1], "reason": "It changed after you approved it"}]
     assert "preview them again with outreach_preview approve_emails" in out["next"]
+
+
+def import_results(con, tmp_path, status, **flags):
+    """Another tool's export naming Ana, imported into the brain as hunter_import would."""
+    from hunter import platforms
+
+    path = tmp_path / "results.csv"
+    path.write_text("email,campaign,status,sent_date,unsubscribed\n"
+                    f"ana@lakeview.example,Spring,{status},2026-10-01,{flags.get('unsubscribed', 'no')}\n")
+    platforms.import_outbound(con, path, "generic")
+
+
+async def test_a_draft_to_someone_who_opted_out_in_another_tool_is_left_out_and_cannot_be_included(con, tmp_path):
+    await drafted(con)
+    import_results(con, tmp_path, "unsubscribed", unsubscribed="yes")
+    with pytest.raises(ValueError, match="ana@lakeview.example: The address opted out in another tool's results"):
+        batch.preview(con, include=["ana@lakeview.example"])
+
+
+async def test_someone_who_replied_in_another_tool_is_left_out_unless_the_owner_names_them(con, tmp_path):
+    _, ids = await drafted(con)
+    import_results(con, tmp_path, "interested")
+    with pytest.raises(ValueError, match="replied in another tool's results \\(Spring\\). Name them in include"):
+        batch.preview(con)
+    shown = batch.preview(con, include=[" Ana@Lakeview.example "])
+    assert [e["id"] for e in shown["emails"]] == ids and shown["left_out"] == []
+    assert shown["emails"][0]["also_contacted"] == [{"tool": "another tool", "campaign": "Spring",
+                                                     "first_sent": "2026-10-01", "replied": True}]
+
+
+async def test_a_draft_to_someone_only_emailed_by_another_tool_is_shown_with_that_contact(con, tmp_path):
+    _, ids = await drafted(con)
+    import_results(con, tmp_path, "sent")
+    shown = batch.preview(con)
+    assert [e["id"] for e in shown["emails"]] == ids and shown["left_out"] == []
+    assert shown["emails"][0]["also_contacted"][0]["replied"] is False
+
+
+async def test_a_left_out_person_is_never_approved_even_when_others_are(con, tmp_path):
+    from conftest import DRAFTED_AT, add_company, add_person, emails, fit_company
+
+    from hunter_outreach import drafts
+
+    await drafted(con)
+    company, account = await add_company(con, name="Harbor Dental", domain="harbor.example")
+    url = fit_company(con, account, domain="harbor.example")
+    await add_person(con, company, account, email="ben@harbor.example")
+    assert (await drafts.save(con, account, emails(url), now=DRAFTED_AT))["saved"]
+    import_results(con, tmp_path, "unsubscribed", unsubscribed="yes")
+    shown = batch.preview(con)
+    assert shown["left_out"] == [{"to": "ana@lakeview.example", "reason": "The address opted out in another tool's results"}]
+    assert {e["to"] for e in shown["emails"]}.isdisjoint({"ana@lakeview.example"}) and shown["emails"]

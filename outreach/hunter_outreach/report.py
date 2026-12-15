@@ -9,7 +9,7 @@ import json
 from collections import Counter, defaultdict
 from datetime import datetime
 
-from hunter import analyze, checks
+from hunter import analyze, checks, platforms
 from hunter.store import log
 
 from . import allocate, login, plan, sb, settings, setup, target
@@ -127,7 +127,31 @@ def measures(con) -> dict:
             "opted_out": sum(f["prospect"] in opted for f in firsts),
             "interested": sum(f["prospect"] in interested for f in firsts),
             "by_angle": _by(by_angle), "by_source": _by(by_source), "by_check": checks.results(con)["checks"],
-            "plans": plans(con)}
+            "plans": plans(con), "sent_by_another_tool": other_tools(con)}
+
+
+OTHER_TOOLS = ("Sent by another tool, from the results you imported, not by Hunter. These counts are never added to "
+               "Hunter's own above, nor to a plan arm's counts or its split.")
+
+
+def other_tools(con) -> dict:
+    """Imported history, kept apart from Hunter's own sends: by tool, and by plan arm for the people Hunter exported."""
+    by_tool, by_arm = {}, {}
+    for h in platforms.history(con):
+        if not h["sent"]:
+            continue
+        rows = [by_tool.setdefault(platforms.TOOL_NAMES[h["source"]], Counter())]
+        if h["via_export"]:
+            x = h["via_export"]
+            rows.append(by_arm.setdefault((x["tool"], x["plan"], x["version"], x["arm"]), Counter()))
+        for counted in rows:
+            counted.update(sent=1, replied=h["replied"], interested=h["interested"], meetings=h["meeting"],
+                           bounced=h["bounced"], opted_out=h["unsubscribed"])
+    keys = ("sent", "replied", "interested", "meetings", "bounced", "opted_out")
+    return {"by_tool": {tool: {k: c[k] for k in keys} for tool, c in sorted(by_tool.items())},
+            "exported_plans": [{"tool": platforms.TOOL_NAMES.get(t, t), "plan_version": f"{p}.{v}", "arm": arm,
+                                **{k: c[k] for k in keys}} for (t, p, v, arm), c in sorted(by_arm.items())],
+            "note": OTHER_TOOLS}
 
 
 def plans(con) -> dict:
