@@ -12,7 +12,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import checks, ingest
+from . import checks, ingest, needs
 from .store import log, now
 
 PREVIEW_MINUTES = 30
@@ -49,6 +49,33 @@ def _save_checks_describe(con, target_id, inputs):
 
 def _save_checks_apply(con, target_id, inputs, actor):
     return {"check_set": checks.save_set(con, inputs["checks"], str(inputs.get("offer", "")), actor)}
+
+
+def _weight(signal: dict) -> str:
+    if signal["polarity"] == "met":
+        return "may already be met"
+    return f"sign of need, {signal['points']} point{'' if signal['points'] == 1 else 's'}"
+
+
+def _save_needs_describe(con, target_id, inputs):
+    clean = needs.validate(inputs.get("signals") or [], inputs.get("min_tier") or "any")
+    listed = "; ".join(f"{s['question']} ({_weight(s)})" for s in clean["signals"])
+    start = f"This saves {len(clean['signals'])} need signals as the active set: {listed} "
+    if clean["min_tier"] == "any":
+        return "needs", start + (
+            "They only change the order of leads that fit; they never hold cold email. Each company is read against "
+            "them the next time Claude checks it. Nothing is sent."
+        )
+    return "needs", start + (
+        f"Cold email then goes only to companies with {needs.LEVELS[clean['min_tier']]}: email to every other company, "
+        "including each one not yet checked against these signals, waits until it qualifies. "
+        "A lead you released keeps getting cold email. Nothing is sent."
+    )
+
+
+def _save_needs_apply(con, target_id, inputs, actor):
+    return {"need_set": needs.save_set(con, inputs["signals"], str(inputs.get("offer", "")), actor,
+                                       inputs.get("min_tier") or "any")}
 
 
 def _release_describe(con, target_id, inputs):
@@ -140,6 +167,7 @@ def _forget_apply(con, target_id, inputs, actor):
 
 ACTIONS = {
     "save_checks": (_save_checks_describe, _save_checks_apply),
+    "save_needs": (_save_needs_describe, _save_needs_apply),
     "release_lead": (_release_describe, _logged_only),
     "cancel_lead": (_cancel_describe, _logged_only),
     "recheck_lead": (_recheck_describe, _logged_only),

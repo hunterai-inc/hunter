@@ -1,9 +1,9 @@
 import json
 
 import pytest
-from conftest import BOOKING, CHECKS, TEAM, save_page
+from conftest import BOOKING, CHECKS, NEEDS, TEAM, save_page
 
-from hunter import actions, checks
+from hunter import actions, checks, needs
 
 
 def test_a_preview_says_what_will_happen_and_running_it_does_it(con, lead):
@@ -173,3 +173,18 @@ def test_old_previews_are_marked_expired_when_a_new_one_is_made(con, lead):
     actions.preview(con, "cancel_lead", lead)
     statuses = [r["status"] for r in con.execute("SELECT status FROM proposal WHERE kind='action_preview' ORDER BY id")]
     assert statuses == ["expired", "pending"]
+
+
+def test_saving_need_signals_is_previewed_and_says_whether_email_waits(con):
+    calm = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "offer": "AI receptionists"})
+    assert "only change the order of leads that fit" in calm["will_happen"] and "wait" not in calm["will_happen"]
+    assert "(sign of need, 3 points)" in calm["will_happen"] and "(sign of need, 1 point)" in calm["will_happen"]
+    assert "(may already be met)" in calm["will_happen"] and calm["will_happen"].endswith("Nothing is sent.")
+    strict = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "min_tier": "some"})
+    assert "Some need evidence or Strong need evidence" in strict["will_happen"]
+    assert "waits" in strict["will_happen"] and "A lead you released keeps getting cold email." in strict["will_happen"]
+    done = actions.run(con, strict["preview_id"], "chat")
+    current = needs.active_set(con)
+    assert done["need_set"] == current["id"] and current["min_tier"] == "some" and len(current["signals"]) == 4
+    with pytest.raises(ValueError, match="3 to 8 need signals"):
+        actions.preview(con, "save_needs", 0, {"signals": NEEDS[:2]})

@@ -119,3 +119,35 @@ def crm(con):
                                       "account_domain": "northwind.example"}], "hubspot")
     ingest.import_rows(con, "contact", [{"email": "dana@northwind.example", "first_name": "Dana", "last_name": "Reyes"}], "hubspot")
     return con
+
+
+NEED_URL = "https://lakeview.example/contact"
+NEED_PAGE = ("If we miss your call, please leave a message and we will call you back. Call us to schedule your visit. "
+             "We close at 5 pm and are closed on weekends. Our 24/7 answering service takes your call at any hour.")
+NEED_QUOTES = {
+    "voicemail_language": "If we miss your call, please leave a message",
+    "call_to_book": "Call us to schedule your visit.",
+    "short_hours": "We close at 5 pm and are closed on weekends.",
+    "answering_service": "Our 24/7 answering service takes your call",
+}
+NEEDS = [
+    {"slug": "voicemail_language", "question": "Does the site ask callers to leave a message?",
+     "observable": "Words such as 'leave a message' or 'if we miss your call'.", "polarity": "need", "points": 3,
+     "why": "Missed calls are the problem an answering service solves."},
+    {"slug": "call_to_book", "question": "Does the site ask people to call to book, with no booking link?",
+     "observable": "Words such as 'call us to schedule' and no online booking.", "polarity": "need", "points": 2,
+     "why": "Every booking needs someone free to pick up the phone."},
+    {"slug": "short_hours", "question": "Does the practice close by 5 pm or at weekends?",
+     "observable": "Opening hours that end by 17:00, or closed on weekends.", "polarity": "need", "points": 1,
+     "why": "Calls after hours go unanswered."},
+    {"slug": "answering_service", "question": "Does the site mention a 24/7 answering service?",
+     "observable": "Words such as '24/7 answering service' or 'calls answered around the clock'.",
+     "polarity": "met", "points": 0, "why": "They may already have their calls answered for them."},
+]
+
+
+def need(slug, state="evidenced", url=NEED_URL):
+    """One need finding as Claude gives it to hunter_record_checks."""
+    if state == "not_found":
+        return {"slug": slug, "state": state}
+    return {"slug": slug, "state": state, "quote": NEED_QUOTES[slug], "url": url}
