@@ -1,0 +1,186 @@
+from datetime import timedelta
+
+import pytest
+from conftest import NOW, StandInGmail, inbound, no_sleep, sendable
+
+from hunter import actions, checks
+from hunter_outreach import keychain, sb, sender
+
+
+def statuses():
+    return {r["step"]: r["status"] for r in sb.rows("SELECT step, status FROM outbox ORDER BY step")}
+
+
+def events(con, type_):
+    return con.execute("SELECT COUNT(*) FROM event WHERE type=?", (type_,)).fetchone()[0]
+
+
+async def test_a_due_approved_email_is_sent_exactly_as_approved_with_a_way_to_opt_out(con):
+    _, ids = await sendable(con)
+    gmail = StandInGmail()
+    out = await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert out["sent"] == 1 and statuses() == {1: "sent", 2: "approved", 3: "approved"}
+    approved = sb.rows("SELECT body FROM outbox WHERE id=?", (ids[0],))[0]["body"]
+    assert gmail.sent[0]["body"] == approved and gmail.sent[0]["to"] == "ana@lakeview.example"
+    assert ("List-Unsubscribe", "<mailto:sam@owner.example?subject=unsubscribe>") in gmail.sent[0]["headers"]
+    assert sb.rows("SELECT status FROM prospects")[0]["status"] == "contacted"
+    assert events(con, "outreach_sent") == 1 and gmail.confirmed == 1
+
+
+async def test_a_follow_up_goes_only_after_its_gap_in_the_same_thread(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    assert len(gmail.sent) == 1
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(days=3), sleep=no_sleep)  # Thursday, 10:00 in Denver
+    assert len(gmail.sent) == 2
+    assert gmail.sent[1]["in_reply_to"] == "<m1@mail.example>" and gmail.sent[1]["thread_ref"] == "t1"
+
+
+async def test_nothing_is_sent_overnight_to_catch_up_and_it_goes_in_the_next_window(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    night = NOW.replace(hour=9)  # 02:00 in Denver
+    assert (await sender.cycle(gmail=gmail, now=night, sleep=no_sleep))["sent"] == 0
+    assert (await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep))["sent"] == 1
+
+
+async def test_a_reply_cancels_the_remaining_follow_ups_and_reaches_the_brain(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    gmail.inbox = [inbound("ana@lakeview.example", "Thanks Sam, tell me more about the evening cover.\n\n> Hi Ana,")]
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    assert statuses() == {1: "sent", 2: "cancelled", 3: "cancelled"}
+    assert sb.rows("SELECT status FROM prospects")[0]["status"] == "replied"
+    assert events(con, "outreach_reply") == 1
+    thread = con.execute("SELECT COUNT(*) FROM object WHERE type='interaction'").fetchone()[0]
+    assert thread == 1  # the reply is a conversation in the brain, for Claude to read
+
+
+async def test_an_opt_out_cancels_follow_ups_and_keeps_the_address_off_for_good(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    gmail.inbox = [inbound("ana@lakeview.example", "Please remove me from your list.")]
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    st = await sb.state()
+    assert statuses()[2] == "cancelled" and await st.is_suppressed("ana@lakeview.example")
+    assert sb.rows("SELECT status FROM prospects")[0]["status"] == "opted_out" and events(con, "outreach_opt_out") == 1
+
+
+async def test_a_bounce_cancels_follow_ups_and_marks_the_address_invalid(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    gmail.inbox = [inbound("mailer-daemon@googlemail.com", "Address not found: ana@lakeview.example",
+                           subject="Delivery Status Notification (Failure)", in_reply_to="<m1@mail.example>", bounce=True)]
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    assert statuses()[2] == "cancelled" and events(con, "outreach_bounce") == 1
+    assert sb.rows("SELECT email_status FROM prospects")[0]["email_status"] == "invalid"
+
+
+async def test_the_inbox_read_again_handles_each_reply_once_and_ignores_strangers(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    gmail.inbox = [inbound("ana@lakeview.example", "Interesting, send me prices."),
+                   inbound("stranger@else.example", "Please remove me.", provider_id="r2")]
+    for hours in (1, 2, 3):
+        await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=hours), sleep=no_sleep)
+    assert events(con, "outreach_reply") == 1 and events(con, "outreach_opt_out") == 0
+    assert len(sb.rows("SELECT id FROM conversations")) == 1
+
+
+async def test_repeated_gmail_errors_pause_sending_with_the_reason(con):
+    await sendable(con)
+    gmail = StandInGmail(fail="read")
+    for minute in range(3):
+        await sender.cycle(gmail=gmail, now=NOW + timedelta(minutes=minute), sleep=no_sleep)
+    out = await sender.cycle(gmail=gmail, now=NOW + timedelta(minutes=4), sleep=no_sleep)
+    assert "failed 3 times" in out["paused"] and gmail.sent == []
+
+
+async def test_a_send_with_an_unknown_outcome_is_never_sent_again_and_pauses_sending(con):
+    await sendable(con)
+    out = await sender.cycle(gmail=StandInGmail(fail="raise"), now=NOW, sleep=no_sleep)
+    assert statuses()[1] == "failed" and events(con, "outreach_send_unknown") == 1
+    st = await sb.state()
+    assert await st.get_setting(sender.PAUSED)
+    await st.delete_setting(sender.PAUSED)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(minutes=1), sleep=no_sleep)
+    assert gmail.sent == []
+
+
+async def test_too_many_bounces_pause_sending(con, monkeypatch):
+    _, ids = await sendable(con)
+    st = await sb.state()
+
+    async def ten():
+        return 10
+
+    monkeypatch.setattr(st, "count_outbox_sent", ten)
+    await sender.bounce(con, st, sb.rows("SELECT * FROM outbox WHERE id=?", (ids[0],))[0])
+    assert "bounced" in await st.get_setting(sender.PAUSED)
+
+
+async def test_a_paused_sender_sends_nothing_until_resumed_through_a_preview(con):
+    await sendable(con)
+    st = await sb.state()
+    await sender.pause(con, st, "Paused by you", actor="chat")
+    gmail = StandInGmail()
+    assert (await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep))["paused"] == "Paused by you"
+    shown = actions.preview(con, "resume_outreach", 0, {})
+    assert "3 approved emails are waiting" in shown["will_happen"]
+    done = actions.run(con, shown["preview_id"], "test")
+    await sender.after_resume(con, done)
+    assert (await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep))["sent"] == 1
+
+
+async def test_a_lost_gmail_sign_in_pauses_sending_and_holds_everything(con):
+    await sendable(con)
+    keychain.forget("gmail-token:sam@owner.example")
+    out = await sender.cycle(now=NOW, sleep=no_sleep)
+    assert out["paused"] == "Gmail is not connected" and statuses()[1] == "approved"
+
+
+async def test_every_hold_is_logged_once_with_its_reason(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    night = NOW.replace(hour=9)
+    for minute in range(3):
+        await sender.cycle(gmail=gmail, now=night + timedelta(minutes=minute), sleep=no_sleep)
+    holds = con.execute("SELECT COUNT(*) FROM event WHERE type='action' AND json_extract(payload, '$.action')='hold_email'"
+                        " AND json_extract(payload, '$.target') LIKE 'outbox:%'").fetchone()[0]
+    assert holds == 3  # one per email, not one per cycle
+
+
+async def test_a_failing_send_check_context_sends_nothing_and_is_logged(con, monkeypatch):
+    from hunter_outreach import sendcheck
+
+    await sendable(con)
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("context failed")
+
+    monkeypatch.setattr(sendcheck, "context", broken)
+    gmail = StandInGmail()
+    out = await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert gmail.sent == [] and "error" in out and statuses() == {1: "approved", 2: "approved", 3: "approved"}
+    assert events(con, "outreach_cycle_error") == 1
+
+
+async def test_a_failing_send_check_sends_nothing_and_is_logged(con, monkeypatch):
+    from hunter_outreach import sendcheck
+
+    await sendable(con)
+
+    async def broken(ctx, item):
+        raise RuntimeError("check failed")
+
+    monkeypatch.setattr(sendcheck, "check_all", broken)
+    gmail = StandInGmail()
+    out = await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert gmail.sent == [] and "error" in out and statuses()[1] == "approved"

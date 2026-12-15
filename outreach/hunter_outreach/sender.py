@@ -1,0 +1,243 @@
+"""The background sender's work, one cycle at a time. It has no model and makes no new decision.
+
+A cycle reads the inbox first, so a reply, bounce or opt-out cancels follow-ups before any send,
+then sends the approved emails whose time has come, each only after its six send checks pass.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import random
+from contextlib import closing
+from datetime import datetime, timezone
+
+from hunter import actions, store
+from hunter.store import log
+
+from . import batch, find, sb, sendcheck, settings, setup
+
+PAUSED = "sending_paused"   # Sellbird's own kill-switch setting
+ERRORS = "gmail_errors"
+MAX_PER_CYCLE = 8
+GAP_SECONDS = (4.0, 15.0)
+ERRORS_TO_PAUSE = 3
+BOUNCE_RATE = 0.05
+BOUNCES_AFTER = 10
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _ours(item: dict | None) -> bool:
+    return bool(item) and str(item.get("campaign_id") or "").startswith("hunter:")
+
+
+async def pause(con, st, reason: str, actor: str = "hunter") -> None:
+    await st.set_setting(PAUSED, reason)
+    log(con, "outreach_paused", actor, reason=reason)
+    con.commit()
+
+
+async def _error(con, st, what: str) -> bool:
+    count = int(await st.increment_setting(ERRORS))
+    log(con, "gmail_error", "hunter", what=what, count=count)
+    con.commit()
+    if count >= ERRORS_TO_PAUSE:
+        await pause(con, st, f"Gmail failed {count} times in a row ({what}). Sending paused itself.")
+        return True
+    return False
+
+
+async def cycle(*, gmail=None, now: datetime | None = None, sleep=asyncio.sleep, rng=None) -> dict:
+    now, rng = now or _utcnow(), rng or random.Random()
+    with closing(store.connect()) as con:
+        s = settings.current(con)
+        if not s:
+            return {"skipped": "Outreach is not set up"}
+        st = await sb.state()
+        if await st.get_setting(PAUSED):
+            return {"paused": await st.get_setting(PAUSED)}
+        gmail = gmail or setup.gmail(s)
+        if gmail is None or not gmail.is_configured():
+            await pause(con, st, "Gmail is not connected, or its sign-in was lost. Connect it again.")
+            return {"paused": "Gmail is not connected"}
+        try:
+            inbox = await read_inbox(con, st, gmail, s)
+            if await st.get_setting(PAUSED):
+                return {"inbox": inbox, "paused": await st.get_setting(PAUSED)}
+            if "error" in inbox:  # replies and opt-outs are unread: nothing is sent until they are
+                return {"inbox": inbox, "sent": 0}
+            sent = await send_due(con, st, gmail, s, now, sleep, rng)
+            find.sync(con)
+        except Exception as error:  # fail closed: whatever broke, nothing more is sent this cycle
+            log(con, "outreach_cycle_error", "hunter", error=f"{type(error).__name__}: {error}")
+            con.commit()
+            return {"error": type(error).__name__}
+        return {"inbox": inbox, **sent}
+
+
+async def read_inbox(con, st, gmail, s: dict) -> dict:
+    try:
+        messages = await gmail.get_replies()
+    except Exception as error:  # a failed read sends nothing new and is tried again next cycle
+        await _error(con, st, f"reading the inbox, {type(error).__name__}")
+        return {"error": type(error).__name__}
+    await st.set_setting(ERRORS, "0")
+    counts = {"replies": 0, "opt_outs": 0, "bounces": 0}
+    for message in messages:
+        if await st.is_reply_processed(message.provider_id):
+            continue
+        if message.is_bounce:
+            item = await _bounced_item(st, message)
+            if item:
+                await bounce(con, st, item)
+                counts["bounces"] += 1
+                await st.mark_reply_processed(message.provider_id)
+            continue
+        p = await st.get_prospect_by_email(message.from_email)
+        sent = sb.rows("SELECT * FROM outbox WHERE prospect_id=? AND status='sent' AND campaign_id LIKE 'hunter:%'"
+                       " ORDER BY step", (p.id,)) if p else []
+        if not sent:
+            continue  # not a thread Hunter started
+        opted = await reply(con, st, p, sent, message, s)
+        counts["replies"] += 1
+        counts["opt_outs"] += int(opted)
+        await st.mark_reply_processed(message.provider_id)
+    gmail.confirm_read()
+    return counts
+
+
+async def _bounced_item(st, message) -> dict | None:
+    if message.in_reply_to:
+        item = await st.find_outbox_by_message_id(message.in_reply_to)
+        if _ours(item):
+            return item
+    text = (message.body or "").lower()
+    for item in sb.rows("SELECT * FROM outbox WHERE status='sent' AND campaign_id LIKE 'hunter:%' ORDER BY sent_at DESC LIMIT 500"):
+        if item["to_email"].lower() in text:
+            return item
+    return None
+
+
+async def bounce(con, st, item: dict) -> None:
+    pid, email = item["prospect_id"], item["to_email"]
+    await st.update_prospect_email(pid, email, "invalid")
+    await st.update_prospect_status(pid, "bounced")
+    await st.add_suppression("address", email, "bounced", "bounce")
+    cancelled = await st.cancel_pending_outbox_for_prospect(pid, reason="bounced")
+    bounces, total = int(await st.increment_setting("bounce_count")), await st.count_outbox_sent()
+    log(con, "outreach_bounce", "hunter", target=f"prospect:{pid}", cancelled=cancelled)
+    con.commit()
+    if total >= BOUNCES_AFTER and bounces / total > BOUNCE_RATE:
+        await pause(con, st, f"{bounces} of {total} emails bounced, more than {BOUNCE_RATE:.0%}. Sending paused itself; "
+                             "check the addresses before resuming.")
+
+
+async def reply(con, st, p, sent: list[dict], message, s: dict) -> bool:
+    """Cancel the person's follow-ups at once, record the reply, and keep an opt-out off for good. True for an opt-out."""
+    text = sb.strip_quoted_reply(message.body or "")
+    for line in (s["postal_address"], s["opt_out_line"]):
+        text = text.replace(line, "")  # their quote of our own footer is not their words
+    text = text.strip()
+    words = f"{message.subject or ''}\n{text}".strip()
+    opted = sb.opt_out_reason(words, words)
+    cancelled = await st.cancel_pending_outbox_for_prospect(p.id, reason="opted_out" if opted else "replied")
+    if opted:
+        await st.update_prospect_status(p.id, "opted_out")
+        await st.add_suppression("address", p.email, "opted_out", "reply")
+    else:
+        await st.update_prospect_status(p.id, "replied")
+    thread = [sb.Message(sender="hunter", content=f"{i['subject']}\n\n{i['body']}") for i in sent]
+    thread.append(sb.Message(sender="prospect", content=text or (message.body or "")[:5000]))
+    conversation = await st.add_conversation(sb.Conversation(
+        id="", prospect_id=p.id, campaign_id=sent[0]["campaign_id"], channel="email", thread=thread,
+        status="replied", intent="not_interested" if opted else ""))
+    extra = {"rule": opted["rule"], "matched": opted["matched"]} if opted else {}
+    log(con, "outreach_opt_out" if opted else "outreach_reply", "hunter", target=f"prospect:{p.id}",
+        conversation=conversation, cancelled=cancelled, **extra)
+    con.commit()
+    return bool(opted)
+
+
+async def send_due(con, st, gmail, s: dict, now: datetime, sleep, rng) -> dict:
+    due = [i for i in await st.get_outbox(status="approved", due_before=now.isoformat(timespec="seconds"), limit=500)
+           if _ours(i)]
+    due.sort(key=lambda i: (i["send_at"], i["step"]))
+    ctx = await sendcheck.context(con, st, s, now)  # an error here propagates: cycle() sends nothing
+    counts = {"sent": 0, "held": 0, "cancelled": 0}
+    for item in due:
+        target = f"outbox:{item['id']}"
+        verdict, reason = await sendcheck.check_all(ctx, item)
+        if verdict == "cancel":
+            await st.update_outbox_item(item["id"], status="cancelled", error=reason)
+            actions.record_decision(con, "cancel_email", target, reason=reason)
+            counts["cancelled"] += 1
+            continue
+        if verdict != "send":
+            actions.record_decision(con, "hold_email", target, reason=reason)
+            counts["held"] += 1
+            continue
+        if counts["sent"] >= MAX_PER_CYCLE:
+            break
+        if not await st.claim_outbox_item(item["id"]):
+            continue
+        first = sb.rows("SELECT message_id, thread_ref FROM outbox WHERE campaign_id=? AND prospect_id=? AND step=1",
+                        (item["campaign_id"], item["prospect_id"])) if item["step"] > 1 else []
+        thread = first[0] if first else {}
+        try:
+            result = await gmail.send_email(item["to_email"], item["subject"], item["body"],
+                                            thread_ref=thread.get("thread_ref") or "",
+                                            in_reply_to=thread.get("message_id") or "",
+                                            headers=[("List-Unsubscribe", f"<mailto:{s['address']}?subject=unsubscribe>")])
+        except Exception as error:  # it may have gone out: never sent again
+            await st.update_outbox_item(item["id"], status="failed", error=f"may have gone out: {type(error).__name__}")
+            log(con, "outreach_send_unknown", "hunter", target=target, error=f"{type(error).__name__}: {error}")
+            con.commit()
+            await pause(con, st, "Gmail did not say whether an email went out. Sending paused itself; check the Sent "
+                                 "folder, then resume.")
+            break
+        if not result.ok:
+            await st.update_outbox_item(item["id"], status="failed", error=result.error or "Gmail refused it")
+            log(con, "outreach_send_failed", "hunter", target=target, error=result.error)
+            con.commit()
+            if await _error(con, st, "sending"):
+                break
+            continue
+        await st.set_setting(ERRORS, "0")
+        await st.update_outbox_item(item["id"], status="sent", sent_at=now.isoformat(timespec="seconds"),
+                                    message_id=result.message_id, thread_ref=result.thread_ref)
+        p = await st.get_prospect(item["prospect_id"])
+        if p and p.status in ("new", "queued"):
+            await st.update_prospect_status(p.id, "contacted")
+        await st.log_action("email_sent", "hunter", {"to": item["to_email"], "step": item["step"], "provider": "gmail"})
+        log(con, "outreach_sent", "hunter", target=target, step=item["step"], prospect=item["prospect_id"],
+            fingerprint=batch.fingerprint(item), preview=ctx.approvals[item["id"]]["preview_id"])
+        con.commit()
+        ctx.sent_today += 1
+        counts["sent"] += 1
+        await sleep(rng.uniform(*GAP_SECONDS))
+    return counts
+
+
+def _resume_describe(con, target_id, inputs):
+    waiting = len(sb.rows("SELECT id FROM outbox WHERE status='approved' AND campaign_id LIKE 'hunter:%'"))
+    return "outreach:sending", (f"Sending resumes. {waiting} approved emails are waiting; each one still passes the "
+                                "six send checks before it goes.")
+
+
+def _resume_apply(con, target_id, inputs, actor):
+    return {}
+
+
+async def after_resume(con, done: dict) -> dict:
+    st = await sb.state()
+    await st.delete_setting(PAUSED)
+    await st.set_setting(ERRORS, "0")
+    log(con, "outreach_resumed", "chat")
+    con.commit()
+    return {"resumed": True}
+
+
+ACTIONS = {"resume_outreach": (_resume_describe, _resume_apply)}
+HOOKS = {"resume_outreach": after_resume}

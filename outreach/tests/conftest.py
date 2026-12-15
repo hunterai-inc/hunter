@@ -3,6 +3,7 @@ import os
 import re
 import tempfile
 from datetime import datetime
+from types import SimpleNamespace
 
 # Before hunter_outreach.sb chooses Sellbird's folder, and before anything imports Sellbird.
 os.environ["HUNTER_HOME"] = tempfile.mkdtemp(prefix="hunter-outreach-test-")
@@ -331,3 +332,42 @@ def item(item_id):
     from hunter_outreach import sb
 
     return sb.rows("SELECT * FROM outbox WHERE id=?", (item_id,))[0]
+
+
+class StandInGmail:
+    """The same methods as Sellbird's GmailProvider, recording every send. No network."""
+
+    def __init__(self, inbox=(), fail=None):
+        self.sent, self.inbox, self.fail, self.confirmed = [], list(inbox), fail, 0
+
+    def is_configured(self):
+        return True
+
+    async def send_email(self, to_email, subject, body, thread_ref="", in_reply_to="", headers=()):
+        if self.fail == "raise":
+            raise RuntimeError("Gmail send outcome is unknown")
+        if self.fail == "refuse":
+            return SimpleNamespace(ok=False, error="gmail send failed", message_id="", thread_ref="")
+        n = len(self.sent) + 1
+        self.sent.append({"to": to_email, "subject": subject, "body": body, "thread_ref": thread_ref,
+                          "in_reply_to": in_reply_to, "headers": list(headers)})
+        return SimpleNamespace(ok=True, message_id=f"<m{n}@mail.example>", thread_ref=thread_ref or f"t{n}", error="")
+
+    async def get_replies(self, limit=500):
+        if self.fail == "read":
+            raise RuntimeError("Gmail read failed")
+        return list(self.inbox)
+
+    def confirm_read(self):
+        self.confirmed += 1
+
+
+def inbound(from_email, body, subject="Re: Phone bookings at Lakeview", provider_id="r1", in_reply_to="", bounce=False):
+    from hunter_outreach import sb
+
+    return sb.InboundMessage(provider_id=provider_id, from_email=from_email, subject=subject, body=body,
+                             in_reply_to=in_reply_to, is_bounce=bounce)
+
+
+async def no_sleep(seconds):
+    return None
