@@ -650,14 +650,19 @@ def import_inbound(con, path: str | Path, outcomes: dict | None = None) -> dict:
 
 def _stops(con, source: str, reads: list[dict]) -> int:
     """Put each address that unsubscribed or opted out in an import on do-not-contact, for good. Logged once per
-    address, ever, however often the file is imported. Hunter's own sends honour it at check 2."""
+    address, ever, however often the file is imported. Hunter's own sends honour it at check 2. A cell holding
+    several addresses, separated by commas or semicolons, stops each of them."""
     added = 0
-    for email in sorted({r["email"] for r in reads if r["unsubscribed"]}):
+
+    def each(flag: str) -> list[str]:  # a cell holding several addresses, split on , or ;, stops each one
+        return sorted({part.strip() for r in reads if r[flag] for part in re.split(r"[,;]", r["email"]) if "@" in part})
+
+    for email in each("unsubscribed"):
         if not con.execute("SELECT 1 FROM event WHERE type='do_not_contact_added' AND json_extract(payload, '$.value')=?",
                            (email,)).fetchone():
             log(con, "do_not_contact_added", "hunter", value=email, kind="address", source=source, reason="opted_out")
             added += 1
-    for email in sorted({r["email"] for r in reads if r["bounced"]}):  # a bounce stays a stop until the owner clears it
+    for email in each("bounced"):  # a bounce stays a stop until the owner clears it
         if not con.execute("SELECT 1 FROM event WHERE type='address_bounced' AND json_extract(payload, '$.value')=?",
                            (email,)).fetchone():
             log(con, "address_bounced", "hunter", value=email, kind="address", source=source)

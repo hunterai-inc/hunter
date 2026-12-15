@@ -217,7 +217,11 @@ def guarded(values: list[str]) -> tuple[str, list[str]]:
     """The do-not-contact CSV text. A value a spreadsheet could run as a formula gets a ' in front (a mailbox or
     domain never legitimately starts with one) and is reported."""
     quoted = [v for v in values if v.startswith(FORMULA)]
-    return "email_or_domain\n" + "".join(f"{'\'' + v if v in quoted else v}\n" for v in values), quoted
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")  # a value holding a comma or quote is quoted, as CSV allows
+    writer.writerow(["email_or_domain"])
+    writer.writerows(["'" + v if v in quoted else v] for v in values)
+    return out.getvalue(), quoted
 
 
 def folder_for(given: str | None) -> Path:

@@ -1,3 +1,4 @@
+import csv
 import json
 import sqlite3
 from pathlib import Path
@@ -869,3 +870,15 @@ def test_imported_deals_change_no_check_idea_and_nothing_in_the_sellbird_brief(c
     imported_deals(con, tmp_path)
     assert analyze.patterns(con)["counted_by_source"] != analyze.patterns(con, exclude_origins=analyze.IMPORTED_ORIGINS)["counted_by_source"]
     assert (checks.pattern_candidates(con), sellbird.brief_text(con)) == before
+
+
+@pytest.mark.parametrize("cell", ["kim@kite.example, lee@lark.example", "kim@kite.example;lee@lark.example",
+                                  " kim@kite.example ; lee@lark.example ,"])
+@pytest.mark.parametrize("stop", ["unsubscribed", "bounced"])
+def test_a_stop_cell_holding_several_addresses_stops_each_one(con, tmp_path, cell, stop):
+    path = tmp_path / "odd.csv"
+    with path.open("w", newline="") as handle:
+        csv.writer(handle).writerows([["email", "campaign", "status", "sent_date", stop],
+                                      [cell, "c", "contacted", "2026-03-02", "yes"]])
+    platforms.import_outbound(con, path, "generic")
+    assert set(platforms.blocked(con)) == {"kim@kite.example", "lee@lark.example"}

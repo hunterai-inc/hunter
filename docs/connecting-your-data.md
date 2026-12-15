@@ -436,7 +436,8 @@ import whom Hunter also emailed is one contact with a deal for each. The result 
 people Hunter also emailed.
 
 An unsubscribe or opt-out goes on do-not-contact for good, and Hunter's own emails to that
-address are cancelled. A bounce does the same, and stays a stop even if a later file leaves it out. An address
+address are cancelled. A bounce does the same, and stays a stop even if a later file leaves it out. A cell holding several
+addresses, separated by commas or semicolons, stops each of them. An address
 is matched however it is written: both the stop and the address an email goes to are read in one
 form, lowercase with the +tag dropped, trailing dots and a leading `www.` taken off the domain, and
 an international domain in its ASCII form. So `name+tag@www.company.com` stops `name@company.com`,

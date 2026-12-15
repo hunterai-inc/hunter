@@ -508,3 +508,11 @@ async def test_a_lead_whose_draft_address_no_longer_matches_the_person_s_is_left
     leads, left = export.select(con, plan.current(con))
     assert leads == [] and left == [{"to": "ana@haulier1.example", "company": "Haulier 1 Ltd",
                                      "reason": "the address no longer matches the person's"}]
+
+
+def test_the_do_not_contact_file_is_proper_csv_whatever_a_value_holds():
+    values = ['a"b@x.example', "c,d@x.example", "=cmd@x.example", "plain.example"]
+    text, quoted = export.guarded(values)
+    assert list(csv.reader(io.StringIO(text))) == [["email_or_domain"], *[[v] for v in values[:2]], ["'=cmd@x.example"],
+                                                    ["plain.example"]]
+    assert quoted == ["=cmd@x.example"]
