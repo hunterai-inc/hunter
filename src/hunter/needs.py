@@ -189,8 +189,26 @@ def missing(con, account_id: int, current: dict | None) -> bool:
     return bool(current) and _reading(con, account_id, current) is None
 
 
+def _fact(con, account_id: int, slug: str, value: str, site: str, confirmed_only: bool) -> dict | None:
+    """The newest usable fact for one signal on this company's own current site, a person's confirmed one first."""
+    rows = con.execute(
+        "SELECT f.id, f.quote, f.status, s.source_id url FROM fact f JOIN source_record s ON s.id=f.source_record_id"
+        " WHERE f.object_id=? AND f.predicate=? AND f.value=? AND f.status != 'rejected'"
+        " ORDER BY f.status = 'confirmed' DESC, f.id DESC",
+        (account_id, f"need:{slug}", value),
+    )
+    return next((dict(f) for f in rows if checks.on_site(f["url"], site)
+                 and (f["status"] == "confirmed" or not confirmed_only)), None)
+
+
 def findings(con, account_id: int, current: dict | None) -> dict[str, dict] | None:
-    """Each signal's finding for one company, or None when it has not been read against this need set."""
+    """Each signal's finding for one company, or None when it has not been read against this need set.
+
+    A person's confirmed finding beats a newer reading by the model, as a confirmed check answer does: a confirmed
+    quote on a saved page of the company's own current site, of the signal's kind (met for a met signal, evidenced
+    for a sign of need), stands whatever the latest reading says. It is kept by the signal's slug, so it also
+    carries into a later need set that reuses the slug.
+    """
     if not current:
         return None
     reading = _reading(con, account_id, current)
@@ -200,17 +218,13 @@ def findings(con, account_id: int, current: dict | None) -> dict[str, dict] | No
     out = {}
     for signal in current["signals"]:
         slug = signal["slug"]
+        kind = "met" if signal["polarity"] == "met" else "evidenced"
         got = dict(reading["results"].get(slug) or {"state": "not_checked", "reason": NOT_ANSWERED})
-        if got["state"] in ("evidenced", "met"):
-            rows = con.execute(
-                "SELECT f.id, f.quote, s.source_id url FROM fact f JOIN source_record s ON s.id=f.source_record_id"
-                " WHERE f.object_id=? AND f.predicate=? AND f.value=? AND f.status != 'rejected'"
-                " ORDER BY f.status = 'confirmed' DESC, f.id DESC",
-                (account_id, f"need:{slug}", got["state"]),
-            )
-            fact = next((f for f in rows if checks.on_site(f["url"], site)), None)
-            got = ({"state": got["state"], "quote": fact["quote"], "url": fact["url"], "fact_id": fact["id"]} if fact
-                   else {"state": "not_checked", "reason": REJECTED})
+        confirmed = _fact(con, account_id, slug, kind, site, confirmed_only=True)
+        if confirmed or got["state"] in ("evidenced", "met"):
+            fact = confirmed or _fact(con, account_id, slug, got["state"], site, confirmed_only=False)
+            got = ({"state": kind if confirmed else got["state"], "quote": fact["quote"], "url": fact["url"],
+                    "fact_id": fact["id"]} if fact else {"state": "not_checked", "reason": REJECTED})
         elif got["state"] == "not_found":
             n = len(got.get("pages_read") or [])
             got["shown"] = f"not seen on {n} page{'' if n == 1 else 's'}"

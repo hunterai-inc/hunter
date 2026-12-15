@@ -52,7 +52,11 @@ Otherwise the signal stays not checked, with the reason.
 
 Companies checked before you saved the signals come back once, so Claude can answer the signals.
 Hunter reuses pages it read in the last 30 days, so this usually reads nothing new. A company that
-does not fit is not asked. If you reject a quote, that signal goes back to not checked.
+does not fit is not asked. If you reject a quote, that signal goes back to not checked. If you
+confirm a quote, it stands even when a later reading misses it, as long as it is on a saved page of
+the company's current site: a confirmed "need may already be met" keeps the company held at
+`some` or `strong`. A confirmed finding is kept by the signal's id, so a later set of signals that
+reuses the id keeps it too.
 
 ## Tiers
 

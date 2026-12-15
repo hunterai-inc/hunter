@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from conftest import BOOKING, CHECKS, NEED_PAGE, NEED_URL, NEEDS, TEAM, need
+from conftest import BOOKING, CHECKS, NEED_PAGE, NEED_QUOTES, NEED_URL, NEEDS, TEAM, need
 
 from hunter import actions, checks, facts, ingest, needs, store
 
@@ -244,6 +244,39 @@ def test_a_need_level_of_some_holds_a_fitted_company_below_it_with_the_reason(co
     assert checks.gate(con, "c1") == ("send", "")
     needs.record(con, lead, [need("call_to_book"), need("answering_service", "met")], "test")
     assert checks.gate(con, "c1") == ("hold", "Need evidence below the level you chose (Need may already be met)")
+
+
+def test_a_persons_confirmed_need_finding_beats_a_newer_reading(con, lead, checked):
+    checked(YES)
+    needs.save_set(con, NEEDS, "x", "test", min_tier="some")
+    checks.save_page(con, lead, NEED_URL, NEED_PAGE)
+    con.commit()
+    needs.record(con, lead, [need("voicemail_language"), need("call_to_book"), need("answering_service")], "test")
+    held = ("hold", "Need evidence below the level you chose (Need may already be met)")
+    assert checks.gate(con, "c1") == held
+    met = con.execute("SELECT id FROM fact WHERE predicate='need:answering_service' AND value='met'").fetchone()["id"]
+    facts.review(con, met, "confirmed")
+    needs.record(con, lead, [need("voicemail_language"), need("call_to_book"), need("answering_service", "not_found")],
+                 "test")  # a later reading misses the line
+    current = needs.active_set(con)
+    found = needs.findings(con, lead, current)
+    assert found["answering_service"]["state"] == "met" and found["answering_service"]["fact_id"] == met
+    assert needs.for_account(con, lead, current)["tier"] == "met"
+    assert checks.gate(con, "c1") == held
+
+
+def test_a_persons_confirmed_sign_of_need_beats_a_newer_reading(con, lead, checked):
+    checked(YES)
+    needs.save_set(con, NEEDS, "x", "test", min_tier="some")
+    checks.save_page(con, lead, NEED_URL, NEED_PAGE)
+    con.commit()
+    needs.record(con, lead, [need("call_to_book")], "test")
+    fact = con.execute("SELECT id FROM fact WHERE predicate='need:call_to_book'").fetchone()["id"]
+    facts.review(con, fact, "confirmed")
+    needs.record(con, lead, [need(s["slug"], "not_found") for s in NEEDS], "test")
+    got = needs.findings(con, lead, needs.active_set(con))["call_to_book"]
+    assert (got["state"], got["quote"], got["fact_id"]) == ("evidenced", NEED_QUOTES["call_to_book"], fact)
+    assert checks.gate(con, "c1") == ("send", "")
 
 
 def test_a_need_level_of_any_never_holds_email_and_a_new_set_does_not_pause_it(con, lead, checked):
