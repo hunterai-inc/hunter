@@ -472,7 +472,8 @@ These are Hunter's own column names, not a vendor's:
 | meeting | meeting, meeting booked, demo booked |
 | won | won, closed won, customer |
 
-A row needs a date and an email, website or company; otherwise it is skipped and counted.
+A row needs a date and an email, website or company; otherwise it is skipped and counted. A lead
+whose email Hunter already holds as a contact is that contact, and keeps the name it has.
 
 | Outcome | Means |
 |---|---|

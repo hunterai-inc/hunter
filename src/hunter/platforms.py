@@ -575,7 +575,8 @@ def _inbound_deal(con, ident: str, src_id: int, lead: dict) -> None:
         ingest.add_link(con, "deal_account", deal, account, src_id)
     if lead["email"]:
         known = con.execute("SELECT name FROM object WHERE type='contact' AND key=?", (lead["email"],)).fetchone()
-        contact = ingest.upsert_object(con, "contact", lead["email"], lead["name"] or (known["name"] if known else lead["email"]),
+        kept = known["name"] if known and known["name"] != lead["email"] else None  # an existing contact keeps its name
+        contact = ingest.upsert_object(con, "contact", lead["email"], kept or lead["name"] or lead["email"],
                                        {"email": lead["email"], "title": lead["title"]}, src_id)
         ingest.add_link(con, "deal_contact", deal, contact, src_id)
         if account:

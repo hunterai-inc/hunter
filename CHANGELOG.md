@@ -138,6 +138,7 @@ still change behaviour.
 - A reply in imported results is matched in the same canonical form, as are the addresses named in
   `include`, so a reply under `ana+spring@www.example.com` leaves out `ana@example.com` from approvals
   and exports.
+- An inbound lead keeps the name of a contact Hunter already holds, as an outbound import does.
 - A Slack message's text keeps no Slack user id or email address: a mention becomes the author's
   speaker label in the thread or "@someone", an address becomes its domain, and a channel reference
   becomes `#name`.

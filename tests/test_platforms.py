@@ -882,3 +882,16 @@ def test_a_stop_cell_holding_several_addresses_stops_each_one(con, tmp_path, cel
                                       [cell, "c", "contacted", "2026-03-02", "yes"]])
     platforms.import_outbound(con, path, "generic")
     assert set(platforms.blocked(con)) == {"kim@kite.example", "lee@lark.example"}
+
+
+def test_an_inbound_lead_keeps_an_existing_contact_s_name_and_names_one_known_only_by_address(con, tmp_path):
+    from hunter import ingest
+
+    ingest.import_rows(con, "contact", [{"_id": "k", "name": "Benjamin B", "email": "ben@northwind.example"},
+                                        {"_id": "m", "email": "cy@sage.example"}], "sellbird")
+    path = write_csv(tmp_path / "leads.csv", [
+        {"date": "2026-09-01", "email": "ben@northwind.example", "name": "Ben Brook", "company": "Northwind"},
+        {"date": "2026-09-01", "email": "cy@sage.example", "name": "Cy Sage", "company": "Sage"}])
+    platforms.import_inbound(con, path)
+    names = dict(con.execute("SELECT key, name FROM object WHERE type='contact'").fetchall())
+    assert names == {"ben@northwind.example": "Benjamin B", "cy@sage.example": "Cy Sage"}
