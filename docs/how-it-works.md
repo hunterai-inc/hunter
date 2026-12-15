@@ -151,18 +151,20 @@ src/hunter/
   ingest.py       CSV exports, connector records and conversation files; account matching
   facts.py        the quote check, the vocabulary, read and unread, human review
   analyze.py      counts, Fisher's exact test, the correction, the labels
+  predict.py      estimated chances: as-of features, the leakage guard, three tiers, the replay
   query.py        status and gaps, search, one object in full, read-only SQL
   report.py       the HTML and text report
   sellbird.py     reading Sellbird's database; the brief, its preview and its backup
   checks.py       check sets, quoted answers, the fit ranking, the send rule
   actions.py      previewed actions and the decision log
   sample.py       the invented company used by the demo and the benchmark
-  mcp_server.py   the twenty-one tools
+  mcp_server.py   the twenty-three tools
   cli.py          the hunter command, for developers
 skills/           six skills: onboard, read calls, analyze, Sellbird, the hunt, outreach
 outreach/         hunter-outreach (AGPL-3.0-only): finding, website reading, drafts, approval, the sender
 bench/            the benchmark and its measured results
 bench/checks/     the benchmark for check answers
+bench/predict/    the benchmark for estimated chances
 tests/            one test file per module, plus one test per review finding
 ```
 
@@ -181,7 +183,7 @@ The same code ships two ways.
   in Claude Desktop by a real user.
 
 The skills are part of the Claude Code plugin only. The extension file carries the brain's
-server and its twenty-one tools. It has no outreach. To guide an agent that has no skills loaded, `hunter_status` ends with a
+server and its twenty-three tools. It has no outreach. To guide an agent that has no skills loaded, `hunter_status` ends with a
 plain sentence saying what to do next.
 
 ## The `hunter` command

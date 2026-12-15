@@ -13,7 +13,7 @@ from contextlib import closing
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import __version__, actions, analyze, checks, ingest, query, report, sample, sellbird, store
+from . import __version__, actions, analyze, checks, ingest, predict, query, report, sample, sellbird, store
 from . import facts as fact_store
 
 server = MCPServer(
@@ -30,6 +30,8 @@ server = MCPServer(
         " For the hunt (checking the companies Sellbird finds), start with hunter_leads. Before hunter_run_action, "
         "show the person the preview's will_happen sentence and get a clear yes. Saving new checks pauses cold email "
         "until every company is checked again; say so before saving."
+        " Give an estimated chance with its interval, tier and label in the same sentence; never say a deal will close "
+        "or a person will reply."
     ),
 )
 
@@ -115,6 +117,32 @@ def hunter_find_patterns(min_deals: int = 5, goal: str = "won") -> dict:
     """
     with closing(store.connect()) as con:
         return analyze.patterns(con, min_deals, goal)
+
+
+@tool
+def hunter_predict(kind: str = "deal", ids: list[str] | None = None, as_of: str = "", limit: int = 50, offset: int = 0) -> dict:
+    """The estimated chance for each open deal (of being won) or outreach prospect (of replying interested).
+
+    kind is deal or prospect. ids are deal ids as hunter_get shows them, or prospect ids; empty means every
+    open one. as_of is a past date, YYYY-MM-DD, to see what Hunter would have estimated then; empty means
+    today. Each estimate carries its interval, tier (T0 base rate, T1 segment rate, T2 model), label and the
+    counts behind it, highest first. An estimate is not a forecast, and a field is not a cause.
+    The first call for a given set of data stores its backtest as an event.
+    """
+    with closing(store.connect()) as con:
+        return predict.predict(con, kind, ids, as_of, limit, offset)
+
+
+@tool
+def hunter_backtest(kind: str = "deal", as_of: str = "") -> dict:
+    """How good the estimates have been: the history replayed month by month, scored against what happened.
+
+    Returns each tier's Brier score, log loss and Brier skill against the overall rate, each with a 90%
+    interval and a verdict, the per-month counts, and the calibration table or why it is absent.
+    The first call for a given set of data stores its backtest as an event.
+    """
+    with closing(store.connect()) as con:
+        return predict.backtest(con, kind, as_of)
 
 
 @tool

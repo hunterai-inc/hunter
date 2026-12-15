@@ -7,7 +7,7 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
 ## Layout
 
 - `src/hunter/` is the engine. One module, one job: `store`, `ingest`, `facts`, `analyze`,
-  `query`, `sample`, `report`, `sellbird`, `checks`, `actions`, `mcp_server`, `cli`.
+  `predict`, `query`, `sample`, `report`, `sellbird`, `checks`, `actions`, `mcp_server`, `cli`.
 - `outreach/` is `hunter-outreach` (AGPL-3.0-only): finding, fit checks in chat, drafts, approval
   and the background sender, built on Sellbird's code at one pinned commit. Run its tests with
   `uv run --project outreach pytest -q outreach/tests`.
@@ -15,15 +15,20 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
   hunt and outreach.
 - `manifest.json`, `server.py` and `scripts/build_bundle.py` make the Claude Desktop extension file.
 - `bench/run.py` measures the pattern finder against planted patterns.
+- `bench/predict/` measures estimated chances on invented deals with known chances and, by hand, on one public dataset.
 - `tests/` has one file per module. Run `uv run pytest -q`.
 
 ## Rules that must hold
 
 1. **No model, no network in `src/hunter`.** The user's agent does the reading and reasoning.
-   Only `outreach/` touches the network: prospects' public web pages (robots.txt obeyed, one
+   Apart from the one exception below, only `outreach/` touches the network: prospects' public web pages (robots.txt obeyed, one
    request a second per site, 10 second timeout, 2 MB a page, web pages only, redirects only
    within the same site, a user agent naming the project), the search providers the owner approved
    a spend for, Wikidata's public query service (no key, one query at a time, the same user agent), and Gmail. Nothing in this repository calls a model.
+   The one exception: `bench/predict/data.py` downloads one public dataset, UCI Bank Marketing
+   (CC BY 4.0), checked against a pinned SHA-256 and cached outside the checkout, and only when a
+   developer runs the benchmark by hand. Tests and CI never download, and `src/hunter` never
+   touches the network (`tests/test_no_network.py`).
 2. **Counting is code.** Every number shown to a person comes from a query in `analyze` or
    `query`, never from model output.
 3. **No fact without a quote.** `facts.py` is the only module that stores facts, through
@@ -51,7 +56,7 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
 
 Run `uv run pytest -q`, and `uv run --project outreach pytest -q outreach/tests` if you touched
 `outreach/`. If you touched `analyze` or `sample`, also run
-`uv run python bench/run.py --seeds 20` and report the numbers as printed.
+`uv run python bench/run.py --seeds 20` and report the numbers as printed. If you touched `predict`, run `uv run python bench/predict/run.py --quick` and report the numbers as printed.
 
 ## Working on this repository
 
@@ -68,6 +73,7 @@ uv run pytest -q                         # the whole suite, a few seconds, no ne
 uv run pytest -q tests/test_facts.py     # one module
 uv run --project outreach pytest -q outreach/tests   # the outreach suite
 uv run python bench/run.py --seeds 20    # only after touching analyze or sample
+uv run python bench/predict/run.py --quick   # only after touching predict; no download
 uv run python scripts/build_bundle.py    # writes dist/hunter.mcpb
 claude plugin validate .                 # the plugin and marketplace manifests
 ```
@@ -86,7 +92,7 @@ Python 3.11 and 3.12. The suite has never been run on Windows.
 - **Versions move together.** `pyproject.toml`, `manifest.json` and
   `.claude-plugin/plugin.json` carry the same version. `scripts/build_bundle.py` stops if
   the first two differ.
-- **The tool list is a contract.** `tests/test_mcp.py` holds the twenty-one tool names, and
+- **The tool list is a contract.** `tests/test_mcp.py` holds the twenty-three tool names, and
   `outreach/tests/test_mcp.py` holds the nineteen outreach tool names, under the same rule. Adding,
   renaming or removing a tool means updating that test, [docs/tools.md](docs/tools.md), the
   README's tools tables and the skills that name the tool.

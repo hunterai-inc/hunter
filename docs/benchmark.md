@@ -95,3 +95,40 @@ An answer counts as right only when three things hold: it matches the truth, it 
 that holds the fact, and its quote overlaps the sentence that states the fact. A true answer
 without that support counts as unclear. A failure or timeout of the Claude Code CLI counts as
 failed, separately from unclear.
+
+## Prediction
+
+`bench/predict/` grades the [estimated chances](prediction.md). It is run by hand, not in CI. Its
+[README](../bench/predict/README.md) says what each part measures.
+
+- **Part 1, invented deals with known chances.** Two worlds, one with a planted signal (industry,
+  whether a competitor was named, and days open) and one with none, at 15 to 600 decided deals,
+  20 seeds each. It reports how often each tier was used, how often the answer was insufficient
+  data, the mean gap between Hunter's estimate and the true chance, and the Brier skill. In the
+  world with no signal, a run labelled `backtested` is a false alarm. It also times 2,000 decided
+  deals through `hunter_backtest`, and plants a leak to compare the guard on and off.
+- **Part 2, UCI Bank Marketing.** Bank telemarketing calls from 2008 to 2010, not B2B deals, used as people
+  emailed, with the call length dropped because it is known only afterwards.
+
+Neither is a real B2B pipeline. Bank calls are not B2B email, and invented deals are invented.
+The numbers show the method works on data shaped like Hunter's. They do not show how well it does
+on your deals.
+
+```bash
+uv run python bench/predict/run.py --quick   # part 1 only, no download
+uv run python bench/predict/run.py           # also part 2, downloaded once and checked
+```
+
+### Results
+
+Run once, on 2026-12-15. In the world with no signal, the runs labelled `backtested` (false
+alarms), of 20 at each size, were 0 at 15, 0 at 30, 0 at 60, 1 at 120, 0 at 300 and 0 at 600
+decided deals. In the world with a planted signal, at 600 decided deals, 20 of 20 runs were
+labelled `backtested`, and the mean gap between Hunter's estimate and the true chance was 0.0508.
+2,000 decided deals ran through `hunter_backtest` in 4.1 seconds. The planted leak was excluded
+by the guard; let through, it raised the model's Brier skill from 0.1545 to 0.9997. On the whole
+UCI Bank Marketing file (45,211 bank telemarketing calls, of which the 24-month replay scored 17,495), the tier used
+was T2, the model, with a Brier skill of 0.2623 against the overall rate (90% interval 0.2514 to
+0.2733). The success rate in that file drifts over time, so part of this skill may come from the overall rate being badly calibrated: the base-rate tier's deciles estimated 0.05 to 0.108 against observed rates from 0.0 to 0.537. Its verdict was "better than your overall rate".
+
+Full output: [bench/predict/RESULTS.md](../bench/predict/RESULTS.md).

@@ -152,7 +152,7 @@ The brain's server needs no model and no key. It is packaged for Claude Code and
 no other MCP client has been tried. The Claude Code plugin starts a second server, for outreach,
 beside it. The Claude Desktop extension file holds the brain only.
 
-Claude talks to the brain through twenty-one tools.
+Claude talks to the brain through twenty-three tools.
 
 ### Start here
 
@@ -187,6 +187,13 @@ Claude talks to the brain through twenty-one tools.
 | `hunter_search` | Finds accounts, contacts, deals or conversations by name or any property value. |
 | `hunter_get` | One object in full: each property with the record it came from, its links, and its facts with quotes. |
 | `hunter_sql` | One read-only SELECT, for questions the other tools do not cover. |
+
+### Estimate
+
+| Tool | What it does |
+|---|---|
+| `hunter_predict` | The estimated chance for each open deal or person emailed, from your own history, with its interval, tier and label. |
+| `hunter_backtest` | How those estimates would have done on your past deals, replayed month by month. |
 
 ### Hand over
 
@@ -289,6 +296,7 @@ your chat with Claude, like anything else you show it: see
 - **Every pattern has a label.** Strong, preliminary, or no clear difference. Hunter tests
   many comparisons at once and corrects for that.
 - **A pattern is not a cause.** Hunter says what differs, not why.
+- **Estimated chances, never "will close".** Every estimate carries its interval, tier and label, and is checked by replaying your own history.
 - **No fact without a quote.** A model cannot add a claim that the source does not contain.
 - **Not measured is not zero.** The report lists what is missing: unread conversations,
   unlinked files, skipped rows.
@@ -332,12 +340,22 @@ This measures the counting and statistics only. It does not measure how well an 
 conversations. Full output and caveats: [bench/RESULTS.md](bench/RESULTS.md) and
 [Benchmark](docs/benchmark.md).
 
+`bench/predict/` grades the estimated chances. On invented deals with no signal, the runs
+labelled `backtested` (false alarms), of 20 at each size, were 0 at 15, 0 at 30, 0 at 60, 1 at
+120, 0 at 300 and 0 at 600 decided deals. On invented deals with a planted signal, at 600 decided
+deals, 20 of 20 runs were labelled `backtested`, and the mean gap between Hunter's estimate and
+the true chance was 0.0508. 2,000 invented decided deals ran through `hunter_backtest` in 4.1
+seconds. On the whole UCI Bank Marketing file (45,211 bank telemarketing calls from 2008 to 2010, of which
+the 24-month replay scored 17,495), the tier used was T2, the model, with a Brier skill of 0.2623
+against the overall rate (90% interval 0.2514 to 0.2733). The success rate in that file drifts over time, so part of this skill may come from the overall rate being badly calibrated: the base-rate tier's deciles estimated 0.05 to 0.108 against observed rates from 0.0 to 0.537. Its verdict was "better than your
+overall rate". Neither is a real B2B pipeline: bank calls are not B2B email, and the invented deals are
+invented. Full output: [bench/predict/RESULTS.md](bench/predict/RESULTS.md).
+
 ## Not built yet
 
 - Writing anything back to a CRM.
 - Drafted answers to replies, booking meetings, and mailboxes other than Gmail. See
   [Roadmap](docs/roadmap.md).
-- Predictions checked against your own history.
 - Slack, product docs and customer feedback as sources.
 - Working with outbound tools other than Sellbird.
 - Shared team workspaces.
@@ -361,8 +379,9 @@ The full list, including what has never been tried: [Roadmap](docs/roadmap.md).
 | [Connecting your data](docs/connecting-your-data.md) | Export files, transcripts and connector records; every column name Hunter recognises |
 | [Facts and quotes](docs/facts-and-quotes.md) | The six fact types, the quote check, the vocabulary, and correcting a fact |
 | [Patterns and statistics](docs/patterns-and-statistics.md) | What is compared, the test, the four labels, and how to read a result |
+| [Estimated chances](docs/prediction.md) | What the estimates answer, the three tiers, the guard, the replay, and how to read a label |
 | [Outreach](docs/outreach.md) | Finding, fit checks, drafts, approval, the sender and its six checks, Gmail, and connecting an existing Sellbird |
-| [Tools](docs/tools.md) | All thirty-eight tools, with parameters and return values |
+| [Tools](docs/tools.md) | All forty-two tools, with parameters and return values |
 | [Privacy and data](docs/privacy-and-data.md) | Where files live, what Hunter reads and writes, and what leaves your computer |
 | [Benchmark](docs/benchmark.md) | How the pattern finder is graded, the measured results, and what they do not show |
 | [Troubleshooting](docs/troubleshooting.md) · [Known issues](docs/known-issues.md) · [Roadmap](docs/roadmap.md) | Fixing common problems, what is known to be wrong, and what is built, untried and not built |
