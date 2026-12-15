@@ -643,12 +643,13 @@ def lead_detail(con, account_id: int) -> dict:
 
 
 def pattern_candidates(con) -> list[dict]:
-    """Winning patterns about what buyers said, which a website might show: ideas for new checks."""
+    """Winning patterns about what buyers said, which a website might show: ideas for new checks. Learned from the
+    CRM's and Hunter's own deals only, never from imported outbound or inbound history."""
     current = active_set(con) or {"checks": []}
     used = {f"{(c.get('pattern') or {}).get('dimension')}={(c.get('pattern') or {}).get('value')}" for c in current["checks"]}
     kinds = set(ontology()["facts"])
     keep = ("dimension", "value", "won", "n", "win_rate", "rest_win_rate", "label")
     return [
-        {k: p[k] for k in keep} for p in analyze.patterns(con, goal="won")["patterns"]
+        {k: p[k] for k in keep} for p in analyze.patterns(con, goal="won", exclude_origins=analyze.IMPORTED_ORIGINS)["patterns"]
         if p["dimension"] in kinds and p["direction"] == "wins more" and f"{p['dimension']}={p['value']}" not in used
     ]

@@ -166,3 +166,60 @@ async def test_an_unexpected_error_in_a_wikidata_search_is_logged_and_said_and_c
     assert out["found"] == 0 and "RuntimeError: something unexpected" in out["note"] and "OpenStreetMap" in out["note"]
     assert "RuntimeError: something unexpected" in events(con, "companies_found")[0]["error"]
     assert checks.leads(con) == []
+
+
+REASON = "We wanted quotes out the same day."
+
+
+def own_and_imported(con, tmp_path, imported: bool):
+    """Twelve CRM deals with read calls, six won with a buyer's reason; and, when imported, inbound leads won or lost
+    by channel and industry and outbound sends replied or not by industry, with read calls on five won leads."""
+    from hunter import facts, ingest, platforms
+
+    def call(source, key, text, meta, found=()):
+        ingest.add_interaction(con, source, key, "t", f"Buyer: {text}", meta)
+        interaction = con.execute("SELECT id FROM object WHERE key=?", (f"{source}:{key}",)).fetchone()["id"]
+        facts.record(con, interaction, list(found))
+        return interaction
+
+    if not imported:
+        ingest.import_rows(con, "account", [{"_id": f"a{i}", "name": f"Own {i}", "domain": f"own{i}.example",
+                                             "industry": "Dental" if i % 2 else "Retail"} for i in range(12)], "crm")
+        ingest.import_rows(con, "deal", [{"_id": str(i), "name": f"Own {i}", "stage": "Closed Won" if i < 6 else "Closed Lost",
+                                          "account_domain": f"own{i}.example"} for i in range(12)], "crm")
+        for i in range(12):
+            call("crm", f"t{i}", REASON if i < 6 else "We chose to wait.", {"deal": str(i)},
+                 [{"type": "buying_reason", "value": "same day quotes", "quote": REASON}] if i < 6 else [])
+        con.commit()
+        return
+    inbound = ["Created At,Company,Website,Work Email,Lead Source,Status,Industry"]
+    inbound += [f"2026-09-01,In{i},in{i}.example,p{i}@in{i}.example,{'Demo form' if i < 10 else 'Pricing page'},"
+                f"{'Closed won' if i < 10 else 'Closed lost'},{'Dental' if i < 10 else 'Retail'}" for i in range(20)]
+    (tmp_path / "inbound.csv").write_text("\n".join(inbound) + "\n")
+    platforms.import_inbound(con, tmp_path / "inbound.csv")
+    outbound = ["email,campaign,status,sent_date,industry"]
+    outbound += [f"q{i}@out{i}.example,Spring,{'meeting booked' if i < 10 else 'contacted'},2026-09-02,"
+                 f"{'Dental' if i < 10 else 'Retail'}" for i in range(20)]
+    (tmp_path / "outbound.csv").write_text("\n".join(outbound) + "\n")
+    platforms.import_outbound(con, tmp_path / "outbound.csv", "generic")
+    for i in range(5):
+        deal = con.execute("SELECT id FROM object WHERE key=?", (f"inbound:p{i}@in{i}.example:2026-09-01",)).fetchone()["id"]
+        ingest.add_link(con, "interaction_deal", call("calls", f"in{i}", "We liked the demo.", {}), deal, None)
+    con.commit()
+
+
+async def test_plan_proposals_learn_from_the_crm_s_and_hunter_s_own_deals_only(con, tmp_path):
+    from hunter import analyze
+
+    own_and_imported(con, tmp_path, imported=False)
+
+    async def shown():
+        out = await find.options(con)
+        return {k: out[k] for k in ("wins_by", "patterns", "pattern_candidates")}, plan.basis(con, {"arms": []}, None)
+
+    before = await shown()
+    assert before[0]["pattern_candidates"] and before[1]["patterns"]
+    own_and_imported(con, tmp_path, imported=True)
+    mixed = analyze.patterns(con, goal="replied")["counted_by_source"]
+    assert mixed != analyze.patterns(con, goal="replied", exclude_origins=analyze.IMPORTED_ORIGINS)["counted_by_source"]
+    assert await shown() == before

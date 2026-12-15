@@ -701,12 +701,13 @@ def _kept_counts(con, version: dict, parent: dict | None) -> dict[str, dict]:
 
 
 def basis(con, version: dict, parent: dict | None) -> dict:
-    """The counts that justified the plan: wins, buyer quotes, labelled patterns, and each kept arm's counts."""
+    """The counts that justified the plan: wins, buyer quotes, labelled patterns, and each kept arm's counts. Patterns
+    come from the CRM's and Hunter's own deals only, never from imported outbound or inbound history."""
     found = drafts._won_facts(con)
     patterns = []
     for goal in ("won", "meeting", "replied"):
         patterns += [{"goal": goal, **{k: p[k] for k in ("dimension", "value", "direction", "label", "n")}}
-                     for p in analyze.patterns(con, goal=goal)["patterns"][:5]]
+                     for p in analyze.patterns(con, goal=goal, exclude_origins=drafts.IMPORTED)["patterns"][:5]]
     return {"won_deals_with_quotes": len({f["deal"] for f in found}), "buyer_quotes": len(found),
             "patterns": patterns, "arms": _kept_counts(con, version, parent)}
 

@@ -31,16 +31,18 @@ def _menu() -> dict[str, dict]:
 
 
 async def options(con, wikidata_search: str | None = None, *, http=None) -> dict:
-    """What to plan from: sources, wins, patterns, buyer quotes, the owner's own words, the plan and its rules."""
+    """What to plan from: sources, wins, patterns, buyer quotes, the owner's own words, the plan and its rules. Wins
+    and patterns come from the CRM's and Hunter's own deals only, never from imported outbound or inbound history."""
     providers = sorted(_menu().values(), key=lambda p: (not p["configured"], p["key"] not in FREE_FIRST, p["key"]))
     wins = {}
     for dimension in ("industry", "company_size", "location"):
         try:
-            wins[dimension] = analyze.win_loss(con, dimension)
+            wins[dimension] = analyze.win_loss(con, dimension, exclude_origins=drafts.IMPORTED)
         except (ValueError, KeyError):
             continue
     patterns = {goal: [{k: p[k] for k in ("dimension", "value", "direction", "label", "n")}
-                       for p in analyze.patterns(con, goal=goal)["patterns"][:10]] for goal in ("won", "meeting", "replied")}
+                       for p in analyze.patterns(con, goal=goal, exclude_origins=drafts.IMPORTED)["patterns"][:10]]
+                for goal in ("won", "meeting", "replied")}
     out = {"plan": plan.current(con), "target": target.current(con), "providers": providers, "wins_by": wins,
            "patterns": patterns, "pattern_candidates": checks.pattern_candidates(con),
            "buyer_quotes": drafts.buyer_quotes(con), "won_deals_with_quotes": plan.won_deals_with_quotes(con),

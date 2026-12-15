@@ -127,6 +127,9 @@ still change behaviour.
 - Reply text is never stored under other column names either: any column whose name says reply
   with text, body, message or content (camelCase split, such as lemlist's `replyText`), or last
   reply.
+- Plan proposals learn only from the CRM's and Hunter's own deals, as drafts do: the find options'
+  wins and patterns, a plan's basis, check ideas and the brief written into Sellbird leave imported
+  outbound and inbound deals out.
 - A Slack message's text keeps no Slack user id or email address: a mention becomes the author's
   speaker label in the thread or "@someone", an address becomes its domain, and a channel reference
   becomes `#name`.

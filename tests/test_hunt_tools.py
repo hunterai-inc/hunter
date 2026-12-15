@@ -43,7 +43,7 @@ def test_winning_patterns_about_what_buyers_said_are_offered_as_check_ideas(con,
         {"dimension": "industry", "value": "dental", "won": 9, "n": 12, "win_rate": 0.75,
          "rest_win_rate": 0.3, "label": "preliminary", "direction": "wins more"},
     ]}
-    monkeypatch.setattr(analyze, "patterns", lambda con, goal="won": found)
+    monkeypatch.setattr(analyze, "patterns", lambda con, goal="won", **kwargs: found)
     assert [c["value"] for c in checks.pattern_candidates(con)] == ["same day quotes"]
 
 

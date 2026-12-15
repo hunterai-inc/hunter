@@ -811,3 +811,61 @@ def test_lemlist_style_reply_text_and_a_last_reply_column_are_never_stored(con, 
     assert out["layout"] == "lemlist"
     stored = " ".join(r[0] for r in con.execute("SELECT payload FROM source_record"))
     assert "SECRETREPLY" not in stored and "OTHERSECRET" not in stored
+
+
+# --- proposals learn from the CRM's and Hunter's own deals only --------------------------------
+
+REASON = "We wanted quotes out the same day."
+
+
+def own_deals(con):
+    """Twelve CRM deals, each with a call that was read: six won, each with a buyer's reason, and six lost without one."""
+    from hunter import facts, ingest
+
+    ingest.import_rows(con, "deal", [{"_id": str(i), "name": f"Own {i}", "stage": "Closed Won" if i < 6 else "Closed Lost"}
+                                     for i in range(12)], "crm")
+    for i in range(12):
+        ingest.add_interaction(con, "crm", f"t{i}", "t", f"Buyer: {REASON if i < 6 else 'We chose to wait.'}", {"deal": str(i)})
+        interaction = con.execute("SELECT id FROM object WHERE key=?", (f"crm:t{i}",)).fetchone()["id"]
+        found = [{"type": "buying_reason", "value": "same day quotes", "quote": REASON}] if i < 6 else []
+        assert facts.record(con, interaction, found)["refused"] == []
+    con.commit()
+
+
+def imported_deals(con, tmp_path):
+    """Imported history that would change every count were it mixed in: inbound leads won or lost by channel and
+    industry, and outbound sends replied or not by industry."""
+    inbound = ["Created At,Company,Website,Work Email,Lead Source,Status,Industry"]
+    for i in range(20):
+        won = i < 10
+        inbound.append(f"2026-09-01,In{i},in{i}.example,p{i}@in{i}.example,{'Demo form' if won else 'Pricing page'},"
+                       f"{'Closed won' if won else 'Closed lost'},{'Dental' if won else 'Retail'}")
+    (tmp_path / "inbound.csv").write_text("\n".join(inbound) + "\n")
+    platforms.import_inbound(con, tmp_path / "inbound.csv")
+    outbound = ["email,campaign,status,sent_date,industry"]
+    for i in range(20):
+        replied = i < 10
+        outbound.append(f"q{i}@out{i}.example,Spring,{'meeting booked' if replied else 'contacted'},2026-09-02,"
+                        f"{'Dental' if replied else 'Retail'}")
+    (tmp_path / "outbound.csv").write_text("\n".join(outbound) + "\n")
+    platforms.import_outbound(con, tmp_path / "outbound.csv", "generic")
+    from hunter import facts, ingest
+
+    for i in range(5):  # a read call on a won inbound lead, with no buyer's reason in it
+        deal = con.execute("SELECT id FROM object WHERE type='deal' AND key=?", (f"inbound:p{i}@in{i}.example:2026-09-01",)).fetchone()["id"]
+        ingest.add_interaction(con, "calls", f"in{i}", "t", "Buyer: We liked the demo.", {})
+        interaction = con.execute("SELECT id FROM object WHERE key=?", (f"calls:in{i}",)).fetchone()["id"]
+        ingest.add_link(con, "interaction_deal", interaction, deal, None)
+        facts.record(con, interaction, [])
+    con.commit()
+
+
+def test_imported_deals_change_no_check_idea_and_nothing_in_the_sellbird_brief(con, tmp_path):
+    from hunter import analyze, checks, sellbird
+
+    own_deals(con)
+    before = (checks.pattern_candidates(con), sellbird.brief_text(con))
+    assert before[0] and before[1]
+    imported_deals(con, tmp_path)
+    assert analyze.patterns(con)["counted_by_source"] != analyze.patterns(con, exclude_origins=analyze.IMPORTED_ORIGINS)["counted_by_source"]
+    assert (checks.pattern_candidates(con), sellbird.brief_text(con)) == before
