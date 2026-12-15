@@ -280,8 +280,9 @@ async def outreach_report() -> dict:
 @tool
 async def outreach_plan() -> dict:
     """The approved GTM plan and how each arm is doing: sent, counted, interested, replied, opted out, bounced,
-    alpha and beta, chance of being best from these counts, label and guardrail state; the open or next split;
-    Hunter's suggestions; the caveat to read out; and the next step. Use it for "how's the plan doing?"."""
+    alpha and beta, chance of being best from these counts ("too few to say" under 30 counted), label and guardrail
+    state; the open or next split; Hunter's suggestions; the caveat and the labels note to read out; and the next
+    step. Use it for "how's the plan doing?"."""
     with closing(store.connect()) as con:
         return await plan.view(con)
 

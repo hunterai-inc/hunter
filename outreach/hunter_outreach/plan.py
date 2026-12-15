@@ -637,16 +637,28 @@ def next_split(con, version: dict, now: datetime | None = None) -> dict:
     return allocate.allocate(arms_in, seed, version["batch_size"], version["floor"])
 
 
+LABEL_MIN = 30  # counted first emails on each side before an arm's label may be strong, or its chance a percentage
+LABELS_NOTE = (f"The split was adaptive: more first emails went to the arm doing better, and these counts are read "
+               f"every time the plan is opened. So a label is at most preliminary, and the chance of being best reads "
+               f"\"too few to say\", until each arm compared has {LABEL_MIN} counted first emails.")
+
+
 def labels(got: dict[str, dict]) -> dict[str, str]:
-    """Each arm against the rest, on interested of counted, with Hunter's usual test and labels."""
+    """Each arm against the rest, on interested of counted, with Hunter's usual test, floor (5 a side) and correction
+    (Benjamini-Hochberg), as analyze labels a pattern. The allocation steered these counts and they are read at every
+    look, so strong also needs LABEL_MIN counted on each side; below it, strong reads preliminary."""
     groups = {arm: [True] * c["interested"] + [False] * c["failures"] for arm, c in got.items()}
     if len(groups) < 2:
         return dict.fromkeys(groups, "insufficient data")
-    tests = [checks._compare(arm, arm, ("this", group, ""),
-                             ("the rest", [x for other, g in groups.items() if other != arm for x in g], ""))
+    rest = {arm: [x for other, g in groups.items() if other != arm for x in g] for arm in groups}
+    tests = [checks._compare(arm, arm, ("this", group, ""), ("the rest", rest[arm], ""))
              for arm, group in groups.items()]
     checks._label(tests)
-    return {t["key"]: t["label"] for t in tests}
+    out = {}
+    for t in tests:
+        enough = min(len(groups[t["key"]]), len(rest[t["key"]])) >= LABEL_MIN
+        out[t["key"]] = "preliminary" if t["label"] == "strong" and not enough else t["label"]
+    return out
 
 
 async def view(con, *, now: datetime | None = None) -> dict:
@@ -669,11 +681,13 @@ async def view(con, *, now: datetime | None = None) -> dict:
     today = next_split(con, v, now)  # the chance is always from today's counts
     slots = (is_open or today)["slots"]  # the slots are the open batch's, once one is open
     marks, paused = labels({a["id"]: got[a["id"]] for a in live(con, v)}), pauses(con, v)
+    enough = min((got[a["id"]]["counted"] for a in live(con, v)), default=0) >= LABEL_MIN
     rows, suggestions = [], notes
     for a in arms(con, v):
         c, chance = got[a["id"]], today["chance"].get(a["id"])
+        shown = chance if chance is None or enough else "too few to say"  # never a percentage from a handful
         rows.append({"arm": a["id"], "name": arm_name(v, a), "status": a["status"], **c,
-                     "chance_of_being_best_from_these_counts": chance, "label": marks.get(a["id"], "insufficient data"),
+                     "chance_of_being_best_from_these_counts": shown, "label": marks.get(a["id"], "insufficient data"),
                      "guardrail": paused[a["id"]]["rule"] if a["id"] in paused else "ok",
                      "next_slots": slots.get(a["id"], 0)})
         if a["id"] in paused:
@@ -686,7 +700,7 @@ async def view(con, *, now: datetime | None = None) -> dict:
     return {"plan": {k: v[k] for k in ("plan", "version", "parent", "segments", "offer", "angles", "batch_size",
                                        "spend_cap", "check_set")},
             "arms": rows, "split": "open" if is_open else "next", "suggestions": suggestions,
-            "versions_tried": len(approved_versions(con)), "caveat": CAVEAT,
+            "versions_tried": len(approved_versions(con)), "caveat": CAVEAT, "labels_note": LABELS_NOTE,
             "next": ("Every arm is paused: preview a version with a new segment or angle, or retire_plan."
                      if everything_paused else
                      "Read each arm's counts with the owner, with the label and the caveat. To change one thing, "

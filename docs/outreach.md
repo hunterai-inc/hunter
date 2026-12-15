@@ -133,7 +133,10 @@ Hunter keeps a written plan for who to look for and what to say. You approve eve
 
 Say "How's the plan doing?" and Claude reads `outreach_plan`: each arm's counts, its chance of
 being best from these counts, its label and any guardrail, then the caveat above. Hunter never
-calls an arm a winner.
+calls an arm a winner. The labels use the same test, floor of five and correction for many
+comparisons as the brain's patterns. Because the split itself sent more emails to the arm doing
+better, and the plan is read again at every look, an arm's label is at most `preliminary`, and its
+chance of being best reads "too few to say", until each arm compared has 30 counted first emails.
 
 ## Wikidata
 

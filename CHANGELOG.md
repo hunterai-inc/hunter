@@ -30,6 +30,9 @@ still change behaviour.
   connecting and refuses private, loopback, link-local, shared and metadata addresses, connecting
   to the address it checked; it reads https only on the default port, never follows a redirect to
   plain http, ignores proxy settings, and refuses a site given as an address or with a port.
+- A plan arm's label is at most `preliminary`, and its chance of being best reads "too few to
+  say", until each arm compared has 30 counted first emails: five lucky replies no longer read as
+  `strong`. The plan view says the split was adaptive.
 
 ### Added
 
