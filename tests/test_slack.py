@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from hunter import actions, ingest, store
+from hunter import actions, facts, ingest, store
 
 
 def approve(con, channels, team_domains=("lanternfly.example",)):
@@ -418,3 +418,50 @@ def test_a_folder_file_over_20_mb_is_skipped_and_listed(crm, tmp_path):
     (folder / "deals" / "2026-01-08.json").write_text("[" + " " * (20 * 1024 * 1024) + "]")
     out = ingest.import_path(crm, folder)
     assert {"file": "deals/2026-01-08.json", "reason": "Over 20 MB uncompressed, so it was not read."} in out["not_imported"]
+
+
+# --- reading Slack into facts ------------------------------------------------------------
+
+
+@pytest.fixture
+def thread(slack):
+    ingest.import_records(slack, "slack_message", THREAD, "slack")
+    return thread_rows(slack)[0]["id"]
+
+
+def test_a_buyer_fact_quoting_a_buyer_s_message_is_stored(slack, thread):
+    out = facts.record(slack, thread, [{"type": "buying_signal", "value": "q3 deadline", "quote": "We need this live before our Q3 peak"}])
+    assert out["saved"] == [{"type": "buying_signal", "value": "q3 deadline"}]
+
+
+def test_a_buyer_fact_quoting_person_n_is_refused_but_a_strategy_is_stored(slack, thread):
+    out = facts.record(slack, thread, [
+        {"type": "objection", "value": "timing", "quote": "I'll send the rollout plan today."},
+        {"type": "strategy", "value": "same day rollout plan", "quote": "I'll send the rollout plan today."}])
+    assert [r["reason"] for r in out["refused"]] == [
+        "In a Slack thread, a buyer fact must quote a message from someone at the buyer's company. This one is from person 1."]
+    assert out["saved"] == [{"type": "strategy", "value": "same day rollout plan"}]
+
+
+def test_a_quote_across_two_messages_is_refused(slack, thread):
+    out = facts.record(slack, thread, [{"type": "pain", "value": "peak season",
+                                        "quote": "before our Q3 peak, honestly. [person 1] Understood."}])
+    assert [r["reason"] for r in out["refused"]] == ["In a Slack thread, a quote must sit inside one message, not run across two."]
+
+
+def test_an_author_at_a_team_domain_is_person_n_even_when_an_account_has_that_domain(slack, thread):
+    text = thread_rows(slack)[0]["text"]
+    assert "[person 1] Understood." in text and "lanternfly" not in text
+
+
+def test_reading_one_kind_first(slack, thread, tmp_path):
+    (tmp_path / "calls").mkdir()
+    (tmp_path / "calls" / "a.md").write_text("Buyer: we compared three vendors before this call.\n")
+    ingest.import_conversations(slack, tmp_path / "calls")
+    first = facts.next_conversation(slack, "slack_thread")
+    assert first["interaction_id"] == thread and first["kind"] == "slack_thread" and "person N" in first["rule"]
+    facts.record(slack, thread, [])
+    assert facts.next_conversation(slack, "slack_thread") == {"remaining": 0, "other_kinds_remaining": 1}
+    assert facts.next_conversation(slack)["kind"] == "conversation"
+    with pytest.raises(ValueError, match="kind must be one of: conversation, slack_thread, feedback"):
+        facts.next_conversation(slack, "product_doc")

@@ -175,3 +175,38 @@ def test_a_conversation_is_stored_with_the_kind_conversation(world):
 
     props = json.loads(world.execute("SELECT props FROM object WHERE id=?", (interaction(world, "a.md"),)).fetchone()["props"])
     assert props["kind"] == "conversation" and props["type"] == "call"
+
+
+@pytest.fixture
+def people(world):
+    """Three contacts: one at the Acme deal's account, one at an account no conversation is about, one with an imported role."""
+    from hunter import ingest
+
+    ingest.import_rows(world, "contact", [{"email": "jo@acme.example", "name": "Jo Acme"},
+                                          {"email": "ray@cedar.example", "name": "Ray Cedar"},
+                                          {"email": "kai@acme.example", "name": "Kai Acme", "role": "Champion"}], "hubspot")
+    return world
+
+
+def test_a_buyer_role_with_a_linked_contact_sets_that_contact_s_role(people):
+    import json
+
+    call = interaction(people, "a.md")
+    out = facts.record(people, call, [{"type": "buyer_role", "value": "economic buyer", "quote": COMPLEX, "contact": "Jo@Acme.example"}])
+    assert out["role_set"] == ["jo@acme.example"]
+    row = people.execute("SELECT props, prop_source FROM object WHERE key='jo@acme.example'").fetchone()
+    source = people.execute("SELECT kind, source_id FROM source_record WHERE id=?", (json.loads(row["prop_source"])["role"],)).fetchone()
+    assert json.loads(row["props"])["role"] == "economic buyer" and tuple(source) == ("interaction", "calls/a.md")
+
+
+def test_a_buyer_role_for_an_unlinked_or_imported_contact_is_stored_without_setting_the_role(people):
+    import json
+
+    out = facts.record(people, interaction(people, "a.md"), [
+        {"type": "buyer_role", "value": "economic buyer", "quote": COMPLEX, "contact": "ray@cedar.example"},
+        {"type": "buyer_role", "value": "blocker", "quote": "We want quotes out the same day.", "contact": "kai@acme.example"}])
+    assert len(out["saved"]) == 2 and "role_set" not in out
+    assert [r["contact"] for r in out["role_not_set"]] == ["ray@cedar.example", "kai@acme.example"]
+    assert "not linked" in out["role_not_set"][0]["reason"] and "import" in out["role_not_set"][1]["reason"]
+    roles = {r["key"]: json.loads(r["props"]).get("role") for r in people.execute("SELECT key, props FROM object WHERE type='contact'")}
+    assert roles == {"jo@acme.example": None, "ray@cedar.example": None, "kai@acme.example": "Champion"}
