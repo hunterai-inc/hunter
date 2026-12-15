@@ -134,3 +134,21 @@ async def test_the_report_counts_a_wikidata_company_as_readable_when_its_page_re
     trial = report.trial(con)
     assert (trial["wikidata_companies_found"], trial["wikidata_companies_readable"],
             trial["wikidata_companies_fitting"]) == (2, 1, 1)
+
+
+async def test_with_an_allocation_open_the_view_s_chance_is_from_today_s_counts_and_its_slots_are_the_open_split(con):
+    _, v = await approved_plan(con)
+    a, b = (arm["id"] for arm in v["arms"])
+    opened = plan.open_allocation(con)  # nothing counted yet: an even chance
+    for n in range(6):
+        await first_sent(con, a, f"a{n}", SENT)
+        await first_sent(con, b, f"b{n}", SENT)
+    for n in range(4):
+        reply_event(con, f"a{n}", sort="interested")
+    out = await plan.view(con, now=LATER)
+    rows = {r["arm"]: r for r in out["arms"]}
+    assert out["split"] == "open"
+    assert {arm: rows[arm]["next_slots"] for arm in (a, b)} == opened["slots"]
+    today = plan.next_split(con, v, now=LATER)["chance"]
+    assert {arm: rows[arm]["chance_of_being_best_from_these_counts"] for arm in (a, b)} == today
+    assert rows[a]["chance_of_being_best_from_these_counts"] > opened["chance"][a] + 0.3

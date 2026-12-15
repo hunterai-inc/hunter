@@ -664,15 +664,16 @@ async def view(con, *, now: datetime | None = None) -> dict:
         is_open = None
         notes.append("The check set changed after this plan was approved, so no batch opens until a new plan version "
                      "names the new check set. Preview save_plan with it.")
-    split = is_open or next_split(con, v, now)
+    today = next_split(con, v, now)  # the chance is always from today's counts
+    slots = (is_open or today)["slots"]  # the slots are the open batch's, once one is open
     marks, paused = labels({a["id"]: got[a["id"]] for a in live(con, v)}), pauses(con, v)
     rows, suggestions = [], notes
     for a in arms(con, v):
-        c, chance = got[a["id"]], split["chance"].get(a["id"])
+        c, chance = got[a["id"]], today["chance"].get(a["id"])
         rows.append({"arm": a["id"], "name": arm_name(v, a), "status": a["status"], **c,
                      "chance_of_being_best_from_these_counts": chance, "label": marks.get(a["id"], "insufficient data"),
                      "guardrail": paused[a["id"]]["rule"] if a["id"] in paused else "ok",
-                     "next_slots": split["slots"].get(a["id"], 0)})
+                     "next_slots": slots.get(a["id"], 0)})
         if a["id"] in paused:
             suggestions.append(f"The guardrail paused {arm_name(v, a)} ({paused[a['id']]['rule']}). Preview a version "
                                "with a new segment or angle to replace it, or retire_plan.")
