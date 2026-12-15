@@ -543,3 +543,134 @@ def guard(units: list[Unit], kind: str = "deal") -> tuple[list[dict], list[str]]
             excluded.append({"dimension": name, "rule": 3,
                              "reason": f"it is filled in only on {side} {kind}s ({len(having)} of them)"})
     return excluded, notes
+
+
+FIRST_WAIT, LAST_WAIT = 21, 14  # days without a reply, after the first and after the last email, before a no
+OUTREACH = ("outreach_sent", "outreach_reply", "outreach_opt_out", "outreach_bounce", "reply_sorted", "outreach_draft",
+            "person_found")
+
+
+def fit_at(con, account_id: int, at: str) -> str | None:
+    """A company's fit as it stood at a time: the check set approved before it and the answers stored before it.
+
+    None when the company was checked again at or after that time, since its earlier answers may be gone.
+    """
+    target = f"account:{account_id}"
+    if con.execute("SELECT 1 FROM event WHERE type='lead_checked' AND json_extract(payload, '$.target')=? AND ts >= ?",
+                   (target, at)).fetchone():
+        return None
+    row = con.execute("SELECT id, payload FROM proposal WHERE kind='check_set' AND status='approved' AND decided_at < ?"
+                      " ORDER BY id DESC LIMIT 1", (at,)).fetchone()
+    if not row:
+        return "not checked"
+    current = {"id": row["id"], **json.loads(row["payload"])}
+    if not con.execute("SELECT 1 FROM event WHERE type='lead_checked' AND json_extract(payload, '$.target')=?"
+                       " AND json_extract(payload, '$.check_set')=? AND ts < ?", (target, current["id"], at)).fetchone():
+        return "not checked"
+    got = {}
+    for check in current["checks"]:
+        answer = con.execute(
+            "SELECT value FROM fact WHERE object_id=? AND predicate=? AND status != 'rejected' AND created_at < ?"
+            " ORDER BY status = 'confirmed' DESC, id DESC LIMIT 1", (account_id, f"check:{check['slug']}", at)).fetchone()
+        if answer:
+            got[check["slug"]] = {"answer": answer["value"]}
+    return checks.fit(current, got)
+
+
+def prospect_units(con, as_of: str) -> tuple[list[Unit], dict]:
+    """Each person emailed from Hunter, as of a day. Yes is a reply sorted interested; no is a reply sorted
+    not now or no, an opt-out, or no reply by the later of 21 days after the first email and 14 after the last.
+    A bounced address was never reached and is left out."""
+    cut = next_day(as_of)
+    people: dict[str, dict] = {}
+    sorts: dict[str, str] = {}
+    for r in con.execute(f"SELECT id, ts, type, payload FROM event WHERE type IN ({','.join('?' * len(OUTREACH))})"
+                         " AND ts < ? ORDER BY id", (*OUTREACH, cut)):
+        payload = json.loads(r["payload"])
+        if r["type"] == "reply_sorted":
+            sorts[payload["conversation"]] = payload["sort"]
+            continue
+        target = str(payload.get("target", ""))
+        pid = str(payload.get("prospect") or (target.split(":", 1)[1] if target.startswith("prospect:") else ""))
+        if not pid:
+            continue
+        p = people.setdefault(pid, {"sends": [], "replies": [], "opt_outs": [], "bounced": False, "draft": None, "found": None})
+        if r["type"] == "outreach_sent":
+            p["sends"].append((r["id"], r["ts"]))
+        elif r["type"] == "outreach_reply":
+            p["replies"].append((r["ts"], payload.get("conversation") or ""))
+        elif r["type"] == "outreach_opt_out":
+            p["opt_outs"].append(r["ts"])
+        elif r["type"] == "outreach_bounce":
+            p["bounced"] = True
+        elif r["type"] == "outreach_draft" and int(payload.get("step") or 0) == 1 and not p["sends"]:
+            p["draft"] = payload
+        elif r["type"] == "person_found" and not p["sends"]:
+            p["found"] = {**payload, "account": target.split(":", 1)[1] if target.startswith("account:") else None}
+    accounts = {r["id"]: json.loads(r["props"]) for r in con.execute("SELECT id, props FROM object WHERE type='account'")}
+    deals = {r["key"]: (r["name"], json.loads(r["props"])) for r in con.execute("SELECT key, name, props FROM object WHERE type='deal'")}
+    info = {"bounced": 0, "waiting": 0, "out_of_office": 0, "not_sorted": 0, "found_in_thread": 0}
+    out = []
+    for pid, p in sorted(people.items()):
+        if not p["sends"]:
+            continue
+        if p["bounced"]:
+            info["bounced"] += 1
+            continue
+        first, last = p["sends"][0][1], p["sends"][-1][1]
+        decisive = [(ts, 0) for ts in p["opt_outs"]]
+        pending = []
+        for ts, conversation in p["replies"]:
+            sort = sorts.get(conversation) if conversation else None
+            if sort == "interested":
+                decisive.append((ts, 1))
+            elif sort in ("not now", "no"):
+                decisive.append((ts, 0))
+            else:
+                pending.append("found_in_thread" if not conversation else "out_of_office" if sort == "out of office" else "not_sorted")
+        outcome = decided_at = None
+        if decisive:
+            ts, outcome = min(decisive)
+            decided_at = ts[:10]
+        elif pending:
+            for kind in pending:
+                info[kind] += 1
+        else:
+            no_by = max(_add_days(first[:10], FIRST_WAIT), _add_days(last[:10], LAST_WAIT))
+            if no_by <= as_of:
+                outcome, decided_at = 0, no_by
+            else:
+                info["waiting"] += 1
+        found, draft = p["found"] or {}, p["draft"] or {}
+        account_id = found.get("account") or draft.get("account")
+        account = accounts.get(int(account_id), {}) if str(account_id or "").isdigit() else {}
+        name, person = deals.get(f"sellbird:{pid}", (None, {}))
+        features = []
+        for key in ("industry",):
+            if account.get(key):
+                features.append(Feature(key, str(account[key]), None, "record_snapshot"))
+        size = account.get("company_size") or (analyze.size_band(account["employees"])
+                                                if isinstance(account.get("employees"), (int, float)) else None)
+        if size:
+            features.append(Feature("company_size", str(size), None, "record_snapshot"))
+        for key in ("seniority", "department"):
+            if person.get(key):
+                features.append(Feature(key, str(person[key]), None, "record_snapshot"))
+        if draft.get("angle"):
+            features.append(Feature("angle", str(draft["angle"]), None, "event_time"))
+        if found.get("source"):
+            features.append(Feature("source", str(found["source"]), None, "event_time"))
+        fit = fit_at(con, int(account_id), first) if str(account_id or "").isdigit() else None
+        if fit:
+            features.append(Feature("fit", fit, None, "event_time"))
+        out.append(Unit(pid, name or f"prospect {pid}", first[:10], decided_at, outcome, features))
+    return out, info
+
+
+def _add_days(day: str, days: int) -> str:
+    return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
+
+
+def units(con, kind: str, as_of: str) -> tuple[list[Unit], dict]:
+    """Deals or outreach prospects as of a day, and the counts of those left out."""
+    return deal_units(con, as_of) if kind == "deal" else prospect_units(con, as_of)

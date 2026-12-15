@@ -261,3 +261,114 @@ def test_a_decided_deal_with_a_close_date_after_today_counts_as_decided_today(co
     add_deals(con, [deal(0, "Closed Won", "2025-01-10", "2999-01-01")])
     found, info = predict.deal_units(con, predict.today())
     assert (found[0].outcome, found[0].decided_at) == (1, predict.today()) and info["close_date_after_today"] == 1
+
+# --- prospect units, from the outreach events ------------------------------------------------------
+
+
+def event(con, ts, type_, **payload):
+    """An event at a given time, as hunter-outreach logs it."""
+    con.execute("INSERT INTO event(ts, type, actor, payload) VALUES (?,?,?,?)", (ts, type_, "test", json.dumps(payload)))
+
+
+def sent(con, pid, *days):
+    for step, day in enumerate(days, start=1):
+        event(con, f"{day}T10:00:00Z", "outreach_sent", target=f"outbox:{pid}-{step}", step=step, prospect=pid)
+
+
+def replied(con, pid, day, conversation, sort=None, kind="outreach_reply"):
+    event(con, f"{day}T11:00:00Z", kind, target=f"prospect:{pid}", conversation=conversation)
+    if sort:
+        event(con, f"{day}T12:00:00Z", "reply_sorted", target=f"prospect:{pid}", conversation=conversation, sort=sort,
+              quote="a quote from the reply")
+
+
+@pytest.fixture
+def outreach(con):
+    sent(con, "p-quiet", "2026-01-05", "2026-01-08", "2026-01-12")
+    sent(con, "p-recent", "2026-03-20")
+    sent(con, "p-yes", "2026-01-05")
+    replied(con, "p-yes", "2026-01-07", "c-yes", "interested")
+    sent(con, "p-later", "2026-01-05")
+    replied(con, "p-later", "2026-01-07", "c-later", "not now")
+    sent(con, "p-out", "2026-01-05")
+    replied(con, "p-out", "2026-01-09", "c-out", kind="outreach_opt_out")
+    sent(con, "p-bounce", "2026-01-05")
+    event(con, "2026-01-05T10:05:00Z", "outreach_bounce", target="prospect:p-bounce", cancelled=2)
+    sent(con, "p-away", "2026-01-05")
+    replied(con, "p-away", "2026-01-06", "c-away", "out of office")
+    sent(con, "p-unsorted", "2026-01-05")
+    replied(con, "p-unsorted", "2026-01-06", "c-unsorted")
+    sent(con, "p-thread", "2026-01-05")
+    event(con, "2026-01-06T11:00:00Z", "outreach_reply", target="prospect:p-thread", conversation="", found="thread")
+    con.commit()
+    return con
+
+
+def test_prospects_are_decided_by_the_reply_rules(outreach):
+    found, info = predict.prospect_units(outreach, "2026-03-31")
+    units = {u.id: u for u in found}
+    assert (units["p-quiet"].outcome, units["p-quiet"].decided_at) == (0, "2026-01-26")  # 21 after the first, 14 after the last
+    assert units["p-recent"].outcome is None
+    assert (units["p-yes"].outcome, units["p-yes"].decided_at) == (1, "2026-01-07")
+    assert (units["p-later"].outcome, units["p-out"].outcome) == (0, 0)
+    assert "p-bounce" not in units
+    assert all(units[p].outcome is None for p in ("p-away", "p-unsorted", "p-thread"))
+    assert info == {"bounced": 1, "waiting": 1, "out_of_office": 1, "not_sorted": 1, "found_in_thread": 1}
+    assert units["p-yes"].start == "2026-01-05"
+
+
+def test_the_later_of_the_two_waits_decides_a_no(con):
+    sent(con, "p-1", "2026-01-01", "2026-01-15")  # 21 days after the first is 01-22; 14 after the last is 01-29
+    con.commit()
+    assert predict.prospect_units(con, "2026-01-28")[0][0].outcome is None
+    assert predict.prospect_units(con, "2026-01-29")[0][0].decided_at == "2026-01-29"
+
+
+def test_a_reply_sorted_after_the_as_of_day_is_still_open_then(outreach):
+    event(outreach, "2026-02-10T10:00:00Z", "reply_sorted", target="prospect:p-unsorted", conversation="c-unsorted",
+          sort="interested", quote="a quote from the reply")
+    assert {u.id: u.outcome for u in predict.prospect_units(outreach, "2026-02-01")[0]}["p-unsorted"] is None
+    assert {u.id: u.outcome for u in predict.prospect_units(outreach, "2026-02-10")[0]}["p-unsorted"] == 1
+
+
+def test_prospect_features_come_from_before_the_first_send(con):
+    from hunter import checks
+
+    ingest.import_rows(con, "account", [{"_id": "c1", "name": "Lakeview Dental", "domain": "lakeview.example",
+                                         "industry": "dental", "company_size": "11-50"}], "sellbird")
+    account = ingest.find_alias(con, "account", "id:sellbird:c1")
+    set_id = checks.save_set(con, [
+        {"slug": "phone_only_booking", "question": "Is booking done by phone only, with no online booking?", "role": "must", "source": "offer"},
+        {"slug": "several_dentists", "question": "Does the practice have more than one dentist?", "role": "must", "source": "offer"},
+        {"slug": "evening_hours", "question": "Is the practice open in the evening or at weekends?", "role": "nice", "source": "offer"},
+    ], "Booking software", "chat")
+    con.execute("UPDATE proposal SET created_at='2026-01-01T09:00:00Z', decided_at='2026-01-01T09:00:00Z' WHERE id=?", (set_id,))
+    page = ingest.put_source(con, "web", "web_page", "https://lakeview.example/", {"account_id": account, "url": "x"},
+                             "Booking by phone only. Dr. Avery and Dr. Brooks.")[0]
+    for slug in ("phone_only_booking", "several_dentists"):
+        con.execute("INSERT INTO fact(object_id, predicate, value, status, source_record_id, quote, created_at, created_by)"
+                    " VALUES (?,?,?,?,?,?,?,?)", (account, f"check:{slug}", "yes", "extracted", page, "Booking by phone only.",
+                                                  "2026-01-02T09:00:00Z", "agent"))
+    event(con, "2026-01-02T09:00:00Z", "lead_checked", target=f"account:{account}", check_set=set_id, domain="lakeview.example")
+    event(con, "2026-01-03T09:00:00Z", "person_found", target=f"account:{account}", prospect="p-1", status="verified",
+          source="published", sendable=True, reason="")
+    event(con, "2026-01-04T09:00:00Z", "outreach_draft", target="outbox:1", account=account, prospect="p-1", step=1,
+          angle="phone bookings", sources=[])
+    sent(con, "p-1", "2026-01-05")
+    con.commit()
+    unit = predict.prospect_units(con, "2026-03-01")[0][0]
+    row = predict.row_at(unit, unit.start)
+    assert row == {"industry": "dental", "company_size": "11-50", "angle": "phone bookings", "source": "published", "fit": "fits"}
+    assert {f.name: f.known_from for f in unit.features}["angle"] == "event_time"
+    event(con, "2026-02-01T09:00:00Z", "lead_checked", target=f"account:{account}", check_set=set_id, domain="lakeview.example")
+    con.commit()
+    assert "fit" not in predict.row_at(predict.prospect_units(con, "2026-03-01")[0][0], "2026-01-05")  # checked again since
+
+
+def test_a_prospect_emailed_again_later_waits_for_the_last_email(con):
+    sent(con, "p-1", "2026-01-01")
+    sent(con, "p-1", "2026-03-01")
+    con.commit()
+    assert predict.prospect_units(con, "2026-02-01")[0][0].outcome == 0
+    assert predict.prospect_units(con, "2026-03-10")[0][0].outcome is None
+    assert predict.prospect_units(con, "2026-03-15")[0][0].decided_at == "2026-03-15"
