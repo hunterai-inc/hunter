@@ -787,3 +787,27 @@ def test_a_date_valued_unsubscribe_in_an_import_puts_the_address_on_do_not_conta
     assert out["unsubscribed"] == 1 and out["bounced"] == 1
     assert platforms.blocked(con) == {"kim@kite.example": {"reason": "opted_out", "source": "instantly"},
                                       "lee@lark.example": {"reason": "bounced", "source": "instantly"}}
+
+
+@pytest.mark.parametrize("header", ["replyText", "lastReplyBody", "reply_content", "Reply message", "Last Reply",
+                                    "lastReply", "REPLY_TEXT", "Email reply body"])
+def test_reply_text_under_any_column_name_is_ignored_with_its_reason(header):
+    cols = platforms.columns_of(GENERIC["columns"], GENERIC["ignored"], ["email", header])
+    assert cols["ignored"] == [{"column": header, "reason": "reply text is not read in this version"}]
+
+
+@pytest.mark.parametrize("header", ["Reply Count", "replyCount", "replied_at", "Replies"])
+def test_a_reply_count_or_date_column_is_not_taken_for_reply_text(header):
+    cols = platforms.columns_of(GENERIC["columns"], GENERIC["ignored"], ["email", header])
+    assert cols["unknown"] == [header]
+
+
+def test_lemlist_style_reply_text_and_a_last_reply_column_are_never_stored(con, tmp_path):
+    text = (FIXTURES / "lemlist.csv").read_text().splitlines()
+    rows = [text[0] + ",replyText,Last Reply"] + [line + ",SECRETREPLY,OTHERSECRET" for line in text[1:]]
+    path = tmp_path / "lemlist.csv"
+    path.write_text("\n".join(rows) + "\n")
+    out = platforms.import_outbound(con, path)
+    assert out["layout"] == "lemlist"
+    stored = " ".join(r[0] for r in con.execute("SELECT payload FROM source_record"))
+    assert "SECRETREPLY" not in stored and "OTHERSECRET" not in stored

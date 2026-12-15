@@ -369,7 +369,9 @@ the CRM's, so its companies match.
 **Every vendor column name here is UNVERIFIED.** It is Hunter's reading of each tool's export,
 not checked against a real file yet. A column Hunter does not know is never guessed: it stays in
 the stored row as it was, and the result lists it under `unknown`. Opens, clicks and reply text
-are listed under `ignored`, each with its reason. Industry, employees, country and job title
+are listed under `ignored`, each with its reason, and never stored. A column is taken for reply text
+when its name, with camelCase split, says reply with text, body, message or content, such as
+`replyText` or `Reply Body`, or says last reply. Industry, employees, country and job title
 columns are read with the names in [Columns Hunter recognises](#columns-hunter-recognises).
 
 | Field | Instantly | Smartlead | lemlist | Apollo | HubSpot sequences | Generic |

@@ -124,6 +124,9 @@ still change behaviour.
   lowercase, the +tag dropped, trailing dots and a leading `www.` taken off the domain, and the
   domain in ASCII. A stop stored as `ben+x@www.northwind.example` now stops `ben@northwind.example`.
   The sender reads those stops once a cycle, and again only after a new one is logged.
+- Reply text is never stored under other column names either: any column whose name says reply
+  with text, body, message or content (camelCase split, such as lemlist's `replyText`), or last
+  reply.
 - A Slack message's text keeps no Slack user id or email address: a mention becomes the author's
   speaker label in the thread or "@someone", an address becomes its domain, and a channel reference
   becomes `#name`.

@@ -191,7 +191,8 @@ Copies outside Hunter, such as a backup or the export zip itself, are yours to d
 
 An export from another outbound tool, or a file of inbound leads, stays where you keep it; Hunter
 does not copy the file. Its rows are stored in `hunter.db`, as read, under the same rules as every
-other import, with the tool they came from. Opens and clicks are not read.
+other import, with the tool they came from. Opens and clicks are not read, and reply text, under
+any column name that says so, such as `replyText` or `Last Reply`, is never stored.
 
 An unsubscribe or opt-out found in an import puts that address on do-not-contact for good, logged
 once with the tool's name. Hunter's own emails to it are cancelled, and at the next send cycle it

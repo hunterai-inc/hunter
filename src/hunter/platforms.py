@@ -171,7 +171,14 @@ EXTRA = {
 
 
 # Columns this version never uses, whatever the tool: replies are counted, not read.
-NOT_READ = {norm(n): "reply text is not read in this version" for n in ("Reply Text", "Reply Body", "Reply Message")}
+REPLY_TEXT = "reply text is not read in this version"
+
+
+def not_read(header: str) -> bool:
+    """Whether a column may hold reply text: its name, camelCase split, says reply with text, body, message or
+    content, or says last reply. Such a column is never read or stored, whatever the tool calls it."""
+    words = norm(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", str(header or ""))).split()
+    return ("reply" in words and bool({"text", "body", "message", "content"} & set(words))) or "last reply" in " ".join(words)
 
 
 def flag(value) -> str | None:
@@ -197,7 +204,7 @@ def columns_of(fields: dict[str, list[str]], ignored: dict[str, str], headers: l
     """Where each column goes: read into a field, read as a company or person detail, ignored with its reason,
     or unknown. An unknown column stays in the stored row as it was and is never a field or a pattern."""
     names = {norm(n): field for field, listed in fields.items() for n in listed}
-    skip = {**NOT_READ, **{norm(n): why for n, why in ignored.items()}}
+    skip = {norm(n): why for n, why in ignored.items()}
     out: dict = {"fields": {}, "extra": {}, "ignored": [], "unknown": []}
     for header in headers:
         if not header:
@@ -208,6 +215,8 @@ def columns_of(fields: dict[str, list[str]], ignored: dict[str, str], headers: l
             out["fields"][field] = header
         elif field:
             out["ignored"].append({"column": header, "reason": f"another column already gives {field.replace('_', ' ')}"})
+        elif not_read(header):
+            out["ignored"].append({"column": header, "reason": REPLY_TEXT})
         elif key in skip:
             out["ignored"].append({"column": header, "reason": skip[key]})
         elif key in EXTRA and EXTRA[key] not in out["extra"].values():
@@ -452,7 +461,7 @@ def import_outbound(con, path: str | Path, layout: str | None = None) -> dict:
     for (campaign, email, _), (_, row) in merged.items():
         people.setdefault((campaign, email), []).append(row)
     # Replies are counted, not read, and opens and clicks are not used: those columns are never stored.
-    unused = {i["column"] for i in cols["ignored"] if i["reason"] in (OPENS, CLICKS, *NOT_READ.values())}
+    unused = {i["column"] for i in cols["ignored"] if i["reason"] in (OPENS, CLICKS, REPLY_TEXT)}
     with ingest.all_or_nothing(con):
         changed = set()
         for (campaign, email, step), (raw, row) in merged.items():
