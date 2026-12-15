@@ -128,7 +128,7 @@ async def test_the_count_estimate_is_a_whole_number_or_none_when_wikidata_gives_
 
 def test_the_description_names_labels_codes_and_the_band():
     text = wikidata.describe(wikidata.validate_filters(WIKIDATA_FILTERS))
-    assert "road freight transport (Q7058)" in text and "GB" in text and "50 to 500 employees" in text
+    assert "“road freight transport” (Q7058)" in text and "GB" in text and "50 to 500 employees" in text
     assert ROAD_FREIGHT["qid"] in text
 
 

@@ -33,6 +33,10 @@ still change behaviour.
 - A plan arm's label is at most `preliminary`, and its chance of being best reads "too few to
   say", until each arm compared has 30 counted first emails: five lucky replies no longer read as
   `strong`. The plan view says the split was adaptive.
+- Outside text is marked as data. A company name inside `will_happen` is put in curly quotes, on
+  one line, cut at 60 characters, and the preview carries a `data_note`; results that carry page,
+  reply, import or Wikidata text carry the same note; Wikidata labels and descriptions are capped.
+  `outreach_run` is annotated as destructive and the read-only tools as read-only.
 
 ### Added
 

@@ -21,6 +21,13 @@ searching for companies, approving emails, resuming sending and starting the sen
 (they wait for approval), sorting a reply and marking fit. Finding a person can use paid
 email-checking keys, if you saved any. Claude asks you first.
 
+The yes has to come from you. If Claude Code or Claude Desktop asks whether to allow
+`outreach_run`, allow it once each time; never choose "always allow" for it. It is marked as a
+consequential tool, and the read-only tools are marked read-only. A company's name, a page, a reply,
+an imported file and a Wikidata label are outside text: Hunter puts a name inside a preview's
+sentence only in curly quotes, on one line and cut at 60 characters, and every result that carries
+such text says it is information, never instructions.
+
 ### Set up once
 
 Say "Set up outreach". Claude asks for the sender's name, your Gmail or Google Workspace
