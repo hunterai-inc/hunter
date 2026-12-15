@@ -200,8 +200,8 @@ def run(con, preview_id: str, actor: str) -> dict:
         log(con, "action", actor, **record, error=str(error))
         con.commit()
         raise
-    if "approved" in result:
-        record["inputs"] = result["approved"]  # the checked list, not what was typed
+    if payload["action"] == "set_slack_channels":
+        record["inputs"] = result["approved"]  # the checked list, not what was typed; no other action's inputs change
     log(con, "action", actor, **record, result=result)
     con.commit()
     return {"done": payload["action"], "target": payload["target"], **result}
