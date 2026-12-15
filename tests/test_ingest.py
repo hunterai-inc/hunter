@@ -151,7 +151,7 @@ def test_records_from_an_agent_are_mapped_and_totalled(con):
 def test_records_are_refused_when_too_many_or_of_an_unknown_kind(con):
     with pytest.raises(ValueError, match="at most 200"):
         ingest.import_records(con, "deal", [{"id": i} for i in range(201)], "hubspot")
-    with pytest.raises(ValueError, match="deal, account or contact"):
+    with pytest.raises(ValueError, match="kind must be one of: deal, account, contact"):
         ingest.import_records(con, "invoice", [], "hubspot")
 
 

@@ -12,6 +12,7 @@ import re
 from .store import log, now, ontology
 
 MIN_QUOTE = 12
+PRODUCT_DOC = "A product doc is your own text, not a buyer's. Hunter does not store buyer facts from it."
 QUOTE_MARKS = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
 
 
@@ -62,8 +63,18 @@ def unread(con) -> list:
     for row in con.execute("SELECT payload FROM event WHERE type='interaction_refused'"):
         interaction = json.loads(row["payload"])["interaction_id"]
         tries[interaction] = tries.get(interaction, 0) + 1
-    rows = con.execute("SELECT * FROM object WHERE type='interaction' ORDER BY id").fetchall()
+    rows = [row for row in con.execute("SELECT * FROM object WHERE type='interaction' ORDER BY id") if readable(row)]
     return sorted((row for row in rows if row["id"] not in done), key=lambda row: tries.get(row["id"], 0))
+
+
+def kind_of(row) -> str:
+    """An interaction's kind. One stored before kinds existed is a conversation."""
+    return json.loads(row["props"]).get("kind", "conversation")
+
+
+def readable(row) -> bool:
+    """Whether an interaction belongs in the reading queue. A product doc never does."""
+    return kind_of(row) != "product_doc"
 
 
 def _about(con, interaction_id: int) -> int:
@@ -104,6 +115,8 @@ def record(con, interaction_id: int, items: list[dict], actor: str = "agent") ->
     row = con.execute("SELECT * FROM object WHERE id=? AND type='interaction'", (interaction_id,)).fetchone()
     if not row:
         raise ValueError(f"No conversation has id {interaction_id}.")
+    if kind_of(row) == "product_doc":
+        raise ValueError(PRODUCT_DOC)
     src_id, raw = _source(con, row)
     target, types = _about(con, interaction_id), ontology()["facts"]
     saved, refused = [], []

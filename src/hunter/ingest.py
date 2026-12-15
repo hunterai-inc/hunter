@@ -11,7 +11,9 @@ import hashlib
 import json
 import re
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from pathlib import Path
 
 from .store import log, now
@@ -512,12 +514,7 @@ def import_conversations(con, folder: str | Path, source: str = "files") -> dict
             continue
         counts["files"] += 1
         text = path.read_text(encoding="utf-8-sig", errors="replace")
-        meta = {}
-        for line in text.splitlines()[:8]:
-            match = HEADER_LINE.match(line.strip())
-            if not match or match.group(1).lower() not in HEADER_KEYS:
-                break
-            meta[match.group(1).lower()] = match.group(2).strip()
+        meta = header_lines(text, HEADER_KEYS)
         added = add_interaction(con, source, f"{path.parent.name}/{path.name}", path.stem, text, meta)
         counts["new_or_changed"] += int(added["changed"])
         counts["linked_to_deal"] += int(added["deal"])
@@ -528,18 +525,175 @@ def import_conversations(con, folder: str | Path, source: str = "files") -> dict
     return counts
 
 
+def header_lines(text: str, keys: set[str]) -> dict:
+    """The optional `key: value` lines at the top of a file, up to the first line that is not one."""
+    meta = {}
+    for line in text.splitlines()[:8]:
+        match = HEADER_LINE.match(line.strip())
+        if not match or match.group(1).lower() not in keys:
+            break
+        meta[match.group(1).lower()] = match.group(2).strip()
+    return meta
+
+
+@contextmanager
+def all_or_nothing(con):
+    """A Slack, product doc or feedback import that fails part-way stores nothing from that call."""
+    try:
+        yield
+    except BaseException:
+        con.rollback()
+        raise
+    con.commit()
+
+
+# --- product docs ---------------------------------------------------------------------
+
+DOC_SUFFIXES = (".md", ".txt", ".html", ".htm")
+DOC_HEADER_KEYS = {"product", "title", "date"}
+MAX_DOC_BYTES = 2 * 1024 * 1024
+NAME_THE_PRODUCT = "Name the product these docs are about."
+NO_PDF = "Hunter does not read PDFs. Ask Claude to pass this file's text."
+NOT_A_DOC = "Hunter reads product docs in .md, .txt and .html only. Ask Claude to pass this file's text."
+TOO_BIG = "Over 2 MB. Ask Claude to pass the text that matters."
+DROP_TAGS = {"script", "style", "nav", "noscript", "template", "svg"}
+BLOCK_TAGS = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article", "main",
+              "header", "footer", "table", "ul", "ol", "pre", "blockquote", "dd", "dt"}
+
+
+class _HTMLText(HTMLParser):
+    """Plain text from HTML with the standard library. Script, style and navigation are dropped."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.title = ""
+        self._skip = 0
+        self._in_title = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in DROP_TAGS:
+            self._skip += 1
+        elif tag == "title":
+            self._in_title = True
+        elif tag in BLOCK_TAGS:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in DROP_TAGS:
+            self._skip = max(0, self._skip - 1)
+        elif tag == "title":
+            self._in_title = False
+        elif tag in BLOCK_TAGS:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+        elif not self._skip:
+            self.parts.append(data)
+
+
+def html_text(html: str) -> tuple[str, str]:
+    """(text, title) of an HTML page. The HTML itself is never stored."""
+    parser = _HTMLText()
+    parser.feed(html)
+    parser.close()
+    lines = (" ".join(line.split()) for line in "".join(parser.parts).splitlines())
+    return "\n".join(line for line in lines if line), " ".join(parser.title.split())
+
+
+def add_product_doc(con, source: str, source_id: str, title: str, text: str, product: str, date=None) -> bool:
+    """Store one product doc, linked to its product and to nothing else. Returns whether it is new or changed."""
+    product = " ".join(str(product).split())
+    payload = {"title": title, "product": product, "date": parse_date(date)}
+    interaction, src_id, changed = put_interaction(con, "product_doc", source, source_id, title, text, payload,
+                                                   {"date": parse_date(date)})
+    product_id = resolve_product(con, product, src_id)
+    con.execute("DELETE FROM link WHERE type='interaction_product' AND from_id=? AND to_id!=?", (interaction, product_id))
+    add_link(con, "interaction_product", interaction, product_id, src_id)
+    return changed
+
+
+def _files(path: Path) -> list[Path]:
+    """One file, or every file under a folder, hidden folders and files left out."""
+    if path.is_file():
+        return [path]
+    return sorted(p for p in path.rglob("*") if p.is_file() and not any(part.startswith(".") for part in p.relative_to(path).parts))
+
+
+def import_product_docs(con, path: str | Path, product: str | None = None, source: str = "product_docs") -> dict:
+    """Import the company's own docs (.md, .txt, .html) about a product.
+
+    A doc is the seller's own text: it links only to its product, never enters the reading queue, and no
+    fact is stored from it. A file's own `product:` line wins over the product named for the import.
+    """
+    docs, not_imported = [], []
+    for file in _files(Path(path).expanduser()):
+        suffix = file.suffix.lower()
+        if suffix not in DOC_SUFFIXES:
+            not_imported.append({"file": file.name, "reason": NO_PDF if suffix == ".pdf" else NOT_A_DOC})
+        elif file.stat().st_size > MAX_DOC_BYTES:
+            not_imported.append({"file": file.name, "reason": TOO_BIG})
+        else:
+            raw = file.read_text(encoding="utf-8-sig", errors="replace")
+            if suffix in (".html", ".htm"):
+                text, title = html_text(raw)
+                meta = {"title": title} if title else {}
+            else:
+                text, meta = raw, header_lines(raw, DOC_HEADER_KEYS)
+            docs.append((file, text, meta))
+    if any(not (meta.get("product") or (product or "").strip()) for _, _, meta in docs):
+        raise ValueError(NAME_THE_PRODUCT)
+    counts = {"files": len(docs), "new_or_changed": 0, "by_product": {}}
+    with all_or_nothing(con):
+        for file, text, meta in docs:
+            name = " ".join((meta.get("product") or product).split())
+            counts["new_or_changed"] += add_product_doc(
+                con, source, f"{file.parent.name}/{file.name}", meta.get("title") or file.stem, text, name, meta.get("date"))
+            counts["by_product"][name] = counts["by_product"].get(name, 0) + 1
+        log(con, "import", "hunter", source=source, kind="product_doc", files=counts["files"],
+            new_or_changed=counts["new_or_changed"], not_imported=len(not_imported))
+    return {**counts, "not_imported": not_imported}
+
+
+def import_product_doc_records(con, records: list[dict], source: str) -> dict:
+    """Product doc text Claude passes, such as a PDF it read: each record has id, title, text, product and maybe date."""
+    if any(not str(r.get("product") or "").strip() for r in records):
+        raise ValueError(NAME_THE_PRODUCT)
+    counts = {"rows": 0, "new_or_changed": 0, "skipped_no_identity": 0, "skipped_no_text": 0}
+    with all_or_nothing(con):
+        for record in records:
+            counts["rows"] += 1
+            ident, text = str(record.get("id") or "").strip(), str(record.get("text") or "")
+            if not ident:
+                counts["skipped_no_identity"] += 1
+            elif not text.strip():
+                counts["skipped_no_text"] += 1
+            else:
+                counts["new_or_changed"] += add_product_doc(
+                    con, source, ident, str(record.get("title") or ident), text, str(record["product"]), record.get("date"))
+        log(con, "import", "hunter", source=source, kind="product_doc", **counts)
+    return counts
+
+
 # --- folders and records from an agent ---------------------------------------------
 
 KIND_ORDER = {"account": 0, "deal": 1, "contact": 2}
 MAX_RECORDS = 200
 
 
-def import_path(con, path: str | Path, kind: str | None = None) -> dict:
-    """Import one CSV, or a folder of CSV exports and conversation files."""
+def import_path(con, path: str | Path, kind: str | None = None, product: str | None = None) -> dict:
+    """Import one CSV, or a folder of CSV exports and conversation files, or product docs (kind product_doc)."""
     refuse_in_demo(con)
     path = Path(path).expanduser()
     if not path.exists():
         raise ValueError(f"Nothing found at {path}.")
+    if kind == "product_doc":
+        docs = import_product_docs(con, path, product)
+        return {"imported": [], "not_imported": docs.pop("not_imported"), "conversations": None, "product_docs": docs}
+    if product:
+        raise ValueError("product goes with kind product_doc, for the company's own docs.")
     if path.is_file():
         if path.suffix.lower() != ".csv":
             raise ValueError("Give a .csv export, or a folder holding exports and conversation files.")
@@ -563,18 +717,25 @@ def import_path(con, path: str | Path, kind: str | None = None) -> dict:
     }
 
 
+RECORD_KINDS = ("deal", "account", "contact", "product_doc")
+
+
 def import_records(con, kind: str, records: list[dict], source: str = "agent") -> dict:
     """Import records an agent pulled from a connector. Field names are mapped as a CSV's columns are."""
-    if kind not in SYNONYMS:
-        raise ValueError("kind must be deal, account or contact.")
+    if kind not in RECORD_KINDS:
+        raise ValueError(f"kind must be one of: {', '.join(RECORD_KINDS)}.")
     if len(records) > MAX_RECORDS:
         raise ValueError(f"Send at most {MAX_RECORDS} records per call, and the rest in further calls.")
     refuse_in_demo(con)
     plain = lambda v: v if v is None or isinstance(v, str) else json.dumps(v, default=str) if isinstance(v, (list, dict)) else str(v)
     # HubSpot's API nests a record's fields under "properties".
     flat = [{**r, **r["properties"]} if isinstance(r.get("properties"), dict) else r for r in records]
-    rows = [map_row(kind, {str(key): plain(value) for key, value in record.items() if key != "properties"}) for record in flat]
-    counts = import_rows(con, kind, rows, source)
+    flat = [{str(key): plain(value) for key, value in record.items() if key != "properties"} for record in flat]
+    if kind == "product_doc":
+        counts, rows = import_product_doc_records(con, flat, source), []
+    else:
+        rows = [map_row(kind, record) for record in flat]
+        counts = import_rows(con, kind, rows, source)
     total = con.execute("SELECT COUNT(*) FROM source_record WHERE source=? AND kind=?", (source, kind)).fetchone()[0]
     result = {"kind": kind, "source": source, **counts, "total_from_this_source": total}
     if kind == "deal" and rows and not any(k in row for row in rows for k in ("stage", "is_closed", "is_closed_won", "outcome")):
