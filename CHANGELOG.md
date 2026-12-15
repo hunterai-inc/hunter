@@ -13,6 +13,12 @@ still change behaviour.
   login item record, even while the demo is active; it names that workspace. `outreach_status`
   reports on the sender's workspace, and every other outreach tool refuses while another
   workspace is active. Starting the demo says the sender keeps its own workspace.
+- A reply found in another tool's results stops Hunter's approved emails at send time, not only at
+  the approval preview: check 2 and the sender's imported-stops pass cancel them, unless the owner
+  named the address in `include` on the approval, which the approval now binds.
+- One matcher decides "stopped" for check 2, both previews, the export and the imported-stops pass.
+  Hunter's own opt-outs and bounces, a person who replied, and the owner's do-not-contact list are
+  matched in canonical form, as imported stops already were.
 
 ### Added
 

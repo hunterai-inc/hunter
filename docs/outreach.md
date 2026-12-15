@@ -177,6 +177,11 @@ approved by you. Before every send, all six checks must hold:
    accepted_offer or a later stage cancels the email. Any status Hunter does not know holds it. The address is judged from Hunter's latest record of finding that person.
    An address that opted out or bounced in another tool's results you imported, or that Hunter exported to another tool, cancels the email too.
    A stop is taken from any column of the import that shows it, the status or the bounce or unsubscribe column, so an empty cell never hides one.
+   Someone who replied in another tool's results cancels the email too, even when the import came after your yes,
+   unless you named their address in `include` on the approval you said yes to.
+   Every stop is matched by one function, in one form on both sides: lower case, the `+tag` dropped, `www.` and a
+   trailing dot taken off the domain. So an opt-out, bounce or reply from `ana@` also stops `ana+news@` under another
+   person, whether it came through your inbox, an import, an export or your own do-not-contact list.
 3. It is inside the recipient's working hours on a weekday, and under the day's limit and ramp.
 4. The company still fits, from a reading less than 30 days old, and Sellbird's own pre-send check passes. This is the send rule.
 5. The email carries the opt-out line and your postal address.

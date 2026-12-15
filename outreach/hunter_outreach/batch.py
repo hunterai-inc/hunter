@@ -43,7 +43,8 @@ def approvals(con) -> dict[str, dict]:
     ):
         p = json.loads(row["payload"])
         for item, mark in (p.get("result") or {}).get("approved", {}).items():
-            out[item] = {"fingerprint": mark, "from": p["inputs"]["from"], "preview_id": p["preview_id"]}
+            out[item] = {"fingerprint": mark, "from": p["inputs"]["from"], "preview_id": p["preview_id"],
+                         "include": p["inputs"].get("include") or []}
     return out
 
 
@@ -150,23 +151,19 @@ def _no_arms(con, rows: list[dict]) -> None:
 
 
 def left_out(con, rows: list[dict], include=()) -> tuple[list[dict], list[dict]]:
-    """(drafts kept, people left out with the reason). Left out: an address another tool's results stopped or that
-    Hunter exported, which no one can override; and someone who replied in another tool's results, unless the
+    """(drafts kept, people left out with the reason). Left out: an address any stop covers (sendcheck.stop_reason,
+    the one matcher), which no one can override; and someone who replied in another tool's results, unless the
     owner named their address in include."""
     from . import sendcheck
 
-    named = {sendcheck.canonical(e) for e in include or ()}  # replies and names are compared in canonical form
-    replied = {sendcheck.canonical(h["email"]): h for h in platforms.history(con) if h["replied"]}
     read = sendcheck.stops(con)
     keep, left = [], {}
     for r in rows:
         email = str(r["to_email"]).strip().lower()
         why = sendcheck.stop_reason(con, email, read)
-        plain = sendcheck.canonical(email)
-        if not why and plain in replied and plain not in named:
-            h = replied[plain]
-            why = (f"They replied in {platforms.TOOL_NAMES[h['source']]}'s results ({h['campaign']}). Name them in "
-                   "include to approve these emails anyway")
+        h = None if why else sendcheck.replied_elsewhere(read, email, include)
+        if h:
+            why = sendcheck.replied_reason(h) + ". Name them in include to approve these emails anyway"
         if why:
             left.setdefault(email, why)
         else:
@@ -184,6 +181,12 @@ def preview(con, item_ids=None, include=()) -> dict:
     if left and not rows:
         raise ValueError("There are no drafts to approve. Left out:\n- " + "\n- ".join(f"{x['to']}: {x['reason']}" for x in left))
     inputs = {"items": [{"id": r["id"], "fingerprint": fingerprint(r)} for r in rows], "from": s["address"]}
+    from . import sendcheck
+
+    named = {sendcheck.canonical(e) for e in include or ()}
+    overridden = sorted(named & {sendcheck.canonical(r["to_email"]) for r in rows})
+    if overridden:  # bound to the preview: the sender lets an imported reply pass only for these addresses
+        inputs["include"] = overridden
     v = plan.current(con)
     if v and rows:
         _plan_inputs(con, v, rows, inputs)

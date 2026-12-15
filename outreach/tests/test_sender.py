@@ -3,7 +3,7 @@ import sqlite3
 from datetime import datetime, timedelta
 
 import pytest
-from conftest import NOW, StandInGmail, inbound, no_sleep, second_sendable, sendable
+from conftest import NOW, StandInGmail, inbound, item, no_sleep, second_sendable, sendable
 
 from hunter import actions, checks
 from hunter_outreach import keychain, sb, sender
@@ -510,3 +510,83 @@ async def test_imported_stops_run_before_any_send_in_every_cycle(con, monkeypatc
     monkeypatch.setattr(sender, "send_due", send_due)
     out = await sender.cycle(gmail=StandInGmail(), now=NOW, sleep=no_sleep)
     assert calls == ["stops", "send"] and "error" not in out
+
+
+# --- one matcher for every stop (audit I4), imported replies reach the sender (audit I2) ----------------
+
+
+async def test_an_opt_out_read_from_hunters_inbox_stops_the_same_mailbox_under_a_plus_tag(con):
+    await sendable(con)
+    _, harbor = await second_sendable(con, email="ana+harbor@lakeview.example")
+    st = await sb.state()
+    await st.add_suppression("address", "ana@lakeview.example", "opted_out", "reply")  # as reply() leaves an opt-out
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert gmail.sent == []
+    assert {r["status"] for r in sb.rows(f"SELECT status FROM outbox WHERE id IN ({','.join('?' * 3)})",
+                                         tuple(harbor))} == {"cancelled"}
+
+
+async def test_a_reply_to_hunter_stops_the_same_mailbox_under_another_person_row(con):
+    _, lakeview = await sendable(con)
+    _, harbor = await second_sendable(con, email="Ana+Harbor@lakeview.example")
+    st = await sb.state()
+    await st.update_prospect_status(item(lakeview[0])["prospect_id"], "replied")
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert gmail.sent == []
+    assert "replied" in item(harbor[0])["error"]
+
+
+async def test_a_reply_imported_after_approval_cancels_the_approved_emails_at_send_time(con, tmp_path):
+    from hunter import platforms
+
+    await sendable(con)
+    path = tmp_path / "instantly-results.csv"
+    path.write_text("email,campaign,status,sent_date\nana@lakeview.example,Spring,not interested,2026-10-01\n")
+    platforms.import_outbound(con, path, "generic")
+    gmail = StandInGmail()
+    out = await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert gmail.sent == [] and out["sent"] == 0
+    assert statuses() == {1: "cancelled", 2: "cancelled", 3: "cancelled"}
+    assert {r["error"] for r in sb.rows("SELECT error FROM outbox")} == {
+        "They replied in another tool's results (Spring)"}
+
+
+async def test_check_2_cancels_on_an_imported_reply_even_when_the_import_pass_did_not_run(con, tmp_path, monkeypatch):
+    from hunter import platforms
+
+    await sendable(con)
+    path = tmp_path / "results.csv"
+    path.write_text("email,campaign,status,sent_date\nana+x@lakeview.example,Spring,replied,2026-10-01\n")
+    platforms.import_outbound(con, path, "generic")
+
+    async def skipped(con, st):
+        return {"suppressed": 0, "cancelled": 0}
+
+    monkeypatch.setattr(sender, "imported_stops", skipped)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert gmail.sent == [] and statuses()[1] == "cancelled"
+
+
+async def test_an_imported_reply_the_owner_named_in_include_does_not_stop_the_approved_emails(con, tmp_path):
+    from conftest import approve, drafted, save_settings, connect, domain_checked
+    from hunter import platforms
+
+    save_settings(con)
+    connect()
+    domain_checked(con)
+    _, ids = await drafted(con)
+    path = tmp_path / "results.csv"
+    path.write_text("email,campaign,status,sent_date\nana@lakeview.example,Spring,interested,2026-10-01\n")
+    platforms.import_outbound(con, path, "generic")
+    from hunter import actions
+    from hunter_outreach import batch
+
+    shown = batch.preview(con, ids, include=["Ana@lakeview.example"])
+    done = actions.run(con, shown["preview_id"], "test")
+    await batch.after_run(con, done)
+    gmail = StandInGmail()
+    out = await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    assert out["sent"] == 1 and gmail.sent[0]["to"] == "ana@lakeview.example"

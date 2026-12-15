@@ -218,15 +218,20 @@ async def bounce(con, st, item: dict) -> None:
 
 async def imported_stops(con, st) -> dict:
     """Stops found in other tools' exports. Each opt-out or bounce goes on the outreach records' do-not-contact list
-    (Sellbird's suppression list, which check 2 reads), and Hunter's approved emails to that address, or to an
-    address it exported, are cancelled, each only while it is still approved."""
+    (Sellbird's suppression list, which check 2 reads), and Hunter's approved emails to an address any stop covers,
+    or that replied in another tool's results without the owner naming it on the approval, are cancelled, each only
+    while it is still approved."""
     added = cancelled = 0
     read = sendcheck.stops(con)  # the log is read once in the cycle, for every address and every approved email
     for address, entry in read["imported"].items():
         if "@" in address:
             added += await st.add_suppression("address", address, entry["reason"], f"import:{entry['source']}")
+    approvals = batch.approvals(con)
     for row in sb.rows("SELECT id, to_email FROM outbox WHERE status='approved' AND campaign_id LIKE 'hunter:%'"):
         reason = sendcheck.stop_reason(con, row["to_email"], read)
+        if not reason:  # a reply in another tool's results, imported after the yes, unless the approval named it
+            h = sendcheck.replied_elsewhere(read, row["to_email"], (approvals.get(row["id"]) or {}).get("include"))
+            reason = sendcheck.replied_reason(h) if h else ""
         if reason and await sb.cancel_approved(st, row["id"], reason):
             actions.record_decision(con, "cancel_email", f"outbox:{row['id']}", reason=reason)
             cancelled += 1

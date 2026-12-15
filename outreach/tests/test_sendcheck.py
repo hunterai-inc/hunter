@@ -262,10 +262,17 @@ async def test_check_2_cancels_an_email_to_an_address_that_bounced_in_another_to
         "cancel", "The address bounced in another tool's results")
 
 
-async def test_another_tool_s_send_or_reply_alone_does_not_cancel_hunter_s_email(con, tmp_path):
+async def test_another_tool_s_send_alone_does_not_cancel_hunter_s_email(con, tmp_path):
+    _, ids = await sendable(con)
+    import_results(con, tmp_path, "sent")
+    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == ("send", "")
+
+
+async def test_a_reply_in_another_tool_imported_after_approval_cancels_hunter_s_email(con, tmp_path):
     _, ids = await sendable(con)
     import_results(con, tmp_path, "interested")
-    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == ("send", "")
+    assert await sendcheck.check_all(await ctx_for(con), item(ids[0])) == (
+        "cancel", "They replied in another tool's results (Spring)")
 
 
 def address_as(item_id, address):

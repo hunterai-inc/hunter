@@ -100,8 +100,8 @@ def _why_not(con, s: dict, lead: dict, person: dict, stops: dict, include: set[s
         return "the address no longer matches the person's"
     if person["id"] in stops["emailed"]:
         return "Hunter already emailed this person"
-    replied = stops["replied"].get(sendcheck.canonical(email))
-    if replied and sendcheck.canonical(email) not in include:
+    replied = sendcheck.replied_elsewhere(stops["read"], email, include)
+    if replied:
         return (f"they replied in {platforms.TOOL_NAMES[replied['source']]}'s results ({replied['campaign']}); name them "
                 "in include to export them anyway")
     if any(s["opt_out_line"] not in e["body"] or s["postal_address"] not in e["body"] for e in lead["emails"]):
@@ -130,8 +130,7 @@ def select(con, v: dict, include=()) -> tuple[list[dict], list[dict]]:
         "c.domain FROM prospects p LEFT JOIN companies c ON c.id=p.company_id")}
     stops = {"suppressed": [r["value"] for r in sb.rows("SELECT value FROM suppressions")],
              "emailed": {r["prospect_id"] for r in rows if r["status"] in ("approved", "sending", "sent", "failed")},
-             "replied": {sendcheck.canonical(h["email"]): h for h in platforms.history(con) if h["replied"]},
-             "read": sendcheck.stops(con)}  # imported and exported stops, read once for every lead
+             "read": sendcheck.stops(con)}  # every stop, the one matcher's reading, read once for every lead
     named = {sendcheck.canonical(e) for e in include or ()}  # replies and names are compared in canonical form
     leads, left = [], []
     for campaign, items in sorted(waiting.items()):
