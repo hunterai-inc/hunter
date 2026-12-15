@@ -18,10 +18,11 @@ from datetime import datetime, timedelta, timezone
 from hunter import actions, checks, store
 from hunter.store import log
 
-from . import batch, find, sb, sendcheck, settings, setup
+from . import batch, find, plan, sb, sendcheck, settings, setup
 
 PAUSED = "sending_paused"   # Sellbird's own kill-switch setting
 ERRORS = "gmail_errors"
+GUARD_ERRORS = "gtm_guard_errors"
 MAX_PER_CYCLE = 8
 GAP_SECONDS = (4.0, 15.0)
 ERRORS_TO_PAUSE = 3
@@ -101,6 +102,8 @@ async def cycle(*, gmail=None, now: datetime | None = None, clock=None, sleep=as
         try:
             # The inbox is read even while paused: an opt-out must not be missed, and Gmail only looks back 7 days.
             inbox = await read_inbox(con, st, gmail, s, clock())
+            if not await _guarded(con, st, now):  # the plan's guardrails could not run: nothing is sent
+                return {"inbox": inbox, "sent": 0, "guard": "error"}
             paused = await st.get_setting(PAUSED)
             if paused:
                 return {"inbox": inbox, "paused": paused}
@@ -113,6 +116,23 @@ async def cycle(*, gmail=None, now: datetime | None = None, clock=None, sleep=as
             con.commit()
             return {"error": type(error).__name__}
         return {"inbox": inbox, **sent}
+
+
+async def _guarded(con, st, now: datetime) -> bool:
+    """Run the plan's guardrails. False when they failed; three failures in a row pause sending."""
+    try:
+        await plan.guard(con, st, now)
+    except Exception as error:
+        con.rollback()
+        count = int(await st.increment_setting(GUARD_ERRORS))
+        log(con, "gtm_guard_error", "hunter", error=f"{type(error).__name__}: {error}", count=count)
+        con.commit()
+        if count >= ERRORS_TO_PAUSE and not await st.get_setting(PAUSED):
+            await pause(con, st, f"The plan's guardrails failed {count} times in a row ({type(error).__name__}). "
+                                 "Sending paused itself.")
+        return False
+    await st.set_setting(GUARD_ERRORS, "0")
+    return True
 
 
 HUNTER_ROWS = "campaign_id LIKE 'hunter:%' AND status IN ('sent', 'sending', 'failed')"  # a failed one may have gone out

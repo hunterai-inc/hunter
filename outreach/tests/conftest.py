@@ -584,12 +584,14 @@ async def first_sent(con, arm, person, sent_at, waiting=False):
                                     body="Hello", send_at=sent_at, status="sent", campaign_id=f"hunter:{person}:1",
                                     step=1)
     await st.update_outbox_item(item, sent_at=sent_at)
-    if waiting:
-        await st.add_outbox_item(prospect_id=person, to_email=f"{person}@people.example", subject="Again",
-                                 body="Again", send_at=sent_at, status="approved", campaign_id=f"hunter:{person}:1",
-                                 step=2)
     log(con, "outreach_draft", "agent", target=f"outbox:{item}", account=0, prospect=person, step=1, arm=arm,
         plan_version="1.1", angle="", sources=[])
+    if waiting:  # its follow-up, approved and not sent yet
+        follow = await st.add_outbox_item(prospect_id=person, to_email=f"{person}@people.example", subject="Again",
+                                          body="Again", send_at=sent_at, status="approved",
+                                          campaign_id=f"hunter:{person}:1", step=2, approved_by="you")
+        log(con, "outreach_draft", "agent", target=f"outbox:{follow}", account=0, prospect=person, step=2, arm=arm,
+            plan_version="1.1", angle="", sources=[])
     log(con, "outreach_sent", "hunter", target=f"outbox:{item}", step=1, prospect=person)
     con.commit()
     return item
@@ -621,3 +623,18 @@ def batch_approved(con, allocation):
     log(con, "action", "chat", action="approve_emails", target="outreach:batch",
         inputs={"items": [], "from": "sam@owner.example", "allocation": allocation}, preview_id="1-x", result={})
     con.commit()
+
+
+async def approved_on(con, arm, person, step=1):
+    """An approved, unsent email drafted on an arm."""
+    from hunter.store import log
+    from hunter_outreach import sb
+
+    st = await sb.state()
+    item = await st.add_outbox_item(prospect_id=person, to_email=f"{person}@people.example", subject="Hello",
+                                    body="Hello", send_at="2026-11-02T15:00:00", status="approved",
+                                    campaign_id=f"hunter:{person}:1", step=step, approved_by="you")
+    log(con, "outreach_draft", "agent", target=f"outbox:{item}", account=0, prospect=person, step=step, arm=arm,
+        plan_version="1.1", angle="", sources=[])
+    con.commit()
+    return item

@@ -521,6 +521,48 @@ def assign(con, account_id: int, *, now: datetime | None = None) -> dict | None:
     return _arm_view(v, live_arms[chosen], allocation["allocation"])
 
 
+async def guard(con, st=None, now: datetime | None = None) -> dict:
+    """The guardrails. An arm that broke one is paused; approved emails on any arm not live are cancelled.
+
+    Runs in every sender cycle after the inbox is read and before any send, and after a plan is saved or
+    retired. With no plan approved, every approved email drafted on an arm is cancelled. Emails drafted
+    without a plan are left alone.
+    """
+    st = st or await sb.state()
+    v = current(con)
+    keep, paused = set(), []
+    if v:
+        got = counts(con, v, now)
+        for arm in live(con, v):
+            c = got[arm["id"]]
+            rule = allocate.guardrail(c["sent"], c["opted_out"], c["bounced"])
+            if rule:
+                paused.append((arm, rule, c))
+            else:
+                keep.add(arm["id"])
+    drafted = drafted_arms(con)
+    waiting = [r for r in sb.rows("SELECT id FROM outbox WHERE status='approved' AND campaign_id LIKE 'hunter:%'")
+               if f"outbox:{r['id']}" in drafted and drafted[f"outbox:{r['id']}"]["arm"] not in keep]
+    stopping = {arm["id"] for arm, _, _ in paused}
+    for arm, rule, c in paused:  # logged before the cancels, so a failure part way still leaves the arm paused
+        log(con, "gtm_arm_paused", "hunter", plan=v["plan"], version=v["version"], arm=arm["id"], rule=rule,
+            sent=c["sent"], opted_out=c["opted_out"], bounced=c["bounced"],
+            cancelled=sum(drafted[f"outbox:{r['id']}"]["arm"] == arm["id"] for r in waiting))
+    con.commit()
+    for row in waiting:
+        arm = drafted[f"outbox:{row['id']}"]["arm"]
+        reason = ("Its arm was paused by a guardrail" if arm in stopping or (v and arm in pauses(con, v))
+                  else "Its arm is no longer live in the plan")
+        await st.update_outbox_item(row["id"], status="cancelled", error=reason)
+        actions.record_decision(con, "cancel_email", f"outbox:{row['id']}", reason=reason)
+    return {"paused": [{"arm": arm["id"], "rule": rule} for arm, rule, _ in paused], "cancelled": len(waiting)}
+
+
+async def after_change(con, done: dict) -> dict:
+    """After a plan is saved or retired: cancel at once the approved emails on arms that are no longer live."""
+    return await guard(con)
+
+
 def _kept_counts(con, version: dict, parent: dict | None) -> dict[str, dict]:
     if not parent:
         return {}
@@ -667,3 +709,6 @@ def _retire_apply(con, target_id, inputs, actor):
 
 
 ACTIONS = {"save_plan": (_describe, _apply), "retire_plan": (_retire_describe, _retire_apply)}
+
+
+HOOKS = {"save_plan": after_change, "retire_plan": after_change}
