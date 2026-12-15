@@ -722,7 +722,7 @@ def test_an_imported_deal_carries_its_source_into_estimated_chances_and_no_outre
     platforms.import_outbound(con, FIXTURES / "instantly.csv")
     units, _ = predict.deal_units(con, predict.today())
     sources = {f.value for u in units for f in u.features if f.name == "source"}
-    assert sources == {"inbound", "instantly"}
+    assert sources == {"inbound", "instantly (sequences)"}
     excluded, _ = predict.guard(units)
     assert {"interested", "unsubscribed", "steps_sent"} <= {e["dimension"] for e in excluded}
 
@@ -895,3 +895,15 @@ def test_an_inbound_lead_keeps_an_existing_contact_s_name_and_names_one_known_on
     platforms.import_inbound(con, path)
     names = dict(con.execute("SELECT key, name FROM object WHERE type='contact'").fetchall())
     assert names == {"ben@northwind.example": "Benjamin B", "cy@sage.example": "Cy Sage"}
+
+
+def test_estimated_chances_label_each_source_as_patterns_do_and_never_use_the_first_send_date(con):
+    from hunter import analyze, ingest, predict
+
+    platforms.import_inbound(con, FIXTURES / "inbound.csv")
+    platforms.import_outbound(con, FIXTURES / "instantly.csv")
+    ingest.import_rows(con, "deal", [{"_id": "c1", "name": "CRM deal", "stage": "Closed Won"}], "inbound")
+    units, _ = predict.deal_units(con, predict.today())
+    sources = {f.value for u in units for f in u.features if f.name == "source"}
+    assert sources == {d["source"] for d in analyze.deals(con)} == {"inbound", "inbound (CRM)", "instantly (sequences)"}
+    assert not any(f.name == "first_sent" for u in units for f in u.features)

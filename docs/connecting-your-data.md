@@ -447,8 +447,9 @@ the same way when approvals and exports leave out people who replied. See [Priva
 Imported history shows apart: reports and patterns say how many deals each source gave, and
 `hunter_find_patterns` and `hunter_win_loss` take a `source` filter. Drafts, plan proposals (the find
 options and a plan's basis), check ideas and the brief written into Sellbird learn only from the
-CRM's and Hunter's own deals, never from imported outbound or inbound ones. Prediction keeps imported
-outreach fields out as leakage, and the GTM loop counts only Hunter's own sends.
+CRM's and Hunter's own deals, never from imported outbound or inbound ones. Prediction names each
+source as patterns do, never uses the date of the first send, and keeps imported outreach fields
+out as leakage. The GTM loop counts only Hunter's own sends.
 
 Importing the same file again, or the same rows under another file name, changes nothing. A row
 that changed, such as a reply since the last export, updates its deal. A file without a campaign

@@ -45,7 +45,8 @@ of a result with no estimate says how many were left out and why.
 
 - **For deals:** each deal and account field the guard below lets through, such as lead source,
   industry and country; amount and company-size bands; other numbers cut into four bands; the
-  system the deal came from; whether each fact type was present in the conversations read so
+  system the deal came from, named as patterns name it (another tool's sequences as
+  `<tool> (sequences)`, inbound leads as `inbound`); whether each fact type was present in the conversations read so
   far; and, for the model only, days open and conversations in the last 30 days. Only whether a
   fact type is present is used, not its value.
 - **For people emailed:** the company's industry and size band, the angle of the first email, how

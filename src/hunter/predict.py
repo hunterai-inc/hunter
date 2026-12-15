@@ -337,7 +337,8 @@ def model_interval(fit: Fit, row: Row) -> tuple[float, float, float]:
 
 KINDS = ("deal", "prospect")
 WORDS = {"deal": ("won", "lost"), "prospect": ("interested", "not interested")}
-STRUCTURAL = {"name", "outcome", "amount", "close_date", "create_date"}  # used to build the unit itself
+# used to build the unit itself, or a date that is never a feature: an imported send's first date
+STRUCTURAL = {"name", "outcome", "amount", "close_date", "create_date", "first_sent"}
 OUTCOME_NAMES = {"outcome", "stage", "close_date", "replied", "meeting", "is_closed", "is_closed_won",
                  "interested", "bounced", "unsubscribed", "reply_step", "steps_sent"}  # an imported outreach result
 # values a CRM sets on an account when a deal is won or lost, such as HubSpot's lifecycle stage or Salesforce's Type
@@ -482,7 +483,8 @@ def deal_units(con, as_of: str) -> tuple[list[Unit], dict]:
             else:
                 info["left_out_no_close_date"] += 1
                 continue  # no telling whether it was decided by then
-        features = [Feature("source", d["key"].split(":", 1)[0], None, "record_snapshot")]
+        # the source as patterns count it: another tool's sequences, inbound leads and a CRM named inbound kept apart
+        features = [Feature("source", analyze._label(d["key"].split(":", 1)[0], props.get("origin")), None, "record_snapshot")]
         for k, v in props.items():
             if k in STRUCTURAL or v in (None, ""):
                 continue
