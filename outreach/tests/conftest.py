@@ -428,3 +428,68 @@ async def owner_material(con):
                                     http=Web({"fernhill.example": OWNER_SITE}).client(), sleep=no_sleep)
     kinds = {s["kind"]: s["source_id"] for s in out["sources"]}
     return {"page": kinds["owner_page"], "description": kinds["owner_description"]}
+
+
+class WikidataStandIn:
+    """Wikidata's SPARQL endpoint, answered from memory through httpx.MockTransport. No network.
+
+    `items` are {qid, label, websites, employees}. `refusals` is a list of (status, Retry-After) answered
+    first, one per request; from request number `refuse_from` on, every answer is a 503 asking for 600
+    seconds. `delay` makes every answer that slow; `huge` sends an answer over 5 MB.
+    """
+
+    def __init__(self, items=(), labels=(), count=140, refusals=(), delay=0.0, huge=False, refuse_from=None):
+        self.items, self.labels, self.count = list(items), list(labels), count
+        self.refusals, self.delay, self.huge, self.refuse_from = list(refusals), delay, huge, refuse_from
+        self.queries, self.agents, self.in_flight, self.most_in_flight = [], set(), 0, 0
+
+    async def __call__(self, request: httpx.Request) -> httpx.Response:
+        query = request.url.params.get("query", "")
+        self.queries.append(query)
+        self.agents.add(request.headers.get("user-agent", ""))
+        self.in_flight += 1
+        self.most_in_flight = max(self.most_in_flight, self.in_flight)
+        try:
+            if self.delay:
+                await asyncio.sleep(self.delay)
+            if self.refuse_from is not None and len(self.queries) > self.refuse_from:
+                return httpx.Response(503, headers={"retry-after": "600"})
+            if self.refusals:
+                status, wait = self.refusals.pop(0)
+                return httpx.Response(status, headers={"retry-after": str(wait)} if wait is not None else {})
+            if self.huge:
+                return httpx.Response(200, content=b" " * 5_000_001)
+            return httpx.Response(200, json={"results": {"bindings": self._answer(query)}})
+        finally:
+            self.in_flight -= 1
+
+    def _answer(self, query):
+        uri = lambda qid: {"type": "uri", "value": f"http://www.wikidata.org/entity/{qid}"}
+        text = lambda value: {"type": "literal", "value": str(value)}
+        if "EntitySearch" in query:
+            return [{"item": uri(q), "itemLabel": text(label), "itemDescription": text(about)}
+                    for q, label, about in self.labels]
+        if "COUNT(" in query:
+            return [{"count": text(self.count)}]
+        rows = []
+        for item in sorted(self.items, key=lambda i: f"http://www.wikidata.org/entity/{i['qid']}"):
+            for site in item["websites"]:
+                row = {"item": uri(item["qid"]), "itemLabel": text(item["label"]), "website": text(site)}
+                if item.get("employees") is not None:
+                    row["employees"] = text(item["employees"])
+                rows.append(row)
+        offset = int(re.search(r"OFFSET (\d+)", query).group(1))
+        return rows[offset:offset + 100]
+
+    def client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(self), timeout=60.0)
+
+
+ROAD_FREIGHT = {"qid": "Q7058", "label": "road freight transport"}
+WIKIDATA_FILTERS = {"industries": [ROAD_FREIGHT], "countries": ["GB"], "employees": {"min": 50, "max": 500}}
+
+
+def haulier(n, employees=120, websites=None):
+    """An invented Wikidata company with a website of its own on an .example domain."""
+    return {"qid": f"Q{9000 + n}", "label": f"Haulier {n} Ltd", "employees": employees,
+            "websites": websites or [f"https://www.haulier{n}.example/"]}
