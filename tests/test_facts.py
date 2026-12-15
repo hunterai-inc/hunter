@@ -132,3 +132,46 @@ def test_a_conversation_whose_facts_were_all_refused_goes_to_the_back(world):
 
 def test_a_quote_padded_with_spaces_is_still_too_short():
     assert facts.quote_problem("ab" + " " * 40, "ab cd") is not None
+
+
+SIGNAL = "We need this live before our peak season starts in March."
+REQUEST = "Could the planner send each driver a text when the route changes?"
+STRATEGY = "Rep: I can run a two-week pilot on your busiest depot first."
+
+
+@pytest.fixture
+def said(world, tmp_path):
+    """A second call on the Acme deal with a buying signal, a feature request and a seller's move."""
+    from hunter import ingest
+
+    (tmp_path / "calls" / "c.md").write_text(f"deal: Acme expansion\n\nBuyer: {SIGNAL}\nBuyer: {REQUEST}\n{STRATEGY}\nBuyer: Yes, that works.\n")
+    ingest.import_conversations(world, tmp_path / "calls")
+    return world
+
+
+def test_the_ontology_has_nine_fact_types_and_four_interaction_kinds():
+    from hunter import store
+
+    onto = store.ontology()
+    assert list(onto["facts"]) == ["objection", "buying_reason", "pain", "competitor", "decision_criterion", "buyer_role",
+                                   "buying_signal", "feature_request", "strategy"]
+    assert set(onto["interaction_kinds"]) == {"conversation", "slack_thread", "feedback", "product_doc"}
+    assert "product" in onto["objects"]
+    assert {"deal_product", "interaction_product", "interaction_contact"} <= set(onto["links"])
+
+
+@pytest.mark.parametrize("kind, quote", [("buying_signal", SIGNAL), ("feature_request", REQUEST), ("strategy", STRATEGY)])
+def test_each_new_fact_type_is_stored_with_a_true_quote_and_refused_with_a_changed_one(said, kind, quote):
+    call = interaction(said, "c.md")
+    changed = quote.rstrip(".") + " right away."
+    result = facts.record(said, call, [{"type": kind, "value": "some value", "quote": quote},
+                                       {"type": kind, "value": "other value", "quote": changed}])
+    assert result["saved"] == [{"type": kind, "value": "some value"}]
+    assert [r["reason"] for r in result["refused"]] == ["The quote does not appear word for word in the conversation."]
+
+
+def test_a_conversation_is_stored_with_the_kind_conversation(world):
+    import json
+
+    props = json.loads(world.execute("SELECT props FROM object WHERE id=?", (interaction(world, "a.md"),)).fetchone()["props"])
+    assert props["kind"] == "conversation" and props["type"] == "call"

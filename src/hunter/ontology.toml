@@ -15,8 +15,12 @@ description = "One sales opportunity. Its outcome is won, lost or open."
 key = "the CRM's record id"
 
 [objects.interaction]
-description = "A call, meeting, email or note. Its text is the evidence that facts quote."
-key = "source file or record id"
+description = "A call, meeting, email, note, Slack thread, product doc or piece of customer feedback. Its text is what facts quote."
+key = "source and record id"
+
+[objects.product]
+description = "Something the company sells."
+key = "normalised name"
 
 [links]
 deal_account = { from = "deal", to = "account", description = "The deal is with this account." }
@@ -24,6 +28,9 @@ contact_account = { from = "contact", to = "account", description = "The person 
 deal_contact = { from = "deal", to = "contact", description = "The person took part in this deal." }
 interaction_deal = { from = "interaction", to = "deal", description = "The conversation was about this deal." }
 interaction_account = { from = "interaction", to = "account", description = "The conversation was with this account." }
+deal_product = { from = "deal", to = "product", description = "The deal is for this product." }
+interaction_product = { from = "interaction", to = "product", description = "The text is about this product." }
+interaction_contact = { from = "interaction", to = "contact", description = "This person wrote or took part in it." }
 
 # Facts are claims read out of an interaction. Each one must carry a word-for-word
 # quote from its source, which Hunter checks before it stores the fact.
@@ -34,6 +41,17 @@ pain = "A problem the buyer described having today."
 competitor = "Another vendor or alternative the buyer named."
 decision_criterion = "Something the buyer said the decision depends on."
 buyer_role = "The job of the person who drove or blocked the decision."
+buying_signal = "Something the buyer said that shows intent or timing."
+feature_request = "Something the buyer asked the product to do."
+strategy = "What the seller did that the buyer responded to."
+
+# What each kind of interaction is. Set by the importer, never by a file's own header.
+# Description only: which kinds count as buyer evidence is fixed in analyze.BUYER_EVIDENCE.
+[interaction_kinds]
+conversation = "A call, meeting, email or note, from a file, a connector or Sellbird. Buyer evidence."
+slack_thread = "A Slack thread, or one day of a channel's messages outside threads. Buyer evidence."
+feedback = "A support ticket, NPS or survey answer, or review. Buyer evidence, after the sale."
+product_doc = "The company's own text about what it sells. Never buyer evidence."
 
 # How a fact came to be known. Hunter never shows one kind as another.
 [statuses]

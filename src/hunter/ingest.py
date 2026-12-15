@@ -435,22 +435,36 @@ HEADER_LINE = re.compile(r"^([A-Za-z_]+):\s*(.+)$")
 HEADER_KEYS = {"deal", "account", "date", "type", "title"}
 
 
+# The source record kind each interaction kind is stored under. Conversations keep their old kind.
+RECORD_KIND = {"conversation": "interaction", "slack_thread": "slack_thread", "product_doc": "product_doc", "feedback": "feedback"}
+
+
+def put_interaction(con, kind: str, source: str, source_id: str, title: str, text: str, payload: dict, props: dict) -> tuple[int, int, bool]:
+    """Store one interaction's text and its object. Returns (interaction, source record, whether it is new or changed).
+
+    The kind is set here, by the importer, never by a file's own header. A conversation keeps its old key;
+    every other kind's key starts with its kind, so a source name used for two kinds never joins them.
+    """
+    src_id, changed = put_source(con, source, RECORD_KIND[kind], source_id, payload, text=text, source_ts=props.get("date"))
+    key = f"{source}:{source_id}" if kind == "conversation" else f"{kind}:{source}:{source_id}"
+    existing = con.execute("SELECT id FROM object WHERE type='interaction' AND key=?", (key,)).fetchone()
+    if changed or not existing:
+        interaction = upsert_object(con, "interaction", key, title, {**props, "kind": kind, "file": source_id}, src_id)
+        if existing:  # its text changed, so it is unread again
+            log(con, "interaction_changed", "hunter", interaction_id=interaction)
+    else:
+        interaction = existing["id"]
+    return interaction, src_id, changed
+
+
 def add_interaction(con, source: str, source_id: str, name: str, text: str, meta: dict) -> dict:
     """Store one conversation and link it to its deal or account.
 
     meta may name a deal (its name or record id), an account (its domain), a date, a type and a title.
     Linking is tried on every import, so a conversation imported before its deal links once the deal exists.
     """
-    src_id, changed = put_source(con, source, "interaction", source_id, meta, text=text, source_ts=parse_date(meta.get("date")))
-    key = f"{source}:{source_id}"
-    existing = con.execute("SELECT id FROM object WHERE type='interaction' AND key=?", (key,)).fetchone()
-    if changed or not existing:
-        props = {"type": meta.get("type", "conversation"), "date": parse_date(meta.get("date")), "file": source_id}
-        interaction = upsert_object(con, "interaction", key, meta.get("title") or name, props, src_id)
-        if existing:  # its text changed, so it is unread again
-            log(con, "interaction_changed", "hunter", interaction_id=interaction)
-    else:
-        interaction = existing["id"]
+    props = {"type": meta.get("type", "conversation"), "date": parse_date(meta.get("date"))}
+    interaction, src_id, changed = put_interaction(con, "conversation", source, source_id, meta.get("title") or name, text, meta, props)
     deal, ambiguous = find_deal(con, source, str(meta["deal"])) if meta.get("deal") else (None, False)
     if deal:
         con.execute("DELETE FROM link WHERE type='interaction_deal' AND from_id=? AND to_id!=?", (interaction, deal))
