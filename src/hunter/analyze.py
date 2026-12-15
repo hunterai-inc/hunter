@@ -67,6 +67,9 @@ def deals(con, goal: str = "won") -> list[dict]:
     read = read_ids(con)
     account_of = {r["from_id"]: r["to_id"] for r in con.execute("SELECT from_id, to_id FROM link WHERE type='deal_account'")}
     accounts = {r["id"]: json.loads(r["props"]) for r in con.execute("SELECT id, props FROM object WHERE type='account'")}
+    products: dict[int, set] = {}
+    for r in con.execute("SELECT l.from_id, o.name FROM link l JOIN object o ON o.id=l.to_id WHERE l.type='deal_product'"):
+        products.setdefault(r["from_id"], set()).add(r["name"])
     calls_read = {
         r["to_id"] for r in con.execute("SELECT from_id, to_id FROM link WHERE type='interaction_deal'") if r["from_id"] in read
     }
@@ -85,6 +88,8 @@ def deals(con, goal: str = "won") -> list[dict]:
                 dims.setdefault(k, {str(v)})
         if isinstance(account.get("employees"), (int, float)):
             dims.setdefault("company_size", {size_band(account["employees"])})
+        if r["id"] in products:
+            dims["product"] = products[r["id"]]
         dims.update(fact_dims.get(r["id"], {}))
         out.append({
             "id": r["id"], "name": r["name"], "outcome": _result(props, goal),

@@ -228,3 +228,33 @@ def test_an_apostrophe_in_a_semicolon_export_keeps_the_name_whole(con, tmp_path)
     path.write_text("Deal Name;Deal Stage;Amount\nO'Brien renewal;Closed Won;900\nBolt 'pilot';Closed Lost;5\n", encoding="utf-8")
     ingest.import_path(con, path)
     assert "O'Brien renewal" in [r["name"] for r in con.execute("SELECT name FROM object WHERE type='deal'")]
+
+
+def test_a_deal_s_product_column_links_it_to_products_split_on_semicolons(con, tmp_path):
+    rows = [{**DEALS[0], "Product": "Route Planner; Fleet Tracker"}, {**DEALS[1], "Product": "route planner"}, DEALS[2]]
+    path = write_csv(tmp_path / "deals.csv", rows)
+    ingest.import_csv(con, path)
+    products = objects(con, "product")
+    assert [(p["key"], p["name"]) for p in products] == [("route_planner", "Route Planner"), ("fleet_tracker", "Fleet Tracker")]
+    linked = con.execute(
+        "SELECT d.name deal, p.name product FROM link l JOIN object d ON d.id=l.from_id JOIN object p ON p.id=l.to_id"
+        " WHERE l.type='deal_product' ORDER BY l.id").fetchall()
+    assert [tuple(r) for r in linked] == [("Acme expansion", "Route Planner"), ("Acme expansion", "Fleet Tracker"),
+                                          ("Bolt pilot", "Route Planner")]
+    assert "product" not in objects(con, "deal")[0]["props"]
+    assert ingest.import_csv(con, path)["new_or_changed"] == 0 and len(objects(con, "product")) == 2
+
+
+def test_products_are_a_deal_dimension(con, tmp_path):
+    from hunter import analyze
+
+    ingest.import_csv(con, write_csv(tmp_path / "deals.csv", [{**DEALS[0], "Product": "Route Planner; Fleet Tracker"}]))
+    deal = analyze.deals(con)[0]
+    assert deal["dims"]["product"] == {"Route Planner", "Fleet Tracker"}
+    assert "product" in analyze.win_loss(con)["dimensions"]
+
+
+def test_a_contact_s_buying_role_is_kept_as_role(con, tmp_path):
+    rows = [{"Email": "dana@northwind.example", "First Name": "Dana", "Buying Role": "Economic buyer"}]
+    ingest.import_csv(con, write_csv(tmp_path / "contacts.csv", rows))
+    assert objects(con, "contact")[0]["props"]["role"] == "Economic buyer"

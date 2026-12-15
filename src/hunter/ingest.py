@@ -35,6 +35,7 @@ SYNONYMS = {
         "contact_email": ["associated contact email", "contact email", "email"],
         "is_closed_won": ["hs_is_closed_won", "is closed won", "iswon"],
         "is_closed": ["hs_is_closed", "is closed", "isclosed"],
+        "product": ["product", "product name", "products"],
     },
     "account": {
         "_id": ["record id", "company id", "id", "hs_object_id", "account id"],
@@ -55,6 +56,7 @@ SYNONYMS = {
         "account_name": ["company name", "company", "associated company"],
         "account_domain": ["company domain", "company domain name", "website"],
         "account_id": ["associated company id", "company id"],
+        "role": ["role", "contact role", "buying role"],
     },
 }
 DATE_FORMATS = ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%m/%d/%Y", "%d/%m/%Y", "%m/%d/%y", "%b %d, %Y")
@@ -65,7 +67,7 @@ SHARED_HOSTS = FREE_MAIL | {
     "facebook.com", "linkedin.com", "instagram.com", "twitter.com", "x.com", "youtube.com", "tiktok.com",
     "linktr.ee", "yelp.com", "google.com",
 }
-INTERNAL = {"account_name", "account_domain", "account_id", "contact_email"}
+INTERNAL = {"account_name", "account_domain", "account_id", "contact_email", "product"}
 DEMO_ON = (
     "The demo is on, and its company is invented. Turn the demo off (hunter_demo with action stop) "
     "before loading or sending real data."
@@ -264,6 +266,20 @@ def remove_object(con, type_: str, key: str) -> bool:
     return True
 
 
+def find_product(con, name: str | None) -> int | None:
+    """A product Hunter already holds, by normalised name."""
+    row = con.execute("SELECT id FROM object WHERE type='product' AND key=?", (slug(name or ""),)).fetchone()
+    return row["id"] if row else None
+
+
+def resolve_product(con, name: str | None, src_id: int) -> int | None:
+    """Find a product by normalised name, or create it. Only deal rows and product docs create products."""
+    name = " ".join(str(name or "").split())
+    if not slug(name):
+        return None
+    return find_product(con, name) or upsert_object(con, "product", slug(name), name, {}, src_id)
+
+
 def refuse_in_demo(con) -> None:
     """Real data must not mix with the invented company."""
     if con.execute("SELECT 1 FROM source_record WHERE source='sample' LIMIT 1").fetchone():
@@ -352,6 +368,10 @@ def import_rows(con: sqlite3.Connection, kind: str, rows: list[dict], source: st
                 alias_deal(con, f"n:{slug(row['name'])}", deal)
             if account:
                 add_link(con, "deal_account", deal, account, src_id)
+            for name in str(row.get("product") or "").split(";"):
+                product = resolve_product(con, name, src_id)
+                if product:
+                    add_link(con, "deal_product", deal, product, src_id)
             email = str(row.get("contact_email") or "").lower()
             if "@" in email:
                 known = con.execute("SELECT name FROM object WHERE type='contact' AND key=?", (email,)).fetchone()
