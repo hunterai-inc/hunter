@@ -1358,6 +1358,84 @@ def import_slack_export(con, path: str | Path) -> dict:
     return counts
 
 
+# --- forgetting a source -------------------------------------------------------------------
+
+FORGET_KINDS = {"slack_thread": "Slack threads", "feedback": "feedback records", "product_doc": "product docs"}
+IN_LIST = "(SELECT value FROM json_each(?))"
+
+
+def _plural(n: int, noun: str) -> str:
+    return f"{n} {noun}" if n != 1 else f"1 {noun[:-1] if noun.endswith('s') else noun}"
+
+
+def forget_target(con, inputs: dict) -> dict:
+    """What forget_source would delete: a Slack channel by name, or every record of one kind from one source."""
+    channel = str(inputs.get("channel") or "").strip().lstrip("#")
+    if channel:
+        ids = [r["id"] for r in con.execute(
+            "SELECT id FROM source_record WHERE source='slack' AND kind='slack_thread' AND json_extract(payload, '$.channel')=?",
+            (channel,))]
+        listed = channel in {c["name"] for c in (approved_slack(con) or {}).get("channels", [])}
+        if not ids and not listed:
+            raise ValueError(f"Hunter holds nothing from #{channel}, and it is not on the channel list.")
+        what = {"channel": channel}
+    else:
+        source, kind = str(inputs.get("source") or "").strip(), str(inputs.get("kind") or "").strip()
+        if kind not in FORGET_KINDS:
+            raise ValueError("Give a Slack channel, or a source with kind slack_thread, feedback or product_doc.")
+        ids = [r["id"] for r in con.execute("SELECT id FROM source_record WHERE source=? AND kind=?", (source, kind))]
+        if not ids:
+            raise ValueError(f"Hunter holds no {FORGET_KINDS[kind]} from {source}.")
+        what, listed = {"source": source, "kind": kind}, False
+    facts = con.execute(f"SELECT COUNT(*) FROM fact WHERE source_record_id IN {IN_LIST}", (json.dumps(ids),)).fetchone()[0]
+    return {**what, "ids": ids, "facts": facts, "listed": listed}
+
+
+def forget_sentence(con, inputs: dict) -> tuple[str, str]:
+    """(the action's target, the sentence the owner approves)."""
+    t = forget_target(con, inputs)
+    quoted = f"and the {_plural(t['facts'], 'facts')} quoted from them"
+    if "channel" in t:
+        target, sentence = f"slack:{t['channel']}", f"Hunter will delete {_plural(len(t['ids']), 'threads')} from #{t['channel']} {quoted}"
+        sentence += f", and take #{t['channel']} off the channel list." if t["listed"] else "."
+    else:
+        target = f"source:{t['source']}:{t['kind']}"
+        sentence = f"Hunter will delete {_plural(len(t['ids']), FORGET_KINDS[t['kind']])} from {t['source']} {quoted}."
+    return target, sentence + " This cannot be undone. The log keeps one line saying it happened, with these counts."
+
+
+def forget(con, inputs: dict) -> dict:
+    """Delete a source's records, the interactions built from them, their links, every fact quoting them, and any
+    contact role they set; log one forget event with the counts; then rewrite the file so the text is gone from it.
+
+    Commits. A Slack channel also leaves the approved list, through the action event that ran this.
+    """
+    t = forget_target(con, inputs)
+    ids = json.dumps(t["ids"])
+    con.execute("PRAGMA secure_delete=ON")
+    interactions = [r["id"] for r in con.execute(
+        f"SELECT id FROM object WHERE type='interaction' AND json_extract(prop_source, '$.file') IN {IN_LIST}", (ids,))]
+    roles = 0
+    for row in con.execute("SELECT key, prop_source FROM object WHERE type='contact'").fetchall():
+        if json.loads(row["prop_source"]).get("role") in t["ids"]:
+            clear_props(con, "contact", row["key"], ["role"])
+            roles += 1
+    counts = {"records": len(t["ids"]), "interactions": len(interactions), "roles_cleared": roles}
+    counts["facts"] = con.execute(f"DELETE FROM fact WHERE source_record_id IN {IN_LIST}", (ids,)).rowcount
+    con.execute(f"DELETE FROM link WHERE source_record_id IN {IN_LIST} OR from_id IN {IN_LIST} OR to_id IN {IN_LIST}",
+                (ids, json.dumps(interactions), json.dumps(interactions)))
+    con.execute(f"DELETE FROM object WHERE id IN {IN_LIST}", (json.dumps(interactions),))
+    con.execute(f"DELETE FROM source_record WHERE id IN {IN_LIST}", (ids,))
+    for interaction in interactions:  # a later object that reuses the id starts unread
+        log(con, "interaction_changed", "hunter", interaction_id=interaction)
+    what = {k: t[k] for k in ("channel", "source", "kind") if k in t}
+    log(con, "forget", "hunter", **what, **counts)
+    con.commit()
+    con.execute("VACUUM")  # no deleted text left in the file's free pages
+    busy = con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+    return {**what, **counts, "file_rewritten": busy == 0}
+
+
 # --- folders and records from an agent ---------------------------------------------
 
 KIND_ORDER = {"account": 0, "deal": 1, "contact": 2, "feedback": 3}  # feedback last, so it links to the rest

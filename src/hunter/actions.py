@@ -116,6 +116,14 @@ def _slack_apply(con, target_id, inputs, actor):
     return result
 
 
+def _forget_describe(con, target_id, inputs):
+    return ingest.forget_sentence(con, inputs)
+
+
+def _forget_apply(con, target_id, inputs, actor):
+    return ingest.forget(con, inputs)
+
+
 ACTIONS = {
     "save_checks": (_save_checks_describe, _save_checks_apply),
     "release_lead": (_release_describe, _logged_only),
@@ -124,6 +132,7 @@ ACTIONS = {
     "accept_check_change": (_accept_describe, _accept_apply),
     "decline_check_change": (_decline_describe, _decline_apply),
     "set_slack_channels": (_slack_describe, _slack_apply),
+    "forget_source": (_forget_describe, _forget_apply),
 }
 
 

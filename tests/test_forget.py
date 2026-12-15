@@ -1,0 +1,84 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from hunter import actions, facts, ingest, store
+
+EXPORT = Path(__file__).parent / "fixtures" / "slack_export"
+FEEDBACK = Path(__file__).parent / "fixtures" / "feedback"
+
+
+def run(con, inputs):
+    shown = actions.preview(con, "forget_source", inputs=inputs)
+    return shown, actions.run(con, shown["preview_id"], "chat")
+
+
+def db_bytes() -> bytes:
+    path = store.db_path()
+    return b"".join(p.read_bytes() for p in (path, path.with_name("hunter.db-wal")) if p.exists())
+
+
+@pytest.fixture
+def loaded(crm):
+    shown = actions.preview(crm, "set_slack_channels", inputs={"channels": ["ext-northwind", "ext-blueharbor", "deals"],
+                                                                "team_domains": ["lanternfly.example"]})
+    actions.run(crm, shown["preview_id"], "chat")
+    ingest.import_path(crm, EXPORT)
+    deals = crm.execute("SELECT o.id FROM object o JOIN source_record s ON s.id=json_extract(o.prop_source, '$.file')"
+                        " WHERE s.source_id='C03/day/2026-01-05'").fetchone()["id"]
+    facts.record(crm, deals, [{"type": "strategy", "value": "offered a pilot", "quote": "Northwind wants a pilot."}])
+    return crm
+
+
+def test_forgetting_a_channel_deletes_its_threads_and_facts_from_the_file(loaded):
+    assert b"DEALS-SENTINEL-4c4c" in db_bytes()
+    shown, done = run(loaded, {"channel": "deals"})
+    assert shown["will_happen"] == (
+        "Hunter will delete 1 thread from #deals and the 1 fact quoted from them, and take #deals off the channel list. "
+        "This cannot be undone. The log keeps one line saying it happened, with these counts.")
+    assert (done["records"], done["interactions"], done["facts"], done["file_rewritten"]) == (1, 1, 1, True)
+    assert b"DEALS-SENTINEL-4c4c" not in db_bytes() and b"offered a pilot" not in db_bytes()
+    assert [c["name"] for c in ingest.approved_slack(loaded)["channels"]] == ["ext-northwind", "ext-blueharbor"]
+    [event] = loaded.execute("SELECT payload FROM event WHERE type='forget'").fetchall()
+    assert json.loads(event["payload"]) == {"channel": "deals", "records": 1, "interactions": 1, "roles_cleared": 0, "facts": 1}
+    assert b"Budget is approved for the pilot." in db_bytes()
+
+
+def test_forgetting_clears_a_role_the_forgotten_text_set(loaded):
+    thread = loaded.execute("SELECT o.id FROM object o JOIN source_record s ON s.id=json_extract(o.prop_source, '$.file')"
+                            " WHERE s.source_id LIKE 'C01/1%'").fetchone()["id"]
+    out = facts.record(loaded, thread, [{"type": "buyer_role", "value": "budget holder", "quote": "Budget is approved for the pilot.",
+                                         "contact": "dana@northwind.example"}])
+    assert out["role_set"] == ["dana@northwind.example"]
+    assert run(loaded, {"channel": "ext-northwind"})[1]["roles_cleared"] == 1
+    props = json.loads(loaded.execute("SELECT props FROM object WHERE key='dana@northwind.example'").fetchone()["props"])
+    assert "role" not in props
+
+
+def test_forgetting_feedback_by_source_and_kind(crm):
+    ingest.import_path(crm, FEEDBACK / "tickets.csv")
+    shown, done = run(crm, {"source": "feedback", "kind": "feedback"})
+    assert shown["will_happen"].startswith("Hunter will delete 4 feedback records from feedback and the 0 facts quoted from them.")
+    assert done["records"] == 4 and b"billed twice in January" not in db_bytes()
+    assert crm.execute("SELECT COUNT(*) FROM object WHERE type='interaction'").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("inputs, words", [
+    ({"channel": "random"}, "Hunter holds nothing from #random"),
+    ({"source": "zendesk", "kind": "feedback"}, "Hunter holds no feedback records from zendesk"),
+    ({"source": "hubspot", "kind": "deal"}, "Give a Slack channel, or a source with kind")])
+def test_forgetting_what_hunter_does_not_hold_is_refused(loaded, inputs, words):
+    with pytest.raises(ValueError, match=words):
+        actions.preview(loaded, "forget_source", inputs=inputs)
+
+
+def test_an_object_that_reuses_a_forgotten_id_starts_unread(loaded):
+    threads = [r["id"] for r in loaded.execute("SELECT id FROM object WHERE type='interaction'")]
+    for thread in threads:
+        facts.record(loaded, thread, [])
+    run(loaded, {"source": "slack", "kind": "slack_thread"})
+    ingest.import_path(loaded, FEEDBACK / "reviews.csv")
+    reviews = [r["id"] for r in loaded.execute("SELECT id FROM object WHERE type='interaction'")]
+    assert set(reviews) & set(threads)  # SQLite gave the new rows ids the forgotten threads had
+    assert {r["id"] for r in facts.unread(loaded)} == set(reviews)
