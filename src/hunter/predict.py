@@ -331,3 +331,215 @@ def model_interval(fit: Fit, row: Row) -> tuple[float, float, float]:
     v = sum(a * c for a, c in zip(x, solve(fit.lower, x)))
     half = Z90 * math.sqrt(max(v, 0.0))
     return _sigmoid(eta), _sigmoid(eta - half), _sigmoid(eta + half)
+
+
+# --- units: plain records with as-of features ---------------------------------------------------
+
+KINDS = ("deal", "prospect")
+WORDS = {"deal": ("won", "lost"), "prospect": ("interested", "not interested")}
+STRUCTURAL = {"name", "outcome", "amount", "close_date", "create_date"}  # used to build the unit itself
+OUTCOME_NAMES = {"outcome", "stage", "close_date", "replied", "meeting", "is_closed", "is_closed_won"}
+RECENT = "conversations_last_30_days"
+DAYS_OPEN = "days_open"
+
+
+@dataclass(frozen=True)
+class Feature:
+    """One value a unit had, and when it became known.
+
+    known_at is a day, YYYY-MM-DD, or None when the value has no date of its own: it then counts as
+    known from the unit's start. kind says how values combine as of a day: category (the latest value),
+    band (a number, cut at the training data's quartiles), fact (present beats absent), days_open
+    (the days from the unit's start) or recent (the sum of values dated in the 30 days before).
+    """
+
+    name: str
+    value: str | float
+    known_at: str | None
+    known_from: str  # conversation_date, event_time, create_date or record_snapshot
+    kind: str = "category"
+
+
+@dataclass
+class Unit:
+    """A deal or a prospect. outcome is 1 (won, or replied interested), 0, or None while open."""
+
+    id: str
+    name: str
+    start: str | None
+    decided_at: str | None
+    outcome: int | None
+    features: list[Feature] = field(default_factory=list)
+
+
+def _days(earlier: str, later: str) -> int:
+    return (date.fromisoformat(later[:10]) - date.fromisoformat(earlier[:10])).days
+
+
+def next_day(day: str) -> str:
+    return (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+
+
+def today() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def row_at(unit: Unit, t: str) -> dict[str, str | float]:
+    """The unit's feature values as of day t. A dated value counts only if dated before t (guard rule 4);
+    an undated one counts once the unit has started. A missing feature is unknown."""
+    row: dict[str, str | float] = {}
+    started = unit.start is None or unit.start <= t
+    for f in sorted(unit.features, key=lambda f: f.known_at or ""):
+        if (f.known_at is None and not started) or (f.known_at is not None and f.known_at >= t):
+            continue
+        if f.kind == "fact":
+            if row.get(f.name) != "present":
+                row[f.name] = f.value
+        elif f.kind == DAYS_OPEN:
+            if unit.start:
+                row[f.name] = float(max(_days(unit.start, t), 0))
+        elif f.kind == "recent":
+            recent = f.known_at is None or _days(f.known_at, t) <= 30
+            row[f.name] = row.get(f.name, 0.0) + (float(f.value) if recent else 0.0)
+        else:
+            row[f.name] = f.value
+    return row
+
+
+def _numeric_fields(rows: list[dict]) -> set[str]:
+    """Fields whose every non-empty value is a number."""
+    seen: dict[str, bool] = {}
+    for props in rows:
+        for k, v in props.items():
+            number = isinstance(v, (int, float)) or (any(ch.isdigit() for ch in str(v)) and parse_number(v) is not None
+                                                      and not any(ch.isalpha() for ch in str(v)))
+            seen[k] = seen.get(k, True) and number
+    return {k for k, ok in seen.items() if ok}
+
+
+def deal_units(con, as_of: str) -> tuple[list[Unit], dict]:
+    """Every deal as of a day, and the counts of deals left out.
+
+    The count of people on a deal (deal_contact links) has no date and only grows, so it is never a
+    feature (guard rule 5).
+    """
+    present_day = as_of >= today()
+    fact_types = set(ontology()["facts"])
+    account_of = {r["from_id"]: r["to_id"] for r in con.execute("SELECT from_id, to_id FROM link WHERE type='deal_account'")}
+    accounts = {r["id"]: json.loads(r["props"]) for r in con.execute("SELECT id, props FROM object WHERE type='account'")}
+    read = read_ids(con)
+    conversations: dict[int, list[tuple[int, str]]] = {}  # deal -> (source record, date) of each dated conversation
+    read_records: set[int] = set()
+    for r in con.execute(
+        "SELECT o.id, o.props, o.prop_source, l.to_id deal FROM object o JOIN link l ON l.from_id=o.id AND"
+        " l.type='interaction_deal' WHERE o.type='interaction'"
+    ):
+        day, record = json.loads(r["props"]).get("date"), json.loads(r["prop_source"]).get("file")
+        if day and record:
+            conversations.setdefault(r["deal"], []).append((record, day))
+            if r["id"] in read:
+                read_records.add(record)
+    said: dict[tuple[int, int], set[str]] = {}  # (deal, source record) -> fact types found there
+    for r in con.execute("SELECT object_id, predicate, source_record_id FROM fact WHERE status != 'rejected'"):
+        if r["predicate"] in fact_types:
+            said.setdefault((r["object_id"], r["source_record_id"]), set()).add(r["predicate"])
+    deals = [dict(r) for r in con.execute("SELECT id, key, name, props FROM object WHERE type='deal' ORDER BY id")]
+    for d in deals:
+        d["props"] = json.loads(d["props"])
+    numeric = _numeric_fields([{k: v for k, v in d["props"].items() if k not in STRUCTURAL} for d in deals])
+    out, info = [], {"left_out_no_close_date": 0, "created_after_as_of": 0, "close_date_after_today": 0}
+    for d in deals:
+        props = d["props"]
+        result = props.get("outcome") or "open"
+        if result not in ("won", "lost", "open"):
+            continue  # a Sellbird person who never replied is not a deal
+        start, closed = props.get("create_date"), props.get("close_date")
+        if start and start > as_of:
+            info["created_after_as_of"] += 1
+            continue
+        outcome, decided_at = (1 if result == "won" else 0) if result != "open" else None, None
+        if outcome is not None:
+            if closed and closed <= as_of:
+                decided_at = closed
+            elif closed and present_day:
+                decided_at = as_of  # the record says decided, with a close date still ahead
+                info["close_date_after_today"] += 1
+            elif closed:
+                outcome = None  # decided after as_of, so open as of then
+            elif not present_day:
+                info["left_out_no_close_date"] += 1
+                continue  # no telling whether it was decided by then
+        features = [Feature("source", d["key"].split(":", 1)[0], None, "record_snapshot")]
+        for k, v in props.items():
+            if k in STRUCTURAL or v in (None, ""):
+                continue
+            if k in numeric:
+                features.append(Feature(k, float(v) if isinstance(v, (int, float)) else parse_number(v), None,
+                                        "record_snapshot", "band"))
+            else:
+                features.append(Feature(k, str(v), None, "record_snapshot"))
+        if isinstance(props.get("amount"), (int, float)):
+            features.append(Feature("amount_band", analyze.amount_band(props["amount"]), None, "record_snapshot"))
+        account = accounts.get(account_of.get(d["id"]), {})
+        own = {f.name for f in features}
+        for k, v in account.items():
+            if k not in analyze.ACCOUNT_SKIP and k not in own and v not in (None, ""):
+                features.append(Feature(k, str(v), None, "record_snapshot"))
+        if isinstance(account.get("employees"), (int, float)) and "company_size" not in own:
+            features.append(Feature("company_size", analyze.size_band(account["employees"]), None, "record_snapshot"))
+        if start:
+            features.append(Feature(DAYS_OPEN, 0.0, None, "create_date", DAYS_OPEN))
+        features.append(Feature(RECENT, 0.0, None, "conversation_date", "recent"))
+        for record, day in conversations.get(d["id"], []):
+            features.append(Feature(RECENT, 1.0, day, "conversation_date", "recent"))
+            found = said.get((d["id"], record), set())
+            for kind in sorted(fact_types):
+                if kind in found:
+                    features.append(Feature(kind, "present", day, "conversation_date", "fact"))
+                elif record in read_records:
+                    features.append(Feature(kind, "absent", day, "conversation_date", "fact"))
+        out.append(Unit(str(d["id"]), d["name"] or str(d["id"]), start, decided_at, outcome, features))
+    return out, info
+
+
+def guard(units: list[Unit], kind: str = "deal") -> tuple[list[dict], list[str]]:
+    """The fields the leakage guard excludes, each with its reason (rules 1 to 3), and notes.
+
+    Rule 4 (values dated at or after the as-of day) is applied per value by row_at. Rule 5 is applied
+    by never building the feature.
+    """
+    yes, no = WORDS[kind]
+    decided = [u for u in units if u.outcome is not None]
+    still_open = [u for u in units if u.outcome is None]
+    names: dict[str, Feature] = {}
+    for u in units:
+        for f in u.features:
+            names.setdefault(f.name, f)
+    excluded, notes = [], []
+    if not still_open:
+        notes.append(f"There are no open {kind}s, so Hunter could not check for fields filled in only once a {kind} "
+                     "is decided (guard rule 2).")
+    for name in sorted(names):
+        f = names[name]
+        if f.kind == "fact" or f.kind in (DAYS_OPEN, "recent"):
+            continue  # dated values: rule 4 guards them one value at a time
+        if name == "stage":
+            excluded.append({"dimension": name, "rule": 1, "reason": f"Hunter keeps only a {kind}'s final stage, which "
+                                                                     f"restates whether it was {yes} or {no}"})
+            continue
+        if name in OUTCOME_NAMES or analyze.OUTCOME_LIKE.search(name):
+            excluded.append({"dimension": name, "rule": 1, "reason": f"it restates whether the {kind} was {yes} or {no}"})
+            continue
+        if f.known_at is not None:
+            continue
+        having = [u for u in decided if any(g.name == name for g in u.features)]
+        if still_open and len(having) >= MIN_SEGMENT and not any(any(g.name == name for g in u.features) for u in still_open):
+            excluded.append({"dimension": name, "rule": 2, "reason": f"it is filled in on {len(having)} decided {kind}s "
+                                                                     f"and on no open {kind}, so it is likely recorded at the end"})
+            continue
+        sides = {u.outcome for u in having}
+        if len(having) >= 3 and len(sides) == 1:
+            side = yes if sides.pop() == 1 else no
+            excluded.append({"dimension": name, "rule": 3,
+                             "reason": f"it is filled in only on {side} {kind}s ({len(having)} of them)"})
+    return excluded, notes

@@ -127,3 +127,137 @@ def test_the_model_interval_holds_its_estimate():
     fit = predict.fit_logistic(rows, ys, ws, [0.0, 1.0])
     p, lo, hi = predict.model_interval(fit, rows[0])
     assert lo < p < hi and 0 < lo and hi < 1
+
+# --- deal units and the leakage guard ------------------------------------------------------------
+
+OBJECTION = "Honestly, the implementation looks complex for a team our size."
+
+
+def add_deals(con, rows, source="crm"):
+    ingest.import_rows(con, "deal", rows, source)
+
+
+def deal(i, stage, created, closed="", **extra):
+    return {"_id": f"D{i}", "name": f"Deal {i}", "stage": stage, "create_date": created, "close_date": closed, **extra}
+
+
+def add_call(con, tmp_path, deal_name, day, said=None):
+    """One conversation about a deal, dated `day`; read, with an objection when said is given."""
+    folder = tmp_path / f"call-{deal_name.replace(' ', '-')}-{day}"
+    folder.mkdir()
+    (folder / "c.md").write_text(f"deal: {deal_name}\ndate: {day}\ntype: call\n\nBuyer: {said or 'We spoke about timing.'}\n")
+    ingest.import_conversations(con, folder)
+    interaction = con.execute("SELECT id FROM object WHERE type='interaction' AND key=?", (f"files:{folder.name}/c.md",)).fetchone()["id"]
+    facts.record(con, interaction, [{"type": "objection", "value": "complexity", "quote": said}] if said else [])
+    return interaction
+
+
+def by_name(found):
+    return {u.name: u for u in found}
+
+
+def test_deal_units_follow_the_as_of_day(con):
+    add_deals(con, [
+        deal(0, "Closed Won", "2025-01-10", "2025-03-05", industry="retail"),
+        deal(1, "Closed Lost", "2025-02-01", "2025-06-01"),
+        deal(2, "Proposal", "2025-04-01"),
+        deal(3, "Proposal", "2025-08-01"),
+        deal(4, "Closed Won", "2025-02-01"),
+    ])
+    found, info = predict.deal_units(con, "2025-05-01")
+    units = by_name(found)
+    assert (units["Deal 0"].outcome, units["Deal 0"].decided_at, units["Deal 0"].start) == (1, "2025-03-05", "2025-01-10")
+    assert units["Deal 1"].outcome is None and units["Deal 2"].outcome is None  # Deal 1 was decided after that day
+    assert "Deal 3" not in units and "Deal 4" not in units
+    assert info["created_after_as_of"] == 1 and info["left_out_no_close_date"] == 1
+    now = by_name(predict.deal_units(con, predict.today())[0])
+    assert (now["Deal 4"].outcome, now["Deal 4"].decided_at) == (1, None)  # decided, date unknown
+    assert now["Deal 1"].outcome == 0
+
+
+def test_a_value_counts_only_from_the_day_after_it_is_dated():
+    unit = predict.Unit("1", "Deal 1", "2025-01-10", None, None, [
+        predict.Feature("industry", "retail", None, "record_snapshot"),
+        predict.Feature("objection", "absent", "2025-02-01", "conversation_date", "fact"),
+        predict.Feature("objection", "present", "2025-03-01", "conversation_date", "fact"),
+        predict.Feature("objection", "absent", "2025-04-01", "conversation_date", "fact"),
+        predict.Feature(predict.DAYS_OPEN, 0.0, None, "create_date", predict.DAYS_OPEN),
+        predict.Feature(predict.RECENT, 0.0, None, "conversation_date", "recent"),
+        predict.Feature(predict.RECENT, 1.0, "2025-03-01", "conversation_date", "recent"),
+    ])
+    assert predict.row_at(unit, "2025-01-09") == {}  # not started yet
+    assert predict.row_at(unit, "2025-01-10") == {"industry": "retail", "days_open": 0.0, predict.RECENT: 0.0}
+    assert predict.row_at(unit, "2025-03-01")["objection"] == "absent"  # the present fact is dated that day
+    later = predict.row_at(unit, "2025-04-15")
+    assert later["objection"] == "present" and later["days_open"] == 95.0 and later[predict.RECENT] == 0.0
+    assert predict.row_at(unit, "2025-03-20")[predict.RECENT] == 1.0
+
+
+def test_fact_types_are_present_absent_or_unknown(con, tmp_path):
+    add_deals(con, [deal(0, "Proposal", "2025-01-10"), deal(1, "Proposal", "2025-01-10")])
+    add_call(con, tmp_path, "Deal 0", "2025-02-01", OBJECTION)
+    add_call(con, tmp_path, "Deal 1", "2025-02-01")
+    units = by_name(predict.deal_units(con, "2025-06-01")[0])
+    assert predict.row_at(units["Deal 0"], "2025-02-01").get("objection") is None
+    assert predict.row_at(units["Deal 0"], "2025-02-02")["objection"] == "present"
+    assert predict.row_at(units["Deal 1"], "2025-02-02")["objection"] == "absent"
+    assert predict.row_at(units["Deal 1"], "2025-02-02")["pain"] == "absent"
+
+
+def test_a_fact_said_on_the_close_date_is_not_in_the_values_used_for_segments(con, tmp_path):
+    add_deals(con, [deal(0, "Closed Lost", "2025-01-10", "2025-03-01")])
+    add_call(con, tmp_path, "Deal 0", "2025-03-01", OBJECTION)
+    unit = by_name(predict.deal_units(con, "2025-06-01")[0])["Deal 0"]
+    assert predict.row_at(unit, unit.decided_at).get("objection") is None
+
+
+def test_the_guard_excludes_fields_that_restate_the_outcome(con):
+    rows = [deal(i, "Closed Won" if i % 2 else "Closed Lost", "2025-01-10", "2025-03-01", region="north") for i in range(12)]
+    for i, row in enumerate(rows):
+        row["final_value"] = str(1000 + i)  # filled in only once a deal is decided
+        if not i % 2:
+            row["lost_reason"] = "budget"
+    rows += [deal(20, "Proposal", "2025-02-01", region="south")]
+    for i in (30, 31, 32, 33, 34, 35):
+        rows.append(deal(i, "Closed Lost", "2025-01-10", "2025-03-01", region="north", trial_offer="yes"))
+    rows.append(deal(36, "Proposal", "2025-02-01", trial_offer="yes"))
+    add_deals(con, rows)
+    excluded, notes = predict.guard(predict.deal_units(con, "2025-06-01")[0])
+    rules = {e["dimension"]: e["rule"] for e in excluded}
+    assert rules == {"stage": 1, "lost_reason": 1, "final_value": 2, "trial_offer": 3}
+    assert "region" not in rules and notes == []
+
+
+def test_stage_is_never_a_feature_whatever_its_values(con):
+    add_deals(con, [deal(i, "Discovery", "2025-01-10") for i in range(3)])
+    excluded, notes = predict.guard(predict.deal_units(con, "2025-06-01")[0])
+    assert [e["dimension"] for e in excluded] == ["stage"]
+
+
+def test_with_no_open_deals_the_guard_says_rule_two_could_not_run(con):
+    add_deals(con, [deal(i, "Closed Won", "2025-01-10", "2025-03-01") for i in range(3)])
+    _, notes = predict.guard(predict.deal_units(con, "2025-06-01")[0])
+    assert "no open deals" in notes[0]
+
+
+def test_the_demo_company_s_lost_reason_is_excluded(con, tmp_path):
+    from hunter import sample
+
+    sample.generate(tmp_path / "s")
+    sample.load(con, tmp_path / "s")
+    excluded, _ = predict.guard(predict.deal_units(con, "2026-12-15")[0])
+    assert {"dimension": "lost_reason", "rule": 1, "reason": "it restates whether the deal was won or lost"} in excluded
+
+
+def test_units_as_of_a_quiet_past_day_match_units_as_of_today(con, tmp_path):
+    add_deals(con, [deal(0, "Closed Won", "2025-01-10", "2025-03-05", industry="retail"), deal(1, "Proposal", "2025-04-01")])
+    add_call(con, tmp_path, "Deal 0", "2025-02-01", OBJECTION)
+    past, now = predict.deal_units(con, "2025-12-31")[0], predict.deal_units(con, predict.today())[0]
+    assert [(u.id, u.outcome, u.decided_at, sorted(map(repr, u.features))) for u in past] == \
+           [(u.id, u.outcome, u.decided_at, sorted(map(repr, u.features))) for u in now]
+
+
+def test_a_decided_deal_with_a_close_date_after_today_counts_as_decided_today(con):
+    add_deals(con, [deal(0, "Closed Won", "2025-01-10", "2999-01-01")])
+    found, info = predict.deal_units(con, predict.today())
+    assert (found[0].outcome, found[0].decided_at) == (1, predict.today()) and info["close_date_after_today"] == 1
