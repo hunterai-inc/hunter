@@ -21,10 +21,14 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
 ## Rules that must hold
 
 1. **No model, no network in `src/hunter`.** The user's agent does the reading and reasoning.
-   Only `outreach/` touches the network: prospects' public web pages (robots.txt obeyed, one
+   Apart from the one exception below, only `outreach/` touches the network: prospects' public web pages (robots.txt obeyed, one
    request a second per site, 10 second timeout, 2 MB a page, web pages only, redirects only
    within the same site, a user agent naming the project), the search providers the owner approved
    a spend for, Wikidata's public query service (no key, one query at a time, the same user agent), and Gmail. Nothing in this repository calls a model.
+   The one exception: `bench/predict/data.py` downloads one public dataset, UCI Bank Marketing
+   (CC BY 4.0), checked against a pinned SHA-256 and cached outside the checkout, and only when a
+   developer runs the benchmark by hand. Tests and CI never download, and `src/hunter` never
+   touches the network (`tests/test_no_network.py`).
 2. **Counting is code.** Every number shown to a person comes from a query in `analyze` or
    `query`, never from model output.
 3. **No fact without a quote.** `facts.py` is the only module that stores facts, through
