@@ -31,7 +31,8 @@ server = MCPServer(
         " For the hunt (checking the companies Sellbird finds), start with hunter_leads. Before hunter_run_action, "
         "show the person the preview's will_happen sentence and get a clear yes. Saving new checks pauses cold email "
         "until every company is checked again; say so before saving."
-        " Need evidence only orders the leads that fit: call it need evidence, and never say a company will buy."
+        " Need evidence orders the leads that fit, and holds email only below the level the owner chose: call it"
+        " need evidence, and never say a company will buy."
         " Give an estimated chance with its interval, tier and label in the same sentence; never say a deal will close "
         "or a person will reply."
     ),

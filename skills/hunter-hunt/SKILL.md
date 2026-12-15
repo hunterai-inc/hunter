@@ -49,8 +49,9 @@ A set has 3 to 8 checks and at least one must-have.
 ## Need signals
 
 Fit says a company could buy. Need signals look for signs, on its own website, that it has the
-problem the person's offer solves. They only order the leads that fit. They never say a company
-will buy.
+problem the person's offer solves. They order the leads that fit, and hold email only below the
+level the person chose (`min_tier` some or strong; with any, they never hold email). They never
+say a company will buy.
 
 1. After the checks are saved, read the person's own site and description
    (`outreach_read_own_site`) and propose 3 to 8 need signals. Each is one sign a visitor could
