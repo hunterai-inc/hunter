@@ -32,6 +32,14 @@ def test_the_synthetic_part_runs_offline(bench):
     assert out["leak"]["guard_excluded_final_value"] is True
 
 
+def test_no_signal_is_never_labelled_backtested_and_the_guard_removes_the_leak(bench):
+    out = bench["run"].part_one(seeds=2, sizes=(30, 120), timed=False)
+    assert out["false_alarms"] == {"30": 0, "120": 0}
+    leak = out["leak"]
+    best = lambda name: max(e["skill"] for e in leak[name].values() if e["skill"] is not None)
+    assert best("with_the_leak_let_through") > 0.9 and best("with_the_guard") < 0.5
+
+
 def test_the_true_chance_accounts_for_days_open(bench):
     synthetic = bench["synthetic"]
     assert synthetic.true_chance(0.4, 0, True) == pytest.approx(0.4)
@@ -99,3 +107,36 @@ def test_bank_rows_are_read_from_the_nested_zip_and_duration_is_dropped(bench, t
         ("2008-05-05", "2008-05-05", 0), ("2008-12-30", "2008-12-30", 1), ("2009-01-04", "2009-01-04", 0)]
     assert "duration" not in {f.name for f in found[0].features}
     assert {f.name: f.kind for f in found[0].features}["balance"] == "band"
+
+
+def test_a_url_that_is_not_https_is_refused(bench):
+    data = bench["data"]
+    for url in ("http://example.invalid/x.zip", "file:///etc/passwd", "ftp://example.invalid/x.zip"):
+        with pytest.raises(data.Refused, match="https"):
+            data.fetch(url, "x.zip", "ab" * 32, lambda request, timeout: io.BytesIO(b""))
+
+
+def _zip(members: dict) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, body in members.items():
+            z.writestr(name, body)
+    return out.getvalue()
+
+
+def test_a_member_over_the_size_cap_is_refused_before_it_is_read(bench, tmp_path, monkeypatch):
+    data = bench["data"]
+    monkeypatch.setattr(data, "MAX_MEMBER", 100)
+    path = tmp_path / "big.zip"
+    path.write_bytes(_zip({"bank-full.csv": "x" * 500}))
+    with pytest.raises(data.Refused, match="larger than"):
+        data.bank_rows(path)
+
+
+def test_a_zip_nested_more_than_one_level_is_refused(bench, tmp_path):
+    data = bench["data"]
+    deep = _zip({"b.zip": _zip({"c.zip": _zip({"bank-full.csv": "age\n1\n"})})})
+    path = tmp_path / "deep.zip"
+    path.write_bytes(deep)
+    with pytest.raises(data.Refused, match="nested"):
+        data.bank_rows(path)

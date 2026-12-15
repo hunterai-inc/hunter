@@ -25,6 +25,8 @@ USER_AGENT = "hunter-bench/0.1 (+https://github.com/hunterai-inc/hunter/tree/mai
 CATEGORIES = ("job", "marital", "education", "default", "housing", "loan", "contact", "poutcome")
 NUMBERS = ("age", "balance", "campaign", "pdays", "previous")
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+MAX_MEMBER = 50_000_000  # bytes a zip member may hold once unpacked
+MAX_NESTING = 1  # a zip inside the downloaded zip
 FIRST_YEAR = 2008  # the calls run from May 2008 to November 2010
 
 
@@ -42,6 +44,8 @@ def sha256(path: Path) -> str:
 
 def fetch(url: str, name: str, pinned: str, opener=urllib.request.urlopen) -> Path:
     """The cached file, downloaded first if it is missing. Refused unless its SHA-256 equals the pinned value."""
+    if not url.startswith("https://"):
+        raise Refused(f"{url} is not an https:// address, so it is not downloaded.")
     if not pinned:
         raise Refused(f"No SHA-256 is pinned for {name}, so it is not downloaded. See bench/predict/README.md.")
     path = cache() / name
@@ -65,14 +69,26 @@ def fetch_bank() -> Path:
     return fetch(BANK_URL, BANK_FILE, BANK_SHA256)
 
 
-def _find(archive: zipfile.ZipFile, name: str) -> bytes | None:
-    """A member called `name`, here or inside a zip within the zip."""
-    for member in archive.namelist():
-        if member.rsplit("/", 1)[-1] == name:
-            return archive.read(member)
-    for member in archive.namelist():
-        if member.endswith(".zip"):
-            found = _find(zipfile.ZipFile(io.BytesIO(archive.read(member))), name)
+def _read(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
+    """A member's bytes, refused before reading if its declared size is over the cap."""
+    if info.file_size > MAX_MEMBER:
+        raise Refused(f"{info.filename} is larger than {MAX_MEMBER // 1_000_000} MB uncompressed, so it is not read.")
+    body = archive.read(info)
+    if len(body) > MAX_MEMBER:
+        raise Refused(f"{info.filename} is larger than {MAX_MEMBER // 1_000_000} MB uncompressed, so it is not read.")
+    return body
+
+
+def _find(archive: zipfile.ZipFile, name: str, depth: int = 0) -> bytes | None:
+    """A member called `name`, here or inside a zip within the zip (one level of nesting at most)."""
+    for info in archive.infolist():
+        if info.filename.rsplit("/", 1)[-1] == name:
+            return _read(archive, info)
+    for info in archive.infolist():
+        if info.filename.endswith(".zip"):
+            if depth >= MAX_NESTING:
+                raise Refused(f"{info.filename} is a zip nested more than {MAX_NESTING} level deep, so it is not opened.")
+            found = _find(zipfile.ZipFile(io.BytesIO(_read(archive, info))), name, depth + 1)
             if found is not None:
                 return found
     return None
