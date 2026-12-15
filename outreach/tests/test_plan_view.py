@@ -179,3 +179,18 @@ async def test_below_the_minimum_counted_the_chance_reads_too_few_to_say_and_the
     out = await plan.view(con, now=LATER)
     assert {r["chance_of_being_best_from_these_counts"] for r in out["arms"]} == {"too few to say"}
     assert "adaptive" in out["labels_note"] and str(plan.LABEL_MIN) in out["labels_note"]
+
+
+async def test_the_snapshot_reads_the_plan_without_pausing_an_arm(con):
+    _, v = await approved_plan(con)
+    a = v["arms"][0]["id"]
+    for n in range(10):
+        await first_sent(con, a, f"p{n}", SENT)
+    reply_event(con, "p0", kind="outreach_bounce")
+    before = con.execute("SELECT COUNT(*) FROM event").fetchone()[0]
+    row = next(r for r in plan.snapshot(con)["arms"] if r["arm"] == a)
+    assert row["status"] == "live"
+    assert row["guardrail"].startswith("breaks a rule, paused at the sender's next cycle: bounces: 1 of 10")
+    assert con.execute("SELECT COUNT(*) FROM event").fetchone()[0] == before
+    viewed = next(r for r in (await plan.view(con))["arms"] if r["arm"] == a)
+    assert viewed["status"] == "paused" and viewed["guardrail"].startswith("bounces: 1 of 10")

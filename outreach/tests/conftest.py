@@ -729,3 +729,20 @@ NEEDS = [
      "observable": "Words such as '24/7 answering service' or 'calls answered around the clock'.",
      "polarity": "met", "points": 0, "why": "They may already have their calls answered for them."},
 ]
+
+
+@pytest.fixture
+async def dash(con, tmp_path):
+    """Hunter's dashboard on this test's workspace, and a client signed in with a pane session, as the browser pane
+    is. The owner token and the sessions are on the client for tests that need them."""
+    from hunter_outreach.dashboard import app, auth
+
+    panes = auth.PaneSessions()
+    token_path = tmp_path / "dashboard-token"
+    served = app.create_app(token_path=token_path, instance="test-instance", panes=panes)
+    session = panes.redeem(panes.mint())
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=served), base_url="http://127.0.0.1:5577",
+                                 headers={"Authorization": f"Bearer {session}"}) as client:
+        client.owner_token = auth.load_or_create_token(token_path)
+        client.panes = panes
+        yield client

@@ -126,6 +126,7 @@ def _outcomes(con) -> tuple[set[str], set[str], set[str]]:
 def measures(con) -> dict:
     firsts = _firsts(con)
     replied, opted, interested = _outcomes(con)
+    bounced = _people(con, "outreach_bounce")
     sources = {r["id"]: r["source"] or "unknown" for r in
                sb.rows("SELECT p.id, c.source FROM prospects p LEFT JOIN companies c ON c.id=p.company_id")}
     by_angle, by_source = defaultdict(list), defaultdict(list)
@@ -135,6 +136,7 @@ def measures(con) -> dict:
     return {"contacted": len(firsts), "replied": sum(f["prospect"] in replied for f in firsts),
             "opted_out": sum(f["prospect"] in opted for f in firsts),
             "interested": sum(f["prospect"] in interested for f in firsts),
+            "bounced": sum(f["prospect"] in bounced for f in firsts),
             "by_angle": _by(by_angle), "by_source": _by(by_source), "by_check": checks.results(con)["checks"],
             "plans": plans(con), "sent_by_another_tool": other_tools(con)}
 

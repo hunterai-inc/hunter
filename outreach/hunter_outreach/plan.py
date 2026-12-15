@@ -663,8 +663,22 @@ def labels(got: dict[str, dict]) -> dict[str, str]:
 
 
 async def view(con, *, now: datetime | None = None) -> dict:
-    """The plan and how each arm is doing, the open or next split, Hunter's suggestions and the caveat."""
+    """What outreach_plan shows: the guardrails run first, so an arm that broke one is paused, then the snapshot."""
     await guard(con, now=now)
+    return snapshot(con, now=now)
+
+
+def _guardrail_word(arm: dict, c: dict, paused: dict) -> str:
+    """The rule that paused the arm; for a live arm breaking one now, that the next guardrail run pauses it."""
+    if arm["id"] in paused:
+        return paused[arm["id"]]["rule"]
+    rule = allocate.guardrail(c["sent"], c["opted_out"], c["bounced"]) if arm["status"] == "live" else None
+    return f"breaks a rule, paused at the sender's next cycle: {rule}" if rule else "ok"
+
+
+def snapshot(con, *, now: datetime | None = None) -> dict:
+    """The plan and how each arm is doing, the open or next split, Hunter's suggestions and the caveat. It only
+    reads: it never runs the guardrails (the dashboard shows this; outreach_plan shows view)."""
     v = current(con)
     if not v:
         return {"plan": None, "versions_tried": len(approved_versions(con)), "caveat": CAVEAT,
@@ -689,7 +703,7 @@ async def view(con, *, now: datetime | None = None) -> dict:
         shown = chance if chance is None or enough else "too few to say"  # never a percentage from a handful
         rows.append({"arm": a["id"], "name": arm_name(v, a), "status": a["status"], **c,
                      "chance_of_being_best_from_these_counts": shown, "label": marks.get(a["id"], "insufficient data"),
-                     "guardrail": paused[a["id"]]["rule"] if a["id"] in paused else "ok",
+                     "guardrail": _guardrail_word(a, c, paused),
                      "next_slots": slots.get(a["id"], 0)})
         if a["id"] in paused:
             suggestions.append(f"The guardrail paused {arm_name(v, a)} ({paused[a['id']]['rule']}). Preview a version "

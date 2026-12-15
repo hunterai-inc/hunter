@@ -12,14 +12,17 @@ import functools
 import json
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 
+from hunter import store
 from starlette.applications import Starlette
 from starlette.requests import Request
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from . import auth
+from . import api, auth
 
 WEB = Path(__file__).resolve().parent / "web"
 IDLE_SECONDS = 2 * 3600
@@ -110,7 +113,94 @@ def principal(request: Request) -> str:
     return request.scope.get("state", {}).get("principal", "nobody")
 
 
-API_ROUTES: list[Route] = []  # the page and action routes: filled in below as the dashboard grows
+async def _read(fn, *args):
+    """A page read in a worker thread, on its own connection, with the workspace it describes."""
+
+    def job():
+        with closing(store.connect()) as con:
+            return {**fn(con, *args), "workspace": api.workspace(con)}
+
+    return await run_in_threadpool(job)
+
+
+async def _read_async(fn, *args):
+    with closing(store.connect()) as con:
+        return {**(await fn(con, *args)), "workspace": api.workspace(con)}
+
+
+def _whole(value, default: int = 0) -> int:
+    if value in (None, ""):
+        return default
+    try:
+        return int(value)
+    except ValueError:
+        raise ValueError("offset and limit are whole numbers.") from None
+
+
+@answer
+async def home_page(request: Request):
+    return await _read_async(api.home)
+
+
+@answer
+async def outbound_page(request: Request):
+    return await _read(api.outbound)
+
+
+@answer
+async def outgoing_page(request: Request):
+    return await _read(api.outgoing)
+
+
+@answer
+async def replies_page(request: Request):
+    return await _read(api.replies_tab)
+
+
+@answer
+async def reports_page(request: Request):
+    return await _read(api.reports)
+
+
+@answer
+async def accounts_page(request: Request):
+    q = request.query_params
+    return await _read(api.accounts, q.get("fit", ""), q.get("tier", ""), q.get("q", ""), _whole(q.get("offset")),
+                       _whole(q.get("limit"), api.PAGE_SIZE))
+
+
+@answer
+async def account_page(request: Request):
+    return await _read(api.account, request.path_params["account_id"])
+
+
+@answer
+async def people_page(request: Request):
+    return await _read(api.people_list)
+
+
+@answer
+async def opportunities_page(request: Request):
+    return await _read(api.opportunities)
+
+
+@answer
+async def setup_page(request: Request):
+    return await _read_async(api.setup_page)
+
+
+API_ROUTES: list[Route] = [
+    Route("/api/home", home_page, methods=["GET"]),
+    Route("/api/outbound", outbound_page, methods=["GET"]),
+    Route("/api/sequences/outgoing", outgoing_page, methods=["GET"]),
+    Route("/api/sequences/replies", replies_page, methods=["GET"]),
+    Route("/api/sequences/reports", reports_page, methods=["GET"]),
+    Route("/api/accounts", accounts_page, methods=["GET"]),
+    Route("/api/accounts/{account_id:int}", account_page, methods=["GET"]),
+    Route("/api/people", people_page, methods=["GET"]),
+    Route("/api/opportunities", opportunities_page, methods=["GET"]),
+    Route("/api/setup", setup_page, methods=["GET"]),
+]
 
 
 def create_app(*, token_path: Path, instance: str, panes: auth.PaneSessions | None = None, idle: Idle | None = None,
