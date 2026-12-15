@@ -496,3 +496,15 @@ async def test_drafts_made_with_no_plan_are_not_exported(con, tmp_path):
     actions.run(con, plan.retire_preview(con)["preview_id"], "test")
     with pytest.raises(ValueError, match="There is no approved plan to export"):
         export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))})
+
+
+async def test_a_lead_whose_draft_address_no_longer_matches_the_person_s_is_left_out_as_check_2_holds_it(con):
+    await approved_plan(con)
+    await planned_draft(con, 1)
+    raw = sqlite3.connect(sb.db_path())
+    raw.execute("UPDATE prospects SET email='ana.new@haulier1.example' WHERE email='ana@haulier1.example'")
+    raw.commit()
+    raw.close()
+    leads, left = export.select(con, plan.current(con))
+    assert leads == [] and left == [{"to": "ana@haulier1.example", "company": "Haulier 1 Ltd",
+                                     "reason": "the address no longer matches the person's"}]

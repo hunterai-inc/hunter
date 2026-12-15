@@ -96,6 +96,8 @@ def _why_not(con, s: dict, lead: dict, person: dict, stops: dict, include: set[s
     stopped = sendcheck.stop_reason(con, email)
     if stopped:
         return stopped[0].lower() + stopped[1:]
+    if str(person.get("email") or "").strip().lower() != email:  # check 2's hold: the drafts' address is not the person's
+        return "the address no longer matches the person's"
     if person["id"] in stops["emailed"]:
         return "Hunter already emailed this person"
     replied = stops["replied"].get(email)

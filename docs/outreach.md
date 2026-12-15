@@ -220,7 +220,8 @@ to contact and write what to say, and hand it over as a file. Ask Claude for the
 that tool. Claude previews `export_campaign` with the plan and the tool, and shows you every
 person, their arm and all three emails word for word, and who was left out and why: anyone on
 a do-not-contact list, anyone who opted out, bounced or replied in results you imported (you can
-name someone who replied to include them), anyone Hunter already emailed or exported, and any
+name someone who replied to include them), anyone Hunter already emailed or exported, anyone whose
+drafts go to an address that is no longer theirs (send check 2 would hold it too), and any
 email with a cell a spreadsheet might run as a formula or with `{{` in it.
 
 After your yes, Hunter writes three files to the `exports` folder of your Hunter workspace, or a
