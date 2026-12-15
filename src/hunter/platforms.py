@@ -138,3 +138,168 @@ def detect(headers: list[str]) -> list[str]:
 def claims(path: Path) -> bool:
     """Whether a CSV file is another tool's outbound export: its headers match at least one layout's signature."""
     return path.suffix.lower() == ".csv" and path.is_file() and bool(detect(headers_of(path)))
+
+
+# --- columns and values ------------------------------------------------------------------
+
+FLAGS = ("replied", "interested", "bounced", "unsubscribed", "meeting")
+YES, NO = "yes", "no"
+# UNVERIFIED for every vendor: a status value -> what it says about the person.
+STATUS: dict[str, dict] = {}
+for _words, _meaning in (
+    (("interested", "positive", "meeting request", "hot"), {"replied": True, "interested": True}),
+    (("meeting booked", "meeting scheduled", "booked meeting", "demoed"), {"replied": True, "interested": True, "meeting": True}),
+    (("not interested", "negative", "wrong person", "not now"), {"replied": True, "interested": False}),
+    (("replied", "completed with reply"), {"replied": True}),
+    (("out of office", "auto reply", "automated reply"), {"replied": False, "auto_reply": True}),
+    (("unsubscribed", "do not contact", "opted out"), {"unsubscribed": True, "replied": False}),
+    (("bounced", "invalid", "bounce"), {"bounced": True}),
+    (("contacted", "active", "in progress", "completed", "finished", "sent"), {"sent": True}),
+    (("not yet contacted", "paused", "draft", "not started"), {"sent": False}),
+):
+    STATUS.update(dict.fromkeys(_words, _meaning))
+# Account and contact columns the brain already knows are read through ingest's own synonyms.
+EXTRA = {
+    **{norm(name): ("account", field) for field in ("industry", "employees", "country", "revenue")
+       for name in ingest.SYNONYMS["account"][field]},
+    **{norm(name): ("contact", "title") for name in ingest.SYNONYMS["contact"]["title"]},
+}
+
+
+# Columns this version never uses, whatever the tool: replies are counted, not read.
+NOT_READ = {norm(n): "reply text is not read in this version" for n in ("Reply Text", "Reply Body", "Reply Message")}
+
+
+def flag(value) -> str | None:
+    """yes, no, or None when Hunter cannot read it. An empty cell is no: the column exists and holds nothing."""
+    text = str(value or "").strip()
+    word = norm(text)
+    if word in ("", "no", "false"):
+        return NO
+    if word in ("yes", "true"):
+        return YES
+    if re.fullmatch(r"\d+(\.\d+)?", text):
+        return YES if float(text) > 0 else NO
+    return YES if ingest.parse_date(text) else None
+
+
+def columns_of(fields: dict[str, list[str]], ignored: dict[str, str], headers: list[str]) -> dict:
+    """Where each column goes: read into a field, read as a company or person detail, ignored with its reason,
+    or unknown. An unknown column stays in the stored row as it was and is never a field or a pattern."""
+    names = {norm(n): field for field, listed in fields.items() for n in listed}
+    skip = {**NOT_READ, **{norm(n): why for n, why in ignored.items()}}
+    out: dict = {"fields": {}, "extra": {}, "ignored": [], "unknown": []}
+    for header in headers:
+        if not header:
+            continue
+        key = norm(header)
+        field = names.get(key)
+        if field and field not in out["fields"]:
+            out["fields"][field] = header
+        elif field:
+            out["ignored"].append({"column": header, "reason": f"another column already gives {field.replace('_', ' ')}"})
+        elif key in skip:
+            out["ignored"].append({"column": header, "reason": skip[key]})
+        elif key in EXTRA and EXTRA[key] not in out["extra"].values():
+            out["extra"][header] = EXTRA[key]
+        else:
+            out["unknown"].append(header)
+    return out
+
+
+def _cell(cols: dict, raw: dict, field: str) -> str | None:
+    """The row's value for a field, trimmed; None when the file has no column for it."""
+    header = cols["fields"].get(field)
+    return None if header is None else str(raw.get(header) or "").strip()
+
+
+def _extra(cols: dict, raw: dict) -> tuple[dict, str]:
+    account, title = {}, ""
+    for header, (kind, field) in cols["extra"].items():
+        value = str(raw.get(header) or "").strip()
+        if not value:
+            continue
+        if kind == "contact":
+            title = value
+        else:
+            account[field] = ingest.parse_number(value) if field in ("employees", "revenue") else value
+    return account, title
+
+
+def read_outbound(cols: dict, raw: dict) -> dict:
+    """One row of an outbound export, read.
+
+    An explicit flag column wins over the status column, and each disagreement is counted. An auto-reply or an
+    unsubscribe is never a reply, and interested and meeting count only for someone who replied. A status Hunter
+    cannot read makes the row unreadable: it is stored and counted, and only its explicit bounce or unsubscribe is used.
+    """
+    get = lambda field: _cell(cols, raw, field)
+    unread: list[list[str]] = []
+    step = re.search(r"\d+", get("step") or "")
+    sent_text = get("sent_date") or ""
+    sent_date = ingest.parse_date(sent_text)
+    if sent_text and not sent_date:
+        unread.append(["sent date", sent_text])
+    status = get("status") or ""
+    meaning = STATUS.get(norm(status), {}) if status else {}
+    unreadable = bool(status) and norm(status) not in STATUS
+    if unreadable:
+        unread.append(["status", status])
+    values, disagree = {}, 0
+    for name in FLAGS:
+        text = get(name)
+        if text is None:
+            continue
+        got = flag(text)
+        if got is None:
+            unread.append([name, text])
+            continue
+        values[name] = got == YES
+        if name in meaning and meaning[name] != values[name]:
+            disagree += 1
+    for name in FLAGS:
+        if name not in values and name in meaning:
+            values[name] = meaning[name]
+    auto = bool(meaning.get("auto_reply"))
+    replied = values.get("replied", False) and not auto and not values.get("unsubscribed", False)
+    bounced, unsubscribed = values.get("bounced", False), values.get("unsubscribed", False)
+    if replied or bounced or unsubscribed or auto:
+        sent = True
+    elif "sent" in meaning:
+        sent = meaning["sent"]
+    elif sent_date:
+        sent = True
+    else:  # no status and no send date: Hunter cannot tell, so the row is not counted as sent
+        sent = False if "sent_date" in cols["fields"] else None
+    account, title = _extra(cols, raw)
+    return {
+        "email": (get("email") or "").lower(), "first_name": get("first_name") or "", "last_name": get("last_name") or "",
+        "company": get("company") or "", "domain": get("domain") or "", "campaign": get("campaign") or "",
+        "step": int(step.group()) if step else None, "template": get("template") or "", "sent_date": sent_date,
+        "sent": sent, "replied": replied, "interested": replied and values.get("interested", False),
+        "meeting": replied and values.get("meeting", False), "bounced": bounced, "unsubscribed": unsubscribed,
+        "auto_reply": auto, "unreadable": unreadable, "unread": unread, "disagree": disagree,
+        "account": account, "title": title,
+    }
+
+
+def combine(reads: list[dict]) -> dict:
+    """One person in one campaign, from every row read for them, so a file with a row per step and a file with a
+    row per person give the same answer. An unreadable row counts only for its bounce or unsubscribe."""
+    usable = [r for r in reads if not r["unreadable"]]
+    sent_rows = [r for r in usable if r["sent"]]
+    unsubscribed = any(r["unsubscribed"] for r in reads)
+    replied_rows = [r for r in usable if r["replied"]] if not unsubscribed else []
+    steps = [r["step"] for r in sent_rows if r["step"] is not None]
+    dates = sorted(r["sent_date"] for r in sent_rows if r["sent_date"])
+    first = min(sent_rows, key=lambda r: (r["step"] is None, r["step"] or 0), default={})
+    return {
+        "sent": bool(sent_rows), "replied": bool(replied_rows),
+        "interested": any(r["interested"] for r in replied_rows), "meeting": any(r["meeting"] for r in replied_rows),
+        "bounced": any(r["bounced"] for r in reads), "unsubscribed": unsubscribed,
+        "auto_reply": any(r["auto_reply"] for r in usable), "unreadable": not usable,
+        "steps_sent": max(steps) if steps else None,
+        "reply_step": min((r["step"] for r in replied_rows if r["step"] is not None), default=None),
+        "template": first.get("template") or "", "first_sent": dates[0] if dates else None,
+        "last_sent": dates[-1] if dates else None,
+    }
