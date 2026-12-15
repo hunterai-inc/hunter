@@ -71,6 +71,7 @@ async def find_person(con, account_id: int, *, http=None, sleep=asyncio.sleep, f
             company_id=lead["sellbird_company_id"], first_name=first, last_name=last, email=email,
             email_status=status, email_verified=status == "verified", title=title, source=source,
             source_url=evidence), lead_source="hunter")
+        await st.update_prospect_email(pid, email, status)  # a repeat find keeps the row, so store the new grade
     log(con, "person_found", "hunter", target=f"account:{account_id}", prospect=pid, status=status, source=source,
         sendable=ok, reason=why)
     con.commit()

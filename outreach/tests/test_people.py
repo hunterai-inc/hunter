@@ -82,3 +82,34 @@ async def test_a_company_that_does_not_fit_gets_no_person_search(con):
     company, account = await add_company(con)
     with pytest.raises(ValueError, match="not ready for email"):
         await people.find_person(con, account, http=Web(site()).client(), sleep=Sleeps(), finder=finder("", "", []))
+
+
+async def test_finding_the_same_address_again_replaces_its_stored_grade(con):
+    _, account = await ready(con)
+    web = lambda: Web(site()).client()
+    first = await people.find_person(con, account, http=web(), sleep=Sleeps(),
+                                     finder=finder("ana.avery@lakeview.example", "verified", []))
+    assert first["sendable"]
+    second = await people.find_person(con, account, http=web(), sleep=Sleeps(),
+                                      finder=finder("ana.avery@lakeview.example", "guess", []))
+    assert not second["sendable"]
+    st = await sb.state()
+    row = await st.get_prospect_by_email("ana.avery@lakeview.example")
+    assert row.email_status == "guess" and not row.email_verified
+    last = con.execute("SELECT payload FROM event WHERE type='person_found' ORDER BY rowid DESC").fetchone()
+    assert '"sendable": false' in last["payload"]
+
+
+async def test_a_different_person_at_the_same_company_is_added_and_named_by_the_latest_event(con):
+    _, account = await ready(con)
+    web = lambda: Web(site()).client()
+    await people.find_person(con, account, http=web(), sleep=Sleeps(),
+                             finder=finder("ana.avery@lakeview.example", "verified", []))
+    await people.find_person(con, account, http=web(), sleep=Sleeps(),
+                             finder=finder("ana@lakeview.example", "verified", []))
+    st = await sb.state()
+    old = await st.get_prospect_by_email("ana.avery@lakeview.example")
+    new = await st.get_prospect_by_email("ana@lakeview.example")
+    assert old and new and old.id != new.id
+    last = con.execute("SELECT payload FROM event WHERE type='person_found' ORDER BY rowid DESC").fetchone()
+    assert new.id in last["payload"]
