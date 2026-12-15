@@ -1,0 +1,109 @@
+import pytest
+from conftest import (BOOKING, DRAFTED_AT, add_company, add_person, buyer_fact, drafted, emails, fit_company,
+                      save_settings)
+
+from hunter_outreach import drafts, sb
+
+
+async def prepared(con):
+    save_settings(con)
+    company, account = await add_company(con)
+    url = fit_company(con, account)
+    await add_person(con, company, account)
+    return account, url
+
+
+async def test_the_context_has_the_site_the_person_the_rules_and_the_footer_hunter_adds(con):
+    account, _ = await prepared(con)
+    out = drafts.context(con, account)
+    assert out["person"]["email"] == "ana@lakeview.example" and out["company"] == "Lakeview Dental"
+    assert any(BOOKING in p["text"] for p in out["pages"]) and out["buyer_quotes"] == []
+    assert "12 Harbor Road" in out["footer_added"] and len(out["rules"]) >= 4
+
+
+async def test_a_good_draft_is_saved_as_three_emails_waiting_for_approval_with_the_footer_added(con):
+    account, ids = await drafted(con)
+    saved = {r["step"]: r for r in sb.rows("SELECT * FROM outbox ORDER BY step")}
+    assert [saved[s]["status"] for s in (1, 2, 3)] == ["pending_review"] * 3
+    assert saved[1]["to_email"] == "ana@lakeview.example" and saved[1]["campaign_id"] == f"hunter:{account}:1"
+    assert saved[1]["body"].startswith("Hi Ana,") and saved[1]["body"].endswith(sb.DEFAULT_OPT_OUT_LINE)
+    assert "Sam Rivera\n\n12 Harbor Road" in saved[1]["body"]
+    assert [saved[s]["send_at"] for s in (1, 2, 3)] == ["2026-12-01T15:00:00", "2026-12-04T15:00:00", "2026-12-08T15:00:00"]
+    reasons = con.execute("SELECT COUNT(*) FROM event WHERE type='outreach_draft'").fetchone()[0]
+    assert reasons == 3
+
+
+async def test_a_quote_not_on_the_company_s_page_is_refused_with_the_reason(con):
+    account, url = await prepared(con)
+    bad = emails(url)
+    bad[0]["sources"] = [{"kind": "site", "url": url, "quote": "We have a robot receptionist on duty."}]
+    out = await drafts.save(con, account, bad, now=DRAFTED_AT)
+    assert not out["saved"] and any("Step 1" in p for p in out["problems"])
+    assert sb.rows("SELECT * FROM outbox") == []
+
+
+async def test_a_draft_must_cite_the_site_and_a_buyer_when_the_brain_has_buyer_quotes(con, tmp_path):
+    account, url = await prepared(con)
+    fact = buyer_fact(con, tmp_path)
+    without = await drafts.save(con, account, emails(url), now=DRAFTED_AT)
+    assert not without["saved"] and "Cite at least one buyer quote from the brain." in without["problems"]
+    nothing = emails(url)
+    for e in nothing:
+        e["sources"] = []
+    assert "Cite at least one quote from this company's own site." in (await drafts.save(con, account, nothing))["problems"]
+    assert (await drafts.save(con, account, emails(url, buyer=fact), now=DRAFTED_AT))["saved"]
+
+
+@pytest.mark.parametrize("step, field, value, problem", [
+    (1, "body", "We think you will love this! " * 3, "Step 1"),
+    (1, "subject", "A very long subject line that keeps on going", "Step 1"),
+    (3, "body", "Hi Ana,\n\n" + "word " * 40, "Step 3"),
+    (1, "angle", "", "angle"),
+])
+async def test_sellbird_s_style_rules_and_the_angle_are_enforced(con, step, field, value, problem):
+    account, url = await prepared(con)
+    bad = emails(url)
+    bad[step - 1][field] = value
+    out = await drafts.save(con, account, bad, now=DRAFTED_AT)
+    assert not out["saved"] and any(problem in p for p in out["problems"])
+
+
+async def test_exactly_three_steps_are_needed(con):
+    account, url = await prepared(con)
+    with pytest.raises(ValueError, match="exactly three emails"):
+        await drafts.save(con, account, emails(url)[:2])
+
+
+async def test_a_new_draft_replaces_an_unapproved_one_but_never_an_approved_one(con):
+    account, first = await drafted(con)
+    url = "https://lakeview.example/booking"
+    again = await drafts.save(con, account, emails(url), now=DRAFTED_AT)
+    states = {r["id"]: r["status"] for r in sb.rows("SELECT id, status FROM outbox")}
+    assert all(states[i] == "cancelled" for i in first) and all(states[i["id"]] == "pending_review" for i in again["items"])
+    st = await sb.state()
+    await st.update_outbox_item(again["items"][0]["id"], status="approved")
+    with pytest.raises(ValueError, match="already has approved or sent emails"):
+        await drafts.save(con, account, emails(url), now=DRAFTED_AT)
+
+
+async def test_a_company_without_a_sendable_person_cannot_be_drafted(con):
+    save_settings(con)
+    company, account = await add_company(con)
+    fit_company(con, account)
+    await add_person(con, company, account, status="guess")
+    with pytest.raises(ValueError, match="no person with an address"):
+        drafts.context(con, account)
+
+
+async def test_a_buyer_source_must_be_a_quote_from_a_won_deal(con, tmp_path):
+    account, url = await prepared(con)
+    won = buyer_fact(con, tmp_path)
+    con.execute("UPDATE object SET props=json_set(props, '$.outcome', 'lost') WHERE type='deal'")
+    lost = await drafts.save(con, account, emails(url, buyer=won), now=DRAFTED_AT)
+    assert not lost["saved"] and f"Step 2: Fact {won} is not a quote from a deal you won." in lost["problems"]
+    con.execute("UPDATE object SET props=json_set(props, '$.outcome', 'won') WHERE type='deal'")
+    page_fact = con.execute("SELECT id FROM fact WHERE predicate != 'pain' LIMIT 1").fetchone()
+    other = page_fact[0] if page_fact else won + 1000
+    out = await drafts.save(con, account, emails(url, buyer=other), now=DRAFTED_AT)
+    assert not out["saved"] and any(f"Fact {other} is not a quote" in p for p in out["problems"])
+    assert (await drafts.save(con, account, emails(url, buyer=won), now=DRAFTED_AT))["saved"]

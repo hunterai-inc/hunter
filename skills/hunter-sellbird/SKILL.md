@@ -1,13 +1,14 @@
 ---
 name: hunter-sellbird
-description: Connect Hunter to Sellbird and hand Sellbird what Hunter has learned. Use when the person mentions Sellbird, outbound, cold email, outreach, reply rates or who replies, or asks to improve, steer or update their outreach from Hunter's findings.
+description: Connect Hunter to an existing Sellbird and hand Sellbird what Hunter has learned. Use when the person already runs Sellbird, or asks who replies, or asks to improve, steer or update that Sellbird from Hunter's findings. To find companies and send email from Hunter itself, use hunter-outreach instead.
 ---
 
-# Hunter and Sellbird
+# Hunter and an existing Sellbird
 
-Sellbird finds companies, writes and sends email, and handles replies. Hunter knows which
-deals were won, who replied and what buyers said. You connect the two. The person should
-never need a terminal.
+This skill is for a person who already runs Sellbird. Sellbird finds companies, writes and
+sends email, and handles replies. Hunter knows which deals were won, who replied and what
+buyers said. You connect the two. The person should never need a terminal. To find companies and
+send email from Hunter itself, use the `hunter-outreach` skill.
 
 ## Bring Sellbird's results in
 

@@ -7,12 +7,15 @@ what **Claude** does when it uses Hunter.
 ## The short version
 
 - Hunter keeps everything in one folder on your computer.
-- Hunter's code makes no network calls, calls no model and holds no keys. It sends no usage
-  data.
+- The brain (`hunter-ai`) makes no network calls, calls no model and holds no keys. The
+  outreach package (`hunter-outreach`) reaches company websites, the search providers you approve
+  and Gmail, and holds the Gmail permission in this computer's keychain. Hunter sends no usage
+  data. The only email it sends is one you approved.
 - Claude is a hosted model. Whatever Claude reads through Hunter to answer you, such as a
   transcript, goes to Anthropic in the same way as anything else in your chat.
-- Hunter writes outside its own folder in exactly one case: one marked section in Sellbird's
-  knowledge file, after you approve the text.
+- Hunter writes outside its own folder in one case: one marked section in an existing
+  Sellbird's knowledge file, after you approve the text. Outreach also sends the emails you
+  approved, from your Gmail.
 
 ## Where your files live
 
@@ -27,6 +30,7 @@ another folder. It is outside any repository on purpose.
     hunter.db                 everything Hunter knows, in one SQLite file
     reports/                  win-loss-<date>.html and .txt
     sellbird-backups/         copies of Sellbird's knowledge file, taken before each write
+    outreach/data/sellbird.db the outreach records: companies, people, emails, sends, replies
   demo/                       the invented company, kept apart from yours
     hunter.db
     sample/                   the invented exports and calls
@@ -68,25 +72,46 @@ for Sellbird, the default folder for your system.
 | The demo's invented files | `sample/` in the demo workspace |
 | One marked section | Sellbird's `skills/product_knowledge.md`, only with the id of a text you previewed |
 
-It never writes to a CRM. It never changes the files you import. It never changes Sellbird's
-database. With the hunt set up, its connector runs inside Sellbird and keeps what it learns in
-Hunter's own folder; Sellbird acts on its hold or cancel answer. When the connector asks Claude,
-it goes through Sellbird's own runtime, and Sellbird records that usage in its own database.
+It never writes to a CRM. It never changes the files you import. It never changes an existing
+Sellbird's database. Outreach keeps its own records in Sellbird's database format, in the
+workspace's `outreach` folder, and its decisions in the brain's event log.
 
-With the hunt set up, Hunter's connector holds or cancels cold email inside Sellbird through Sellbird's send rule. It never sends an email and never edits one.
+Outreach sends email only after you approve it, through six checks that hold the email whenever
+Hunter is unsure. See [Outreach](outreach.md#the-six-send-checks).
+
+## What `hunter-outreach` reaches, stores and keeps
+
+**What it reaches:**
+
+- **Company websites.** Only the website of a company outreach found, up to six pages, obeying
+  its robots.txt, one request a second. The request uses the user agent `HunterBot`, which names
+  Hunter's repository and never you.
+- **Search providers.** OpenStreetMap's place search and map data are used first. A paid
+  provider is used only after you approve the spend.
+- **Email-checking providers**, only if you saved their keys. Each person found can use one paid
+  check, and Claude asks you first.
+- **Gmail.** To send the emails you approved, and to read replies on threads it started.
+
+**What it stores:**
+
+- The outreach records file, at `<HUNTER_HOME>/<workspace>/outreach/data/sellbird.db`: companies,
+  people, emails, sends, replies and opt-outs.
+- The brain's event log, in the workspace's `hunter.db`: each send, hold, cancel and decision, with its reason.
+
+**What it keeps in the keychain:** the Gmail permission and any paid keys, in the macOS keychain
+under the service name `hunter-outreach`. They are never in a file.
 
 ## What leaves your computer
 
-**From Hunter's own code: nothing.** There is no code in `src/hunter` that opens a network connection.
+**From the brain: nothing.** There is no code in `src/hunter` that opens a network connection.
 There is no telemetry, no crash reporting and no update check.
 
-With the hunt set up, two more things happen, both inside Sellbird's process:
+**From outreach:** the requests listed above, and the emails you approved. Two more things happen:
 
-- **Prospects' public web pages are read.** Only the website of a company Sellbird found, up to
-  six pages, obeying its robots.txt, one request a second. The request names Hunter's
-  repository, never you. The page text is saved under `HUNTER_HOME` and cleared after 90 days.
-- **Those pages are sent to Claude** through Sellbird's Claude Code runtime, with your checks,
-  to answer them. This uses your Claude plan, as Sellbird's writer already does.
+- **Prospects' public web pages are saved.** The page text is saved under `HUNTER_HOME` and
+  cleared after 90 days.
+- **Those pages go to Claude**, in chat, with your checks, when Claude answers them. They are part of
+  your chat like anything else Claude reads.
 
 **Through Claude: what Claude reads.** Hunter returns tool results to Claude, and Claude is a
 hosted model. When Claude reads a conversation to record facts, the text of that conversation
@@ -120,8 +145,8 @@ can read your home folder can read the database.
 
 ## The event log
 
-Hunter logs imports, conversations read, facts reviewed, Sellbird syncs and briefs written
-or removed. The log is append-only: the database refuses updates and deletes on that table.
+Hunter logs imports, conversations read, facts reviewed, Sellbird syncs, briefs written
+or removed, and every outreach send, hold, cancel and decision. The log is append-only: the database refuses updates and deletes on that table.
 It is a record for you, kept in the same file. It is not sent anywhere.
 
 ## The demo

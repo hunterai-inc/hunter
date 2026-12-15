@@ -1,0 +1,13 @@
+hunter-outreach
+Copyright 2026 The Hunter authors
+
+This package is licensed under the GNU Affero General Public License, version 3 only
+(AGPL-3.0-only). The full text is in LICENSE.
+
+It is built on Sellbird (https://github.com/ethanplusai/sellbird), by Sellbird's authors,
+licensed under AGPL-3.0-only. hunter-outreach installs Sellbird as a dependency at commit
+b9787e43dd06f75fb000b42aab8cd611fd93abb4 and calls its code unchanged. Sellbird's code is
+not copied into this repository and is not modified.
+
+The rest of Hunter, the hunter-ai package in the parent folder, is licensed under
+Apache-2.0. A bundle that contains both packages is distributed under AGPL-3.0 as a whole.

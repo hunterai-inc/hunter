@@ -1,0 +1,409 @@
+import asyncio
+import os
+import re
+import tempfile
+from datetime import datetime
+from types import SimpleNamespace
+
+# Before hunter_outreach.sb chooses Sellbird's folder, and before anything imports Sellbird.
+os.environ["HUNTER_HOME"] = tempfile.mkdtemp(prefix="hunter-outreach-test-")
+os.environ.pop("HUNTER_WORKSPACE", None)
+
+import httpx  # noqa: E402
+import keyring  # noqa: E402
+import keyring.backend  # noqa: E402
+import keyring.errors  # noqa: E402
+import pytest  # noqa: E402
+
+from hunter import store  # noqa: E402
+from hunter_outreach import pages  # noqa: E402
+
+
+class MemoryKeyring(keyring.backend.KeyringBackend):
+    """The operating system's keychain, kept in memory for tests."""
+
+    priority = 1
+
+    def __init__(self):
+        super().__init__()
+        self.items = {}
+
+    def get_password(self, service, username):
+        return self.items.get((service, username))
+
+    def set_password(self, service, username, password):
+        self.items[(service, username)] = password
+
+    def delete_password(self, service, username):
+        if self.items.pop((service, username), None) is None:
+            raise keyring.errors.PasswordDeleteError(username)
+
+
+@pytest.fixture(autouse=True)
+def memory_keyring():
+    ring = MemoryKeyring()
+    keyring.set_keyring(ring)
+    return ring
+
+
+@pytest.fixture
+def con(tmp_path, monkeypatch):
+    from hunter_outreach import registry
+
+    monkeypatch.setenv("HUNTER_HOME", str(tmp_path / "hunter"))
+    monkeypatch.delenv("HUNTER_WORKSPACE", raising=False)
+    registry.register()
+    connection = store.connect()
+    yield connection
+    connection.close()
+
+
+SETTINGS = {
+    "sender_name": "Sam Rivera", "address": "sam@owner.example",
+    "postal_address": "12 Harbor Road, Springfield, IL 62701", "daily_limit": 20,
+    "hours_start": "09:00", "hours_end": "17:00", "timezone": "America/Chicago", "ramp_start": "2026-11-01",
+}
+
+
+def save_settings(con, **changes):
+    from hunter import actions
+
+    shown = actions.preview(con, "save_outreach_settings", 0, {**SETTINGS, **changes})
+    return actions.run(con, shown["preview_id"], "test")["settings"]
+
+
+class _Trickle(httpx.AsyncByteStream):
+    """A body that never finishes: a few bytes, then a pause, over and over."""
+
+    async def __aiter__(self):
+        for _ in range(1000):
+            await asyncio.sleep(0.05)
+            yield b"<p>x</p>"
+
+
+class Web:
+    """Invented websites served from memory, through httpx.MockTransport. Every request is recorded."""
+
+    def __init__(self, sites: dict):
+        self.sites, self.requests, self.agents = sites, [], set()
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(str(request.url))
+        self.agents.add(request.headers.get("user-agent", ""))
+        site = self.sites.get(request.url.host)
+        if site is None:
+            return httpx.Response(404)
+        path = request.url.path
+        if path in site.get("redirects", {}):
+            return httpx.Response(301, headers={"location": site["redirects"][path]})
+        if path == "/robots.txt":
+            if site.get("robots_raises"):
+                raise httpx.ConnectError("connection refused")
+            if "robots_status" in site:
+                return httpx.Response(site["robots_status"], text="")
+            robots = site.get("robots")
+            return httpx.Response(200, text=robots) if robots is not None else httpx.Response(404)
+        body = site.get("pages", {}).get(path)
+        if body is None:
+            return httpx.Response(404)
+        if site.get("trickle"):
+            return httpx.Response(200, stream=_Trickle(), headers={"content-type": "text/html"})
+        content = body.encode() if isinstance(body, str) else body
+        return httpx.Response(200, content=content, headers={"content-type": site.get("type", "text/html; charset=utf-8")})
+
+    def client(self, agent: bool = True) -> httpx.AsyncClient:
+        headers = {"User-Agent": pages.USER_AGENT} if agent else {}
+        return httpx.AsyncClient(transport=httpx.MockTransport(self), headers=headers,
+                                 timeout=pages.TIMEOUT, follow_redirects=True)
+
+
+class Sleeps:
+    def __init__(self):
+        self.calls = []
+
+    async def __call__(self, seconds):
+        self.calls.append(seconds)
+
+
+# check slug -> (a sentence meaning yes, a sentence meaning no)
+MARKERS = {
+    "phone_only_booking": ("We take appointments by phone only.", "Book online any time with our online booking."),
+    "several_dentists": ("Dr. Avery and Dr. Brooks see patients", "Our dentist, Dr. Avery, sees every patient"),
+    "evening_hours": ("Open until 8 pm on weekdays.", "We close at 5 pm every day."),
+}
+CHECKS = [
+    {"slug": "phone_only_booking", "question": "Is booking done by phone only, with no online booking?", "role": "must"},
+    {"slug": "several_dentists", "question": "Does the practice have more than one dentist?", "role": "must"},
+    {"slug": "evening_hours", "question": "Is the practice open in the evening or at weekends?", "role": "nice"},
+]
+
+
+def dental(phone_only=True, two=True, evenings=False, robots=""):
+    """An invented dental practice website: a home page linking to booking, team and blog pages."""
+    pick = lambda slug, yes: MARKERS[slug][0 if yes else 1]
+    return {"robots": robots, "pages": {
+        "/": ("<html><body><h1>Smile Dental</h1><p>Family dentistry since 1998. We look after the whole family, "
+              "from first teeth to dentures, in a calm and friendly practice near the park.</p>"
+              '<a href="/booking">Book a visit</a> <a href="/team">Our team</a> <a href="/blog">Blog</a></body></html>'),
+        "/booking": f"<html><body><p>{pick('phone_only_booking', phone_only)}</p><p>{pick('evening_hours', evenings)}</p></body></html>",
+        "/team": f"<html><body><p>{pick('several_dentists', two)} at our practice.</p></body></html>",
+        "/blog": "<html><body><p>Ten tips for brighter teeth.</p></body></html>",
+    }}
+
+
+def pages_in(prompt: str) -> dict[str, str]:
+    parts = re.split(r"^=== (\S+) ===$", prompt, flags=re.M)
+    return {parts[i]: parts[i + 1] for i in range(1, len(parts) - 1, 2)}
+
+
+async def think(prompt: str) -> dict:
+    """A stand-in for Claude: answers each check from the marker sentences on the pages."""
+    found, answers = pages_in(prompt), []
+    for slug, (yes, no) in MARKERS.items():
+        if f"- {slug}:" not in prompt:
+            continue
+        for url, text in found.items():
+            if yes in text or no in text:
+                answer, quote = ("yes", yes) if yes in text else ("no", no)
+                answers.append({"slug": slug, "answer": answer, "quote": quote, "url": url})
+                break
+        else:
+            answers.append({"slug": slug, "answer": "unclear", "reason": "not on the pages"})
+    return {"answers": answers}
+
+
+def connect(address="sam@owner.example"):
+    """Gmail connected, as the sign-in would leave it: the client and the token in the keychain."""
+    import json
+
+    from hunter_outreach import keychain
+
+    keychain.put("gmail-client", json.dumps({"client_id": "cid", "client_secret": "csecret"}))
+    keychain.Tokens(address).save({"refresh_token": "r1"})
+
+
+def domain_checked(con, domain="owner.example", ready=True, ts=None):
+    import json
+
+    from hunter.store import now
+
+    con.execute("INSERT INTO event(ts, type, actor, payload) VALUES (?, 'domain_checked', 'test', ?)",
+                (ts or now(), json.dumps({"domain": domain, "ready": ready, "results": []})))
+    con.commit()
+
+
+TARGET = {"industries": ["dentist"], "cities": ["Denver, CO"], "company_size": "2 to 20 staff",
+          "titles": ["Owner", "Practice manager"], "offer": "A phone answering service for busy dental practices."}
+
+
+def save_target(con, **changes):
+    from hunter import actions
+
+    shown = actions.preview(con, "save_target", 0, {**TARGET, **changes})
+    return actions.run(con, shown["preview_id"], "test")["target"]
+
+
+async def add_company(con, name="Lakeview Dental", domain="lakeview.example", location="Denver, CO"):
+    """One company in the outreach records, synced into the brain as a lead."""
+    from hunter import checks
+    from hunter_outreach import find, sb
+
+    st = await sb.state()
+    company = await st.add_company(sb.Company(name=name, domain=domain, website=f"https://{domain}",
+                                              location=location, source="discover:osm"))
+    find.sync(con)
+    return company, checks.account_for_company(con, company)
+
+
+BOOKING = "We take appointments by phone only."
+TEAM = "Dr. Avery and Dr. Brooks see patients"
+EVENINGS = "Open until 8 pm on weekdays."
+
+
+def fit_company(con, account, domain="lakeview.example"):
+    """The company's saved page and a reading that passes every check, as Claude would record it in chat."""
+    from hunter import checks
+
+    if not checks.active_set(con):
+        checks.save_set(con, CHECKS, "A phone answering service for busy dental practices.", "test")
+        con.commit()
+    url = f"https://{domain}/booking"
+    checks.save_page(con, account, url, f"{BOOKING} {EVENINGS} {TEAM} at our practice.")
+    con.commit()
+    checks.record_answers(con, account, [
+        {"slug": "phone_only_booking", "answer": "yes", "quote": BOOKING, "url": url},
+        {"slug": "several_dentists", "answer": "yes", "quote": TEAM, "url": url},
+        {"slug": "evening_hours", "answer": "yes", "quote": EVENINGS, "url": url},
+    ], "test")
+    return url
+
+
+async def add_person(con, company, account, email="ana@lakeview.example", status="verified", source="finder"):
+    """A person at the company, as outreach_find_person leaves one."""
+    from hunter.store import log
+    from hunter_outreach import find, people, sb
+
+    st = await sb.state()
+    pid = await st.add_prospect(sb.Prospect(company_id=company, first_name="Ana", last_name="Avery", title="Owner",
+                                            email=email, email_status=status, email_verified=status == "verified",
+                                            source=source), lead_source="hunter")
+    ok, why = people.address_ok(email, status, source)
+    log(con, "person_found", "test", target=f"account:{account}", prospect=pid, status=status, source=source,
+        sendable=ok, reason=why)
+    con.commit()
+    find.sync(con)
+    return pid
+
+
+NOW = datetime(2026, 12, 14, 17, 0)  # a Monday: 10:00 in Denver, 11:00 in Chicago (naive UTC, like Sellbird)
+DRAFTED_AT = datetime(2026, 12, 1, 15, 0)  # a Tuesday, in the past, so Sellbird's claim of a due email works
+
+
+def emails(url="https://lakeview.example/booking", buyer=None):
+    site = {"kind": "site", "url": url, "quote": BOOKING}
+    second = [site] + ([{"kind": "buyer", "fact_id": buyer, "quote": "The phones never stop ringing at lunch."}]
+                       if buyer else [])
+    return [
+        {"step": 1, "subject": "Phone bookings at Lakeview", "angle": "Phone only booking misses evening callers",
+         "body": "Hi Ana,\n\nYour booking page says appointments are by phone only. Busy front desks often miss "
+                 "evening calls. Would a short call next week be useful?", "sources": [site]},
+        {"step": 2, "subject": "Lunchtime calls at Lakeview",
+         "body": "Hi Ana,\n\nOne more thought on phone bookings. Owners we work with told us the phones never stop "
+                 "at lunch. Is that true at Lakeview too?", "sources": second},
+        {"step": 3, "subject": "Last note on bookings",
+         "body": "Hi Ana,\n\nThis is my last note. Reply any time if phone bookings become a priority.",
+         "sources": []},
+    ]
+
+
+def buyer_fact(con, tmp_path):
+    """A won deal whose buyer said something, as the brain holds it after an import and a read."""
+    from hunter import facts, ingest
+
+    deals = tmp_path / "deals.csv"
+    deals.write_text("Record ID,Deal Name,Deal Stage,Associated Company,Company Domain\n"
+                     "1,Harbor expansion,Closed Won,Harbor Dental,harbor.example\n")
+    ingest.import_csv(con, deals)
+    calls = tmp_path / "calls"
+    calls.mkdir()
+    (calls / "a.md").write_text("deal: Harbor expansion\ndate: 2026-10-01\ntype: call\n\n"
+                                "Buyer: The phones never stop ringing at lunch.\n")
+    ingest.import_conversations(con, calls)
+    interaction = con.execute("SELECT from_id FROM link WHERE type='interaction_deal'").fetchone()[0]
+    facts.record(con, interaction, [{"type": "pain", "value": "busy phones", "quote": "The phones never stop ringing at lunch."}])
+    return con.execute("SELECT id FROM fact WHERE predicate='pain'").fetchone()[0]
+
+
+async def drafted(con, **settings_changes):
+    """Lakeview Dental, fitting, with Ana's verified address and a saved three-email draft."""
+    from hunter_outreach import drafts, settings
+
+    if not settings.current(con):
+        save_settings(con, **settings_changes)
+    company, account = await add_company(con)
+    url = fit_company(con, account)
+    await add_person(con, company, account)
+    out = await drafts.save(con, account, emails(url), now=DRAFTED_AT)
+    assert out["saved"], out
+    return account, [item["id"] for item in out["items"]]
+
+
+async def approve(con, ids):
+    from hunter import actions
+    from hunter_outreach import batch
+
+    shown = batch.preview(con, ids)
+    done = actions.run(con, shown["preview_id"], "test")
+    await batch.after_run(con, done)
+    return done
+
+
+async def sendable(con, **changes):
+    """One approved sequence to Ana at Lakeview Dental, Gmail connected and the domain checked."""
+    save_settings(con, **changes)
+    connect()
+    domain_checked(con)
+    account, ids = await drafted(con)
+    await approve(con, ids)
+    return account, ids
+
+
+def item(item_id):
+    from hunter_outreach import sb
+
+    return sb.rows("SELECT * FROM outbox WHERE id=?", (item_id,))[0]
+
+
+class StandInGmail:
+    """The same methods as Sellbird's GmailProvider, recording every send. No network.
+
+    `threads` maps a Gmail thread id to the From address of each message in it, in order. Every
+    send adds the owner's address to its thread; a test adds a reply that never reached the inbox.
+    `_request` answers Gmail's thread read from it, as Sellbird's provider does: None for an error.
+    """
+
+    def __init__(self, inbox=(), fail=None, address="sam@owner.example"):
+        self.sent, self.inbox, self.fail, self.confirmed = [], list(inbox), fail, 0
+        self.address, self.threads, self.requests = address, {}, []
+
+    def is_configured(self):
+        return True
+
+    async def send_email(self, to_email, subject, body, thread_ref="", in_reply_to="", headers=()):
+        if self.fail == "raise":
+            raise RuntimeError("Gmail send outcome is unknown")
+        if self.fail == "refuse":
+            return SimpleNamespace(ok=False, error="gmail send failed", message_id="", thread_ref="")
+        n = len(self.sent) + 1
+        self.sent.append({"to": to_email, "subject": subject, "body": body, "thread_ref": thread_ref,
+                          "in_reply_to": in_reply_to, "headers": list(headers)})
+        thread = thread_ref or f"t{n}"
+        self.threads.setdefault(thread, []).append(self.address)
+        return SimpleNamespace(ok=True, message_id=f"<m{n}@mail.example>", thread_ref=thread, error="")
+
+    async def _request(self, method, path, **kwargs):
+        self.requests.append((method, path, kwargs))
+        if self.fail == "thread_raise":
+            raise RuntimeError("Gmail thread read failed")
+        if self.fail == "thread" or not path.startswith("/threads/"):
+            return None
+        senders = self.threads.get(path.removeprefix("/threads/"))
+        if senders is None:
+            return None  # Gmail's 404, which Sellbird's request answers with None
+        return {"id": path.removeprefix("/threads/"), "messages": [
+            {"id": f"g{n}", "payload": {"headers": [{"name": "From", "value": f"Someone <{who}>"}]}}
+            for n, who in enumerate(senders)]}
+
+    async def get_replies(self, limit=500):
+        if self.fail == "read":
+            raise RuntimeError("Gmail read failed")
+        return list(self.inbox)
+
+    def confirm_read(self):
+        self.confirmed += 1
+
+
+def inbound(from_email, body, subject="Re: Phone bookings at Lakeview", provider_id="r1", in_reply_to="", bounce=False,
+            thread_ref=""):
+    from hunter_outreach import sb
+
+    return sb.InboundMessage(provider_id=provider_id, from_email=from_email, subject=subject, body=body,
+                             in_reply_to=in_reply_to, is_bounce=bounce, thread_ref=thread_ref)
+
+
+async def no_sleep(seconds):
+    return None
+
+
+async def second_sendable(con, email="ben@harbor.example"):
+    """A second approved sequence, to Harbor Dental, beside the one sendable() made."""
+    from hunter_outreach import drafts
+
+    company, account = await add_company(con, name="Harbor Dental", domain="harbor.example")
+    url = fit_company(con, account, domain="harbor.example")
+    await add_person(con, company, account, email=email)
+    out = await drafts.save(con, account, emails(url), now=DRAFTED_AT)
+    assert out["saved"], out
+    ids = [i["id"] for i in out["items"]]
+    await approve(con, ids)
+    return account, ids

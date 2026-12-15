@@ -1,8 +1,9 @@
 # Known issues
 
 These are problems Hunter has and has not fixed. Each line says what you would see and
-whether it could make cold email go out when it should not. For every item here the answer is
-no. A problem that could do that is fixed, not listed.
+whether it could make cold email go out when it should not. For almost every item here the
+answer is no. The reply limits under Outreach say what they could do, and what to do about
+them. A problem that could do that without a way around it is fixed, not listed.
 
 Where an item says it is for the security review, that review has not been done yet.
 
@@ -22,11 +23,38 @@ Where an item says it is for the security review, that review has not been done 
   later file's skipped rows.** The number in the report's data gaps can be too low. Cold
   email: no. The number is only shown.
 
-## Sellbird
+## Outreach
 
-- **`sellbird connect` asks for a yes at its own prompt.** Hunter has no flag to answer it in
-  advance, so you or Claude answer it when it runs. Cold email: no. It happens during setup,
-  before any company is checked.
+- **The Claude Desktop extension file is the brain only.** Outreach needs the Claude Code
+  plugin. Cold email: no. Without the outreach server, nothing is sent.
+- **Starting the sender at login works on macOS only.** On other systems the owner would have to
+  start the sender another way. Cold email: no. A sender that is not running sends nothing.
+- **Sellbird's discovery reads a `.env` file found above its installed folder, if one exists
+  there.** That is Sellbird's own behaviour, and Hunter does not change it. A stray file could
+  supply a key you did not mean to use. Cold email: no. It affects finding companies, not sending.
+- **Without a paid email-checking key, few addresses grade as verified.** Most addresses Hunter
+  can email are then ones the company publishes on its own site. Cold email: no. An address
+  Hunter is unsure of waits.
+- **After an update, the macOS keychain may ask once to let the sender read the Gmail
+  permission.** Allow it, or the sender cannot send. Cold email: no. A refusal holds every email.
+- **A reply in a new Gmail thread can be missed.** Before every follow-up, Hunter reads the
+  thread it started and holds the follow-up if anyone but you wrote in it, even a reply you
+  archived or one over a week old. If the inbox goes unread for over six days, sending pauses
+  itself. A reply in a new thread is found only by the inbox read, by the person's address. So a
+  colleague who writes from another address in a new thread is not matched, and a reply in a new
+  thread that you archive before the sender's next read (about a minute) is not seen. Cold email:
+  the person's follow-ups are not cancelled by it, so one could still go out on schedule. If you
+  see such a reply, ask Claude to pause outreach.
+- **A reply found only by reading the thread is not read for its words.** Hunter reads only who
+  wrote in the thread. It cancels the follow-ups and counts the reply, but the reply is not shown
+  for sorting, and opt-out wording in it is not checked. Cold email: no more emails in that
+  sequence go to the person, but the address is not added to do-not-contact. Read the reply in
+  Gmail, and add the address to your do-not-contact list if they asked to stop.
+- **Some opt-out phrasings are not recognised.** Hunter uses Sellbird's opt-out wording rules
+  as they are. A phrase such as "remove us from your list" is not read as an opt-out. Such a
+  reply still cancels that person's follow-ups, but the address is not added to do-not-contact.
+  Cold email: that address could be written to again if it is found again later. Add it to your
+  do-not-contact list in the outreach settings.
 
 ## Politeness when reading websites
 
@@ -38,7 +66,7 @@ Where an item says it is for the security review, that review has not been done 
 - **The check benchmark (`bench/checks`) scores a quote as matching when it overlaps the true
   quote in either direction.** A quote that is much longer or shorter than the true one can
   still score as right, so the measured numbers can read a little high. Cold email: no. That
-  benchmark grades the same prompt the connector uses to answer checks, and it never decides a
+  benchmark grades the same prompt the fit check uses, and it never decides a
   send.
 
 ## The preview id
@@ -89,5 +117,5 @@ This one is not fixed. It is set aside for the security review.
 
 - **Page text can imitate the markers that set it apart.** Hunter marks page text as
   information, not instructions, but a page could write text that looks like those markers.
-  Cold email: no. A yes or no must still quote the page word for word, and Hunter never sends
-  email itself.
+  Cold email: no. A yes or no must still quote the page word for word, and an email still needs
+  the owner's approval and the six send checks.

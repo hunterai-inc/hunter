@@ -115,4 +115,4 @@ Editing that file is a job for a developer; there is no chat tool for it yet.
 The reading skill tells Claude not to record names, phone numbers or other personal details
 as values. A quote is copied as it stands, so if a buyer's sentence contains a name, the
 stored quote contains it too. The quotes stay in Hunter's file on your computer unless you
-approve a [Sellbird brief](sellbird.md#the-brief), which contains some of them.
+approve a [Sellbird brief](outreach.md#the-brief), which contains some of them.

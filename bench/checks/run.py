@@ -1,7 +1,7 @@
 """Run the check benchmark against the real Claude Code CLI, the way the connector asks it.
 
 Run by hand, not in CI: it needs Claude Code signed in and uses your plan's usage.
-    uv run --project connector python bench/checks/run.py
+    uv run --project outreach python bench/checks/run.py
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sites  # noqa: E402
 
 from hunter.facts import quote_problem  # noqa: E402
-from hunter_sellbird import judge  # noqa: E402
+from hunter_outreach import judge  # noqa: E402
 
 CHECKS = [
     {"slug": "phone_only_booking", "question": "Is booking done by phone only, with no online booking?", "role": "must"},

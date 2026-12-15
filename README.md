@@ -22,8 +22,8 @@ Answers come as counts, and every fact about what a buyer said carries their own
   <a href="https://github.com/hunterai-inc/hunter/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/hunterai-inc/hunter?style=flat&logo=github&label=stars&color=333333"></a>
 </p>
 
-> **Status: early.** Everything below is built and tested. No company has used Hunter yet,
-> and no release is published yet: the install steps work once the first release is out.
+> Everything below is built and tested. No company has used Hunter yet, and no release is
+> published yet: the install steps work once the first release is out.
 > See [What Hunter will and will not claim](#what-hunter-will-and-will-not-claim).
 
 ## The report
@@ -47,7 +47,8 @@ Everything happens in chat. Hunter is a set of tools Claude uses, and a place th
 | **Count what separates won from lost** | Hunter compares closed deals with Fisher's exact test, corrects for the number of comparisons it made, and labels each pattern strong, preliminary, no clear difference or insufficient data. | [Patterns and statistics](docs/patterns-and-statistics.md) |
 | **Answer in chat** | "Why are we losing deals?" gets counts with their denominators and the quotes behind them. Three goals: who buys, who books a meeting, who replies. | [Tools](docs/tools.md) |
 | **Write the report** | One HTML page and a text file with the same numbers, saved on your computer. | [The report](docs/how-it-works.md#the-report) |
-| **Steer your outbound** | With Sellbird: Hunter drafts a short brief from the strong patterns. If you approve the exact text, it goes into the knowledge file Sellbird's agents read. | [Hunter and Sellbird](docs/sellbird.md) |
+| **Find and email new customers** | Hunter finds companies like the ones you won, checks each one's fit from its own website, drafts the emails with you, and sends only what you approved, from your own Gmail. | [Outreach](docs/outreach.md) |
+| **Steer an existing Sellbird** | With a Sellbird you already run: Hunter drafts a short brief from the strong patterns. If you approve the exact text, it goes into the knowledge file Sellbird's agents read. | [Outreach](docs/outreach.md#connecting-an-existing-sellbird) |
 
 ```text
 You:    Set up Hunter with the exports in the Sales exports folder on my Desktop.
@@ -74,10 +75,10 @@ does the counting.
 | | |
 |---|---|
 | Model API key | **None.** Hunter calls no model. |
-| CRM key | **None.** Hunter holds no keys. A connector you added to Claude pulls the records, and Claude passes them over. |
-| Network | Hunter's code makes **no network calls**. |
-| Your data | One SQLite file in a folder on your computer. |
-| Price | Free and open source, Apache-2.0. You pay for your Claude plan and nothing for Hunter. |
+| CRM key | **None.** A connector you added to Claude pulls the records, and Claude passes them over. |
+| Network | The brain (`hunter-ai`) makes **no network calls** and holds no keys. The outreach package (`hunter-outreach`) reaches company websites, the search providers you approve, and Gmail. It keeps the Gmail permission in this computer's keychain. |
+| Your data | SQLite files in a folder on your computer. |
+| Price | Free and open source. You pay for your Claude plan and nothing for Hunter. A paid search or email-checking provider costs money only if you choose one and approve the spend. |
 
 Claude itself is a hosted model, so what Claude reads through Hunter is part of your chat.
 [Privacy and data](docs/privacy-and-data.md) says exactly what stays and what leaves.
@@ -97,10 +98,18 @@ is nothing else to set up. This works once the first release is out; none is pub
 
 The Claude Code plugin needs [uv](https://docs.astral.sh/uv/) on the machine.
 
+The Claude Desktop file holds the brain only. Outreach needs the Claude Code plugin.
+
 ### See it on an invented company
 
 ```text
 Show me the Hunter demo.
+```
+
+### Set up outreach
+
+```text
+Set up outreach.
 ```
 
 ### Plug in what you have
@@ -112,7 +121,7 @@ Set up Hunter with the exports in the Sales exports folder on my Desktop.
 | What you have | How it gets in | Good for |
 |---|---|---|
 | Export files (CSV) and call or email transcripts | Tell Claude where they are | Large exports. 20,000 deals imported in about 2 seconds and were analysed in under 1 second on a laptop; nothing larger has been measured. |
-| A connector you already added to Claude, such as HubSpot | Claude pulls the records and passes them to Hunter. Hunter holds no keys. | Hundreds of records |
+| A connector you already added to Claude, such as HubSpot | Claude pulls the records and passes them to Hunter. The brain holds no keys. | Hundreds of records |
 | [Sellbird](https://github.com/ethanplusai/sellbird) on the same computer | Hunter reads Sellbird's database, read-only | Everything Sellbird has done |
 
 HubSpot and Salesforce column names are recognised. Other columns are kept and become
@@ -135,10 +144,11 @@ start it themselves from a checkout:
 }
 ```
 
-The server needs no model and no key. It is packaged for Claude Code and Claude Desktop; no
-other MCP client has been tried.
+The brain's server needs no model and no key. It is packaged for Claude Code and Claude Desktop;
+no other MCP client has been tried. The Claude Code plugin starts a second server, for outreach,
+beside it. The Claude Desktop extension file holds the brain only.
 
-Claude talks to Hunter through twenty-one tools.
+Claude talks to the brain through twenty-one tools.
 
 ### Start here
 
@@ -185,42 +195,81 @@ Claude talks to Hunter through twenty-one tools.
 
 | Tool | What it does |
 |---|---|
-| `hunter_leads` | The companies Sellbird found, ranked by fit, with reply rates per check and suggested changes. |
+| `hunter_leads` | The companies outreach found, ranked by fit, with reply rates per check and suggested changes. |
 | `hunter_lead` | One company: each check with its answer, quote and page, and what you decided about it. |
 | `hunter_record_checks` | Records answers to the checks for one company. An answer whose quote is not on its page is kept as unclear. |
 | `hunter_preview_action` | Says what an action will do, before it does it. |
 | `hunter_run_action` | Runs a previewed action, only after your yes. |
 
+### Outreach tools
+
+The outreach server has seventeen more.
+
+| Tool | What it does |
+|---|---|
+| `outreach_status` | Where outreach stands: setup, drafts, waiting, sent, held with reasons, replies, opt-outs, bounces, and the next step. |
+| `outreach_preview` | Says what an outreach action will do and returns its preview id. |
+| `outreach_run` | Runs a previewed outreach action, once, after your yes. |
+| `outreach_connect_gmail` | Opens Google's sign-in and keeps the Gmail permission in this computer's keychain. |
+| `outreach_check_domain` | Checks the sending domain's MX, SPF, DKIM and DMARC records, its age and blocklists, each with a plain fix. |
+| `outreach_save_key` | Keeps a paid provider's key in the keychain, read from a file holding only the key. |
+| `outreach_find_options` | The search sources, the saved target, and what your wins have in common. |
+| `outreach_import_list` | Uses your own list of companies instead of a search. |
+| `outreach_next_company` | The next company to check, with the saved text of its own website and the fit checks. |
+| `outreach_find_person` | For a company that fits: finds the person to email on its site and grades the address. |
+| `outreach_draft_context` | What to write one company's three emails from. |
+| `outreach_save_drafts` | Saves one company's three emails for approval, and returns any problem to fix. |
+| `outreach_replies` | New replies not sorted yet, with their words. |
+| `outreach_sort_reply` | Sorts one reply as interested, not now, no or out of office, with a quote. |
+| `outreach_pause` | Stops every send at once. |
+| `outreach_mark_fit` | Records your judgment of whether a contacted company was a real fit. |
+| `outreach_report` | Reply rates by angle, source and fit check, with Hunter's labels, and the trial's counts. |
+
 Every parameter and return value: [Tools](docs/tools.md).
+
+## Outreach
+
+Hunter can find and email new customers for you. You stay in chat, and nothing goes out until
+you approve it.
+
+1. You set up once: your sender name, your Gmail address, a postal address for the footer, a
+   daily limit and sending hours. You sign in to Google in your browser, with your own Google
+   sign-in client. Hunter checks your sending domain and explains any fix.
+2. Hunter proposes a target from what your wins have in common, with the counts behind it. You edit it and approve it.
+3. Hunter finds companies, from a free source first or from your own list. A paid search shows its cost first.
+4. Claude checks each company's fit from its own website, with a word-for-word quote for every answer.
+5. Hunter finds the person to email and grades the address. An address it is not sure of waits.
+6. Claude drafts three emails per company with you. You approve them in one preview that shows every recipient, text and time.
+7. A small background sender sends the approved emails at their times. It checks six things before every email. A reply, a bounce or an opt-out stops that person's follow-ups at once.
+
+Say "pause outreach" and every send stops. Details: [Outreach](docs/outreach.md).
 
 ## Nothing leaves without you
 
-Hunter does not act on your behalf. It reads, counts and writes a report. With the hunt set up,
-it also gives Sellbird a send rule, described below.
+The brain reads, counts and writes a report. Outreach can send email, and only the email you
+approved.
 
 - **Your CRM is read-only.** Hunter never writes to a CRM. It has no connection of its own to
   one.
-- **Hunter never sends anything.** No email, no message, no usage data. Email goes out only
-  through Sellbird. Sellbird asks for your approval before each email by default. If you turn
-  on autopilot (approval off), cold email to companies that pass Hunter's checks goes without
-  asking. Hunter itself never sends anything and never writes to a CRM.
-- **Sellbird's data is read-only.** Hunter reads a copy of Sellbird's database and leaves
-  Sellbird's folder as it was. With the hunt set up, Hunter's connector runs inside Sellbird
-  and gives it a send rule. The rule can hold or cancel a cold email. It can never send one,
-  and it writes nothing to Sellbird's database. When the connector asks Claude, it goes
-  through Sellbird's own runtime, and Sellbird records that usage in its own database. Without
-  the connector, nothing changes.
-- **One file is written outside Hunter's folder, and only with your approval.** The brief
-  goes into Sellbird's knowledge file as one marked section. Claude shows you the exact text
-  first. Hunter writes it only when it is given the id of that previewed text, so what is
-  written is what you read.
-- **A backup is kept.** Before writing, Hunter saves a copy of Sellbird's file as it was, in
-  Hunter's own folder. The section can be removed at any time.
+- **Hunter sends only what you approved, from your own Gmail.** The brain (`hunter-ai`) sends
+  nothing. The outreach package (`hunter-outreach`) sends, through a background sender that checks
+  six things before every email: it matches what you approved, the person has not replied or
+  opted out, it is inside working hours and the day's limit, the company still fits, it carries
+  the opt-out line and your postal address, and Gmail is connected as the address you approved.
+  Each check holds the email when it is unsure.
+- **Approval is in chat.** One preview shows every recipient, text and time. Its id covers all
+  of it, so only what you read can be approved. An email goes out only if Hunter has your approval
+  mark on it and Sellbird's records show it approved by you.
+- **The Gmail permission stays in the keychain.** It is kept in this computer's keychain, never in
+  a file. Paid keys go there too.
+- **Sellbird's files change in one way, with your approval.** If you connect an existing Sellbird,
+  Hunter reads a copy of its database. The brief goes into Sellbird's knowledge file as one marked
+  section, only with the id of a previewed text. Before writing, Hunter saves a copy of the file
+  as it was, and the section can be removed at any time.
 
-The brief changes what Sellbird says, not who it emails. Without the connector, Hunter cannot
-change who Sellbird emails. With it, only the send rule can, by holding or cancelling a cold
-email. Whether the brief improves reply rates has not been measured. The buyer quotes in it are sent to the model provider Sellbird uses,
-and the preview says so. Details: [Hunter and Sellbird](docs/sellbird.md).
+The brief changes what an existing Sellbird says, not who it emails. Whether it improves reply
+rates has not been measured. The buyer quotes in it are sent to the model provider Sellbird uses,
+and the preview says so. Details: [Outreach](docs/outreach.md).
 
 This section is about what Hunter does. What Claude reads in order to answer you is part of
 your chat with Claude, like anything else you show it: see
@@ -250,7 +299,7 @@ Everything lives in one folder, outside any repository.
 Inside it, each workspace is a folder with one SQLite file, `hunter.db`. Your data is in the
 workspace `default`. The demo's invented company is in the workspace `demo`, apart from
 yours. Reports go in the workspace's `reports` folder, and backups of Sellbird's knowledge
-file in `sellbird-backups`. To remove everything Hunter holds, delete the folder.
+file in `sellbird-backups`. Outreach keeps its records in the workspace's `outreach` folder. To remove everything Hunter holds, delete the folder.
 
 More: [Privacy and data](docs/privacy-and-data.md#where-your-files-live).
 
@@ -276,19 +325,11 @@ This measures the counting and statistics only. It does not measure how well an 
 conversations. Full output and caveats: [bench/RESULTS.md](bench/RESULTS.md) and
 [Benchmark](docs/benchmark.md).
 
-## The hunt
-
-With Sellbird installed alongside Hunter's connector, Hunter checks every company Sellbird
-finds against a few questions its website can answer, with a quote behind every answer, and
-stops cold email to the ones that do not fit. Cold email to a company you cancelled in
-Hunter is cancelled. Other cold email to a company that does not fit, or is unclear or not yet
-checked, is held until you release or cancel it. Cold email to a company without a website
-of its own always waits. See [docs/sellbird.md](docs/sellbird.md#the-hunt). It is built and tested on invented websites, and
-no one has used it on real ones yet.
-
 ## Not built yet
 
 - Writing anything back to a CRM.
+- Learning that changes the next batch, drafted answers to replies, booking meetings, and mailboxes
+  other than Gmail. See [Roadmap](docs/roadmap.md).
 - Shared team workspaces.
 - Matching one deal across two sources. A deal that is in both your CRM and Sellbird is
   counted twice, so load one or the other for the same deals.
@@ -310,8 +351,8 @@ The full list, including what has never been tried: [Roadmap](docs/roadmap.md).
 | [Connecting your data](docs/connecting-your-data.md) | Export files, transcripts and connector records; every column name Hunter recognises |
 | [Facts and quotes](docs/facts-and-quotes.md) | The six fact types, the quote check, the vocabulary, and correcting a fact |
 | [Patterns and statistics](docs/patterns-and-statistics.md) | What is compared, the test, the four labels, and how to read a result |
-| [Hunter and Sellbird](docs/sellbird.md) | Reading Sellbird's results, how its records map, and the brief |
-| [Tools](docs/tools.md) | All twenty-one tools, with parameters and return values |
+| [Outreach](docs/outreach.md) | Finding, fit checks, drafts, approval, the sender and its six checks, Gmail, and connecting an existing Sellbird |
+| [Tools](docs/tools.md) | All thirty-eight tools, with parameters and return values |
 | [Privacy and data](docs/privacy-and-data.md) | Where files live, what Hunter reads and writes, and what leaves your computer |
 | [Benchmark](docs/benchmark.md) | How the pattern finder is graded, the measured results, and what they do not show |
 | [Troubleshooting](docs/troubleshooting.md) · [Known issues](docs/known-issues.md) · [Roadmap](docs/roadmap.md) | Fixing common problems, what is known to be wrong, and what is built, untried and not built |
@@ -333,15 +374,22 @@ and report it privately.
 
 ## Telemetry
 
-Hunter sends nothing: no usage data, no crash reports and no update checks.
+Hunter sends no usage data, no crash reports and no update checks. The only email it sends is
+the email you approved.
 
 ## Status
 
 > [!NOTE]
-> Hunter is early. It is built and tested, no company has used it yet, and no release is
+> Hunter is built and tested, no company has used it yet, and no release is
 > published yet. Tool names, the database layout and the file formats can still change
 > from one version to the next.
 
-## License
+## Licenses
 
-Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+| Package | Folder | License | Network and keys |
+|---|---|---|---|
+| `hunter-ai`, the brain | `src/hunter` | Apache-2.0 | None |
+| `hunter-outreach` | `outreach/` | AGPL-3.0-only, because it is built on Sellbird's AGPL-3.0 code | Company websites, approved search providers, Gmail; the Gmail permission is kept in the keychain |
+
+A bundle containing both packages is AGPL-3.0 as a whole. See [outreach/NOTICE](outreach/NOTICE).
+For the brain, see [LICENSE](LICENSE) and [NOTICE](NOTICE).

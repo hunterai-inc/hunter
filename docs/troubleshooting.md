@@ -3,7 +3,7 @@
 Hunter's errors are plain sentences. Most of them say what to do. This page lists the ones
 you are most likely to see, by what Claude tells you, and what fixes each.
 
-Hunter is early. No company has used it yet, so this list comes from the code and the
+No company has used it yet, so this list comes from the code and the
 tests, not from support requests. If you hit something that is not here, please
 [open an issue](https://github.com/hunterai-inc/hunter/issues/new/choose) and leave out real
 names, email addresses and company data.
@@ -132,11 +132,31 @@ again. Hunter will not guess.
 **Hunter's section disappeared from Sellbird.** Retraining Sellbird on a website rewrites the
 knowledge file. Apply the brief again.
 
-**Every cold email says "Hunter has no checks yet".** Choose the checks in chat ("set up the hunt").
+## Outreach
 
-**Cold email says "Waiting to be checked" for a long time.** Hunter checks up to five companies
-each Sellbird heartbeat. If `hunter_leads` says checking is paused, the reason is there; most
-often Claude Code is signed out or out of usage.
+**Every email says "Hunter has no checks yet".** Choose the checks in chat ("set up the hunt").
+
+**An email says "Waiting to be checked" for a long time.** Fit is checked in chat. Ask Claude to
+check the next company: it calls `outreach_next_company`, then `hunter_record_checks`.
+
+**Outreach tools do not appear.** The outreach server comes with the Claude Code plugin. The
+Claude Desktop extension file holds the brain only.
+
+**Nothing is sending.** Ask Claude "how's outreach going?". `outreach_status` lists every held
+email with its reason, and says if sending is paused. A hold names the send check that failed.
+A sender that has not been started sends nothing; Claude can preview starting it.
+
+**Sending paused itself.** It does so when more than 5 percent of at least 10 sent emails
+bounced, or Gmail errors repeated. The reason is shown the next time you ask. Resuming needs a preview.
+
+**The Mac asks to let the sender use the keychain.** Allow it. After an update it may ask once
+more. If you refuse, the sender cannot read the Gmail permission and holds every email.
+
+**Gmail says it is not connected.** Ask Claude to connect Gmail again. Sign in as the same
+address you saved in the settings, within five minutes.
+
+**A search was refused.** If you save the target again after the preview, the run is refused. Ask
+Claude to preview the search again.
 
 **"Couldn't confirm: there is no website of its own to check".** Sellbird has no website for
 this company, or only a page on a shared host such as sites.google.com or facebook.com. Hunter

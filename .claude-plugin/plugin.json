@@ -1,7 +1,7 @@
 {
   "name": "hunter",
   "version": "0.1.0",
-  "description": "The open-source Palantir for revenue. Plug in your CRM, calls and Sellbird, then ask why you win, why you lose and who replies. Answers come as counts, and every fact about what buyers said carries their own words.",
+  "description": "The open-source Palantir for revenue. Plug in your CRM, calls and Sellbird, then ask why you win, why you lose and who replies. Hunter also finds companies that fit, drafts emails for your approval, and sends them through your own Gmail. Answers come as counts, and every fact about what buyers said carries their own words.",
   "author": { "name": "Hunter AI" },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0 AND AGPL-3.0-only"
 }

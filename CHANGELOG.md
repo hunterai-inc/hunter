@@ -9,6 +9,16 @@ still change behaviour.
 
 ### Added
 
+- Outreach (`hunter-outreach`, AGPL-3.0-only): find companies with Sellbird's discovery after an
+  approved spend, or from the owner's own list; check fit in chat from each company's own site;
+  find the person and grade the address; draft three emails with Claude, citing the site and buyer
+  quotes; approve a batch through one preview bound to every recipient, text and time; send from
+  the owner's Gmail through a background sender with six fail-closed checks; replies, bounces and
+  opt-outs cancel follow-ups at once; reply sorting with quotes; reply rates by angle, source and
+  check; trial counts.
+- Seventeen outreach tools and the `hunter-outreach` skill.
+- The Gmail permission and paid keys live in the macOS keychain.
+
 - The hunt: check sets, quoted check answers from prospects' own websites, a fit ranking, and
   a Sellbird send rule that holds cold email to poor fits.
 - Actions with previews and a decision log; reply rates per check and per decision; numbers
@@ -30,8 +40,30 @@ still change behaviour.
   now reports its version.
 - `docs/known-issues.md`, the problems that are known and not fixed.
 
+### Changed
+
+- Hunter now sends, but only what the owner approved, from the owner's own Gmail.
+- The brain (`hunter-ai`) still makes no network calls and holds no keys; the outreach package
+  does both.
+- `docs/sellbird.md` is now `docs/outreach.md`. Connecting an existing Sellbird is a section in it.
+
+### Removed
+
+- The `hunter-sellbird` connector. Its website reader and judge moved into `hunter-outreach`; its
+  send rule is now send check 4. Fit is checked in chat instead of in Sellbird's heartbeat.
+
 ### Fixed
 
+- Outreach reads each follow-up's Gmail thread before sending it, and holds the follow-up if
+  anyone but the owner wrote there, so a reply that was archived or is over a week old still
+  stops it. A thread that cannot be read holds the follow-up.
+- Outreach pauses sending when it could not read the inbox for over six days.
+- The sender reads the pause and the clock again before each send, so a pause stops the next email.
+- The sender keeps one Gmail connection across cycles, so most cycles read only new mail rather than a week of it.
+- A message with the subject "unsubscribe", as the unsubscribe link sends, is an opt-out.
+- Old page text is cleared every cycle, even while sending is paused.
+- A bounce matches by its thread or a whole address, never by part of a longer address.
+- The plugin's license reads "Apache-2.0 AND AGPL-3.0-only", because it runs the outreach package.
 - Reading a company's website stays on its own domain and its subdomains. A link or redirect to
   the parent of a subdomain company's domain is no longer followed.
 - A company still running at the end of a heartbeat is held as unclear only if it was the first

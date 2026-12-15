@@ -6,7 +6,7 @@ ask Claude in chat, and Claude calls the tool.
 | What you have | How it gets in | Good for |
 |---|---|---|
 | Export files (CSV) and call or email transcripts | Tell Claude where they are | Large exports. 20,000 deals imported in about 2 seconds and were analysed in under 1 second on a laptop; nothing larger has been measured. |
-| A connector you already added to Claude, such as HubSpot | Claude pulls the records and passes them to Hunter. Hunter holds no keys. | Hundreds of records |
+| A connector you already added to Claude, such as HubSpot | Claude pulls the records and passes them to Hunter. The brain holds no keys. | Hundreds of records |
 | [Sellbird](https://github.com/ethanplusai/sellbird) on the same computer | Hunter reads Sellbird's database, read-only | Everything Sellbird has done |
 
 Hunter never writes to a CRM, and it has no live connection of its own to one.
@@ -191,7 +191,7 @@ than about 2,000.
 
 ## Sellbird
 
-See [Hunter and Sellbird](sellbird.md).
+See [Outreach](outreach.md#connecting-an-existing-sellbird).
 
 ## After loading
 

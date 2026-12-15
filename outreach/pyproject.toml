@@ -1,14 +1,22 @@
 [project]
-name = "hunter-sellbird"
+name = "hunter-outreach"
 version = "0.1.0"
-description = "Runs Hunter inside Sellbird: checks each company Sellbird finds, and holds cold email to the ones that do not fit."
+description = "Hunter's outreach: finds companies, checks fit, drafts with Claude, and sends only what the owner approved, from the owner's Gmail."
 readme = "README.md"
-license = "Apache-2.0"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
-dependencies = ["hunter-ai", "sellbird", "httpx>=0.27,<1", "beautifulsoup4>=4.12.3,<5"]
+dependencies = [
+    "hunter-ai",
+    "sellbird",
+    "httpx>=0.27,<1",
+    "beautifulsoup4>=4.12.3,<5",
+    "keyring>=24,<26",
+    "mcp>=2,<3",
+]
 
-[project.entry-points."sellbird.extensions"]
-hunter = "hunter_sellbird.plugin:install"
+[project.scripts]
+hunter-outreach = "hunter_outreach.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.23,<1"]
@@ -22,7 +30,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["hunter_sellbird"]
+packages = ["hunter_outreach"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

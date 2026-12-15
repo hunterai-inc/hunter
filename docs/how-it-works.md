@@ -7,12 +7,15 @@ Hunter is a plugin for Claude. It has two halves that never swap jobs.
 - **Hunter stores, checks and counts.** It keeps the records, refuses any claim that has no
   word-for-word quote behind it, and does every piece of arithmetic.
 
-Hunter has no model of its own, makes no network calls and holds no keys. Every number
+The brain, `hunter-ai`, has no model of its own, makes no network calls and holds no keys. The
+outreach package, `hunter-outreach`, is the part that reaches company websites, the search
+providers you approve and Gmail, and it holds the Gmail permission in this computer's keychain.
+Every number
 Claude gives you is meant to come from a Hunter tool, never from Claude's own counting. The
 server tells Claude so each time it connects, and the analysis skill repeats it.
 
 ```text
- your files, a connector, Sellbird
+ your files, a connector, Sellbird, outreach
               |
               v
    +---------------------+      asks, reads conversations,
@@ -22,8 +25,8 @@ server tells Claude so each time it connects, and the analysis skill repeats it.
    +---------------------+
               |
               v
-   a report on your computer, and (only if you approve the text)
-   one section in Sellbird's knowledge file
+   a report on your computer; (only if you approve the text) one section in an existing
+   Sellbird's knowledge file; and, through outreach, the emails you approved
 ```
 
 ## The four layers
@@ -130,12 +133,14 @@ for the paths.
 
 ## The hunt
 
-When Sellbird runs with Hunter's connector, each company it finds is checked against a few
-questions its own website can answer. Answers are stored as facts with a quote from a saved
-page, so the same rule holds as for conversations: no quote, no fact. A company fits when every
-must-have is yes. Sellbird asks Hunter before every cold email; anything that does not fit, or
-is not yet checked, waits for you. Every decision is an action in the event log, so reply rates
-can be counted per check and per decision. See [sellbird.md](sellbird.md#the-hunt).
+Outreach finds companies, then each one is checked against a few questions its own website
+can answer. Claude does the checking in chat: `outreach_next_company` hands over the saved page
+text, and `hunter_record_checks` stores each answer. Answers are stored as facts with a quote
+from a saved page, so the same rule holds as for conversations: no quote, no fact. A company
+fits when every must-have is yes. Before every email, send check 4 asks again; anything that
+does not fit, or is not yet checked, waits for you. Every decision is an action in the event
+log, so reply rates can be counted per check and per decision. See
+[outreach.md](outreach.md#check-fit).
 
 ## What is in the repository
 
@@ -149,33 +154,34 @@ src/hunter/
   query.py        status and gaps, search, one object in full, read-only SQL
   report.py       the HTML and text report
   sellbird.py     reading Sellbird's database; the brief, its preview and its backup
-  checks.py       check sets, quoted answers, the fit ranking, the send gate
+  checks.py       check sets, quoted answers, the fit ranking, the send rule
   actions.py      previewed actions and the decision log
   sample.py       the invented company used by the demo and the benchmark
   mcp_server.py   the twenty-one tools
   cli.py          the hunter command, for developers
-skills/           five skills: onboard, read calls, analyze, Sellbird, the hunt
-connector/        hunter-sellbird, the Sellbird extension: website reading, checking, the send rule
+skills/           six skills: onboard, read calls, analyze, Sellbird, the hunt, outreach
+outreach/         hunter-outreach (AGPL-3.0-only): finding, website reading, drafts, approval, the sender
 bench/            the benchmark and its measured results
 bench/checks/     the benchmark for check answers
 tests/            one test file per module, plus one test per review finding
 ```
 
-Hunter has one runtime dependency, the Model Context Protocol Python SDK.
+The brain has one runtime dependency, the Model Context Protocol Python SDK. `outreach/` also
+depends on `hunter-ai` and on Sellbird, at one pinned commit.
 
 ## How it is packaged
 
 The same code ships two ways.
 
-- **A Claude Code plugin.** `.claude-plugin/plugin.json`, a marketplace file, the four
-  skills, and `.mcp.json`, which starts the server with `uv`.
+- **A Claude Code plugin.** `.claude-plugin/plugin.json`, a marketplace file, the six
+  skills, and `.mcp.json`, which starts the brain's server and the outreach server with `uv`.
 - **A Claude Desktop extension file.** `scripts/build_bundle.py` zips the manifest, the
   server entry point, the lock file and `src/` into `dist/hunter.mcpb`. The extension file
   has been built and its server starts from the unpacked file. It has not yet been installed
   in Claude Desktop by a real user.
 
-The skills are part of the Claude Code plugin only. The extension file carries the server
-and its tools. To guide an agent that has no skills loaded, `hunter_status` ends with a
+The skills are part of the Claude Code plugin only. The extension file carries the brain's
+server and its twenty-one tools. It has no outreach. To guide an agent that has no skills loaded, `hunter_status` ends with a
 plain sentence saying what to do next.
 
 ## The `hunter` command

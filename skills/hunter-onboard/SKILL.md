@@ -37,4 +37,4 @@ happened.
 
 Then offer the next step: reading the conversations (`hunter-read-calls`).
 
-Hunter never writes to a CRM and never sends anything.
+Hunter never writes to a CRM. Only the outreach skill sends email, and only what the person approved.
