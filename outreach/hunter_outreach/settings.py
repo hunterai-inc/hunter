@@ -41,7 +41,7 @@ def _ramp_start(con, given) -> str:
 
 
 def validate(con, inputs: dict) -> dict:
-    got = {**DEFAULTS, **{k: v for k, v in (inputs or {}).items() if v is not None}}
+    got = {**DEFAULTS, **(current(con) or {}), **{k: v for k, v in (inputs or {}).items() if v is not None}}
     name = " ".join(str(got.get("sender_name", "")).split())
     address = str(got.get("address", "")).strip().lower()
     postal = " ".join(str(got.get("postal_address", "")).split())
@@ -92,7 +92,8 @@ def _describe(con, target_id, inputs):
         f"This saves the outreach settings. Emails go from {s['sender_name']} <{s['address']}>, at most "
         f"{s['daily_limit']} a day, starting at {RAMP_START} a day from {s['ramp_start']} and rising by {RAMP_STEP} "
         f"each day, between {s['hours_start']} and {s['hours_end']} on weekdays in each recipient's time zone. "
-        f"Every email ends with {s['postal_address']} and the line \"{s['opt_out_line']}\". Nothing is sent."
+        f"Every email ends with {s['postal_address']} and the line \"{s['opt_out_line']}\". "
+        f"Never emailed: {len(s['do_not_contact'])} addresses or domains on your do-not-contact list. Nothing is sent."
     )
 
 

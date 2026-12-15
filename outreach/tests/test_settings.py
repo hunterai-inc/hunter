@@ -51,3 +51,21 @@ def test_a_first_save_without_a_ramp_start_starts_the_ramp_today(con):
 ])
 def test_the_daily_cap_starts_low_and_rises_slowly_to_the_limit(con, today, cap):
     assert settings.daily_cap(save_settings(con), today) == cap
+
+
+def test_saving_again_without_the_list_or_signature_keeps_both(con):
+    save_settings(con, do_not_contact=["rival.example"], signature="Owner")
+    again = save_settings(con, daily_limit=10)
+    assert again["do_not_contact"] == ["rival.example"] and again["signature"] == "Owner"
+
+
+def test_an_explicit_empty_list_or_signature_clears_it(con):
+    save_settings(con, do_not_contact=["rival.example"], signature="Owner")
+    again = save_settings(con, do_not_contact=[], signature="")
+    assert again["do_not_contact"] == [] and again["signature"] == ""
+
+
+def test_the_preview_names_the_size_of_the_do_not_contact_list(con):
+    save_settings(con, do_not_contact=["rival.example", "a@b.example"])
+    shown = actions.preview(con, "save_outreach_settings", 0, SETTINGS)
+    assert "Never emailed: 2 addresses or domains" in shown["will_happen"]
