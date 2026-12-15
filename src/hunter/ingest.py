@@ -66,7 +66,7 @@ SYNONYMS = {
     },
     "feedback": {
         "_id": ["id", "ticket id", "response id", "review id"],
-        "text": ["comment", "comments", "feedback", "review", "response", "message", "body", "description"],
+        "text": ["comment", "comments", "feedback", "review", "response", "message", "body", "description", "answer"],
         "subject": ["subject", "title", "summary"],
         "score": ["score", "nps", "nps score", "rating", "csat", "stars"],
         "feedback_type": ["type", "channel", "feedback type"],
@@ -78,6 +78,7 @@ SYNONYMS = {
     },
 }
 FEEDBACK_IDS = {"ticket id", "response id", "review id"}
+COMMENT_HEADERS = {"comment", "comments", "feedback", "response", "answer", "review"}
 CRM_SIGNALS = {"first name", "firstname", "last name", "lastname", "account name", "industry", "number of employees",
                "annual revenue", "lead source", "lead status"}
 DATE_FORMATS = ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%m/%d/%Y", "%d/%m/%Y", "%m/%d/%y", "%b %d, %Y")
@@ -424,7 +425,9 @@ def detect_kind(headers: list[str], named=()) -> str | None:
     # A ticket export's Status column is not a deal stage, so only the other stage names rule feedback out.
     deal_only = has("deal", "close_date") or bool(lowered & (set(SYNONYMS["deal"]["stage"]) - {"status"}))
     # A lead or account export with a Rating and a Description is not feedback: people or account columns and no feedback id.
-    crm_like = bool(lowered & CRM_SIGNALS) and not (lowered & FEEDBACK_IDS) and "_id" not in named
+    # A survey (a comment-like text column, or questions as headers) with name columns is still feedback.
+    survey = bool(lowered & COMMENT_HEADERS) or any(h.endswith("?") for h in lowered) or "text" in named
+    crm_like = bool(lowered & CRM_SIGNALS) and not survey and not (lowered & FEEDBACK_IDS) and "_id" not in named
     if has("feedback", "text") and not deal_only and not crm_like and (
             has("feedback", "score") or has("feedback", "subject") or lowered & FEEDBACK_IDS or "_id" in named):
         return "feedback"

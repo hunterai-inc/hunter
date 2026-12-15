@@ -137,7 +137,7 @@ def get(con, object_id: int) -> dict:
     return out
 
 
-PRIVATE_TABLES = {"setting"}  # the workspace's secrets: never readable through the SQL tool
+PRIVATE_TABLES = {"setting", "sqlite_dbpage"}  # the raw pages would hold the same secret  # the workspace's secrets: never readable through the SQL tool
 
 
 def _select_only(action, table=None, *_):

@@ -129,3 +129,46 @@ def test_forgetting_leaves_secure_delete_as_it_was_and_no_dangling_links(loaded)
                           " (SELECT id FROM object) OR (source_record_id IS NOT NULL AND source_record_id NOT IN"
                           " (SELECT id FROM source_record))").fetchone()[0] == 0
     assert loaded.execute("SELECT COUNT(*) FROM fact WHERE source_record_id NOT IN (SELECT id FROM source_record)").fetchone()[0] == 0
+
+
+def test_an_action_whose_result_has_an_approved_key_keeps_its_original_inputs_in_the_log(crm, monkeypatch):
+    monkeypatch.setitem(actions.ACTIONS, "approve_things", (lambda con, t, i: ("things", "Approve the things."),
+                                                           lambda con, t, i, a: {"approved": [1, 2]}))
+    shown = actions.preview(crm, "approve_things", inputs={"emails": [{"from": "a@b.example"}]})
+    actions.run(crm, shown["preview_id"], "chat")
+    payload = json.loads(crm.execute("SELECT payload FROM event WHERE type='action' AND json_extract(payload, '$.action')='approve_things'").fetchone()["payload"])
+    assert payload["inputs"] == {"emails": [{"from": "a@b.example"}]}
+    shown = actions.preview(crm, "set_slack_channels", inputs={"channels": ["ext-northwind"], "team_domains": ["lanternfly.example"]})
+    actions.run(crm, shown["preview_id"], "chat")
+    assert [c["name"] for c in ingest.approved_slack(crm)["channels"]] == ["ext-northwind"]
+
+
+def test_a_retry_after_a_failed_rewrite_is_rate_limited_and_never_holds_a_connect(loaded, monkeypatch):
+    import sqlite3
+    import time
+
+    calls = []
+
+    def locked(con):
+        calls.append(1)
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as m:
+        m.setattr(store, "rewrite_file", locked)
+        run(loaded, {"channel": "deals"})
+        assert calls == [1]
+        reader = store.connect()
+        reader.execute("BEGIN")
+        reader.execute("SELECT COUNT(*) FROM event").fetchone()  # an open reader in the middle of a read
+        start = time.monotonic()
+        store.connect().close()  # the first retry is allowed (and fails: calls == 2)
+        store.connect().close()  # the second is within ten minutes: skipped
+        assert time.monotonic() - start < 1.0
+        assert len(calls) <= 2
+    reader.rollback()
+    reader.close()
+    count = len(calls)
+    with monkeypatch.context() as m:
+        m.setattr(store, "rewrite_file", locked)
+        store.connect().close()
+    assert len(calls) == count  # still inside the ten minutes

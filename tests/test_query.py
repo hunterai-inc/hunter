@@ -104,6 +104,7 @@ def test_status_counts_interactions_by_kind_and_the_new_gaps(crm, tmp_path):
 @pytest.mark.parametrize("statement", [
     "SELECT value FROM setting",
     "SELECT * FROM setting",
+    "SELECT data FROM sqlite_dbpage",
     "SELECT o.id FROM object o JOIN setting s ON 1=1",
     "SELECT (SELECT value FROM setting LIMIT 1)",
     "SELECT name FROM object WHERE name IN (SELECT value FROM setting)"])

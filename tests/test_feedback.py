@@ -166,3 +166,9 @@ def test_a_wrong_quote_on_feedback_is_refused(known):
     ticket = [r for r in feedback(known) if r["name"] == "Driver texts"][0]["id"]
     out = facts.record(known, ticket, [{"type": "feature_request", "value": "texts", "quote": "please add an invented sentence"}])
     assert not out["saved"] and out["refused"]
+
+
+def test_survey_exports_with_name_columns_and_a_comment_are_feedback():
+    assert ingest.detect_kind(["First Name", "Last Name", "Email", "Score", "Comment"]) == "feedback"
+    assert ingest.detect_kind(["Account Name", "NPS", "Comment", "Submitted At"]) == "feedback"
+    assert ingest.detect_kind(["First Name", "Last Name", "Company", "Rating", "Description"]) != "feedback"
