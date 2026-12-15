@@ -207,3 +207,127 @@ def choose_segments(table: dict[str, list[str | None]], ys: list[int]) -> tuple[
         if fitted.gain > 0 and (best is None or fitted.gain > best.gain):
             best = fitted
     return best, gains
+
+
+# --- the model (T2): ridge logistic regression by IRLS ------------------------------------------
+
+Row = list[tuple[int, float]]  # a sparse row: (column, value) pairs; column 0 is the intercept, always 1
+
+
+def cholesky(matrix: list[list[float]]) -> list[list[float]] | None:
+    """The lower-triangular L with L Lᵀ = matrix, or None when the matrix is not positive definite."""
+    size = len(matrix)
+    lower = [[0.0] * size for _ in range(size)]
+    for i in range(size):
+        for j in range(i + 1):
+            total = matrix[i][j] - sum(lower[i][k] * lower[j][k] for k in range(j))
+            if i == j:
+                if total <= 1e-12:
+                    return None
+                lower[i][i] = math.sqrt(total)
+            else:
+                lower[i][j] = total / lower[j][j]
+    return lower
+
+
+def solve(lower: list[list[float]], vector: list[float]) -> list[float]:
+    """x with L Lᵀ x = vector."""
+    size = len(vector)
+    z = [0.0] * size
+    for i in range(size):
+        z[i] = (vector[i] - sum(lower[i][k] * z[k] for k in range(i))) / lower[i][i]
+    x = [0.0] * size
+    for i in reversed(range(size)):
+        x[i] = (z[i] - sum(lower[k][i] * x[k] for k in range(i + 1, size))) / lower[i][i]
+    return x
+
+
+def _sigmoid(t: float) -> float:
+    return 1.0 / (1.0 + math.exp(-t)) if t >= 0 else math.exp(t) / (1.0 + math.exp(t))
+
+
+def _eta(row: Row, b: list[float]) -> float:
+    return sum(b[j] * v for j, v in row)
+
+
+def penalised_log_lik(rows: list[Row], ys: list[float], ws: list[float], penalty: list[float], b: list[float]) -> float:
+    total = 0.0
+    for row, y, w in zip(rows, ys, ws):
+        eta = _eta(row, b)
+        # log p = -(max(-eta, 0) + log(1 + e^-|eta|)) and log(1 - p) = -(max(eta, 0) + log(1 + e^-|eta|))
+        total -= w * (y * max(-eta, 0.0) + (1.0 - y) * max(eta, 0.0) + math.log1p(math.exp(-abs(eta))))
+    return total - 0.5 * sum(lam * bj * bj for lam, bj in zip(penalty, b))
+
+
+def gradient_and_curvature(rows, ys, ws, penalty, b) -> tuple[list[float], list[list[float]]]:
+    size = len(b)
+    grad = [-lam * bj for lam, bj in zip(penalty, b)]
+    curv = [[0.0] * size for _ in range(size)]
+    for i in range(size):
+        curv[i][i] = penalty[i]
+    for row, y, w in zip(rows, ys, ws):
+        p = _sigmoid(_eta(row, b))
+        resid, weight = w * (y - p), w * p * (1.0 - p)
+        for j, v in row:
+            grad[j] += resid * v
+            wv = weight * v
+            for k, u in row:
+                if k <= j:
+                    curv[j][k] += wv * u
+    for j in range(size):
+        for k in range(j):
+            curv[k][j] = curv[j][k]
+    return grad, curv
+
+
+@dataclass
+class Fit:
+    coef: list[float]
+    lower: list[list[float]]  # Cholesky factor of the curvature at the answer, for intervals
+
+
+def fit_logistic(rows: list[Row], ys: list[float], ws: list[float], penalty: list[float],
+                 start: list[float] | None = None) -> Fit | None:
+    """Maximise the penalised log likelihood by Newton's method (IRLS). None when it does not settle.
+
+    penalty[j] is column j's ridge weight; the intercept's is 0. Starts from `start`, else from
+    zero with the intercept at the log odds of the weighted base rate.
+    """
+    size = len(penalty)
+    if start is None:
+        total = sum(ws)
+        rate = min(max(sum(w * y for w, y in zip(ws, ys)) / total, 1e-6), 1 - 1e-6)
+        start = [math.log(rate / (1 - rate))] + [0.0] * (size - 1)
+    b = list(start)
+    current = penalised_log_lik(rows, ys, ws, penalty, b)
+    for _ in range(50):
+        grad, curv = gradient_and_curvature(rows, ys, ws, penalty, b)
+        lower = cholesky(curv)
+        if lower is None:
+            return None
+        step = solve(lower, grad)
+        for _ in range(21):
+            trial = [bj + sj for bj, sj in zip(b, step)]
+            value = penalised_log_lik(rows, ys, ws, penalty, trial)
+            if value >= current - 1e-12:
+                break
+            step = [s / 2.0 for s in step]
+        else:
+            return None
+        b, current = trial, value
+        if max(abs(s) for s in step) < 1e-8:
+            grad, curv = gradient_and_curvature(rows, ys, ws, penalty, b)
+            lower = cholesky(curv)
+            return Fit(b, lower) if lower else None
+    return None
+
+
+def model_interval(fit: Fit, row: Row) -> tuple[float, float, float]:
+    """The model's estimate for one row and its approximate 90% interval."""
+    eta = _eta(row, fit.coef)
+    x = [0.0] * len(fit.coef)
+    for j, v in row:
+        x[j] += v
+    v = sum(a * c for a, c in zip(x, solve(fit.lower, x)))
+    half = Z90 * math.sqrt(max(v, 0.0))
+    return _sigmoid(eta), _sigmoid(eta - half), _sigmoid(eta + half)

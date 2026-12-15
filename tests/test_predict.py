@@ -77,3 +77,53 @@ def test_the_segment_field_is_the_one_that_predicts_past_outcomes():
     assert best.dimension == "industry" and best.gain > 0
     even = ["red" if i % 2 else "blue" for i in range(60)]  # 15 of 30 won in each colour: no difference
     assert predict.choose_segments({"colour": even}, ys) == (None, {})
+
+# --- the model: ridge logistic regression by IRLS ------------------------------------------------
+
+ONE = [(0, 1.0)]
+
+
+def two_groups():
+    """6 of 10 won with the column at 1, 3 of 10 with it at 0."""
+    rows = [[(0, 1.0), (1, 1.0)]] * 10 + [[(0, 1.0), (1, 0.0)]] * 10
+    return rows, [1.0] * 6 + [0.0] * 4 + [1.0] * 3 + [0.0] * 7, [1.0] * 20
+
+
+@pytest.mark.parametrize("lam", [1e-9, 1.0, 100.0])
+def test_an_intercept_alone_gives_the_log_odds_whatever_the_penalty(lam):
+    fit = predict.fit_logistic([ONE] * 10, [1.0] * 3 + [0.0] * 7, [1.0] * 10, [0.0])
+    assert fit.coef[0] == pytest.approx(math.log(3 / 7), abs=1e-9)
+
+
+def test_one_column_with_almost_no_penalty_gives_the_log_odds_ratio():
+    rows, ys, ws = two_groups()
+    fit = predict.fit_logistic(rows, ys, ws, [0.0, 1e-9])
+    assert fit.coef[1] == pytest.approx(math.log(3.5), abs=1e-6)
+    assert fit.coef[0] == pytest.approx(math.log(3 / 7), abs=1e-6)
+
+
+@pytest.mark.parametrize("lam", [0.3, 3.0, 30.0])
+def test_the_gradient_is_zero_at_the_answer(lam):
+    rows, ys, ws = two_groups()
+    fit = predict.fit_logistic(rows, ys, ws, [0.0, lam])
+    grad, _ = predict.gradient_and_curvature(rows, ys, ws, [0.0, lam], fit.coef)
+    assert max(abs(g) for g in grad) < 1e-8
+
+
+def test_a_penalty_pulls_the_weight_toward_zero():
+    rows, ys, ws = two_groups()
+    weights = [predict.fit_logistic(rows, ys, ws, [0.0, lam]).coef[1] for lam in (0.3, 3.0, 30.0)]
+    assert weights[0] > weights[1] > weights[2] > 0
+
+
+def test_cholesky_refuses_a_matrix_that_is_not_positive_definite():
+    assert predict.cholesky([[1.0, 2.0], [2.0, 1.0]]) is None
+    lower = predict.cholesky([[4.0, 2.0], [2.0, 3.0]])
+    assert predict.solve(lower, [6.0, 5.0]) == pytest.approx([1.0, 1.0])
+
+
+def test_the_model_interval_holds_its_estimate():
+    rows, ys, ws = two_groups()
+    fit = predict.fit_logistic(rows, ys, ws, [0.0, 1.0])
+    p, lo, hi = predict.model_interval(fit, rows[0])
+    assert lo < p < hi and 0 < lo and hi < 1
