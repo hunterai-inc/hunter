@@ -130,3 +130,44 @@ def test_the_description_names_labels_codes_and_the_band():
     text = wikidata.describe(wikidata.validate_filters(WIKIDATA_FILTERS))
     assert "road freight transport (Q7058)" in text and "GB" in text and "50 to 500 employees" in text
     assert ROAD_FREIGHT["qid"] in text
+
+
+def _answering(body):
+    """A Wikidata stand-in that answers every query with status 200 and this JSON body."""
+    import httpx
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body)))
+
+
+@pytest.mark.parametrize("body", [[], [{"results": {"bindings": []}}], {"results": []}, {"results": {"bindings": {}}},
+                                  {"results": {"bindings": ["a row that is not a dict"]}}, "text"])
+async def test_a_200_answer_that_is_not_the_expected_shape_stops_the_search_and_says_so(body):
+    out = await wikidata.search(WIKIDATA_FILTERS, 5, http=_answering(body))
+    assert out["companies"] == [] and out["pages"] == 0 and "could not be read" in out["stopped"]
+    assert await wikidata.estimate(WIKIDATA_FILTERS, http=_answering(body)) is None
+    with pytest.raises(wikidata.WikidataError, match="could not be read"):
+        await wikidata.search_labels("road freight", http=_answering(body))
+
+
+@pytest.mark.parametrize("employees", ["inf", "-inf", "nan", "lots"])
+async def test_an_employee_count_that_is_not_a_finite_number_is_skipped_and_the_company_kept(employees):
+    wd = WikidataStandIn(items=[haulier(1, employees=employees), haulier(2)])
+    out = await wikidata.search(WIKIDATA_FILTERS, 5, http=wd.client())
+    assert [(c["qid"], c["employees"]) for c in out["companies"]] == [("Q9001", None), ("Q9002", 120)]
+    assert out["stopped"] == ""
+
+
+async def test_an_unexpected_error_part_way_keeps_the_pages_already_read(monkeypatch):
+    wd = WikidataStandIn(items=[haulier(n) for n in range(1, 251)])
+    real, calls = wikidata.ask, []
+
+    async def flaky(query, web, sleep):
+        calls.append(query)
+        if len(calls) == 2:
+            raise RuntimeError("something unexpected")
+        return await real(query, web, sleep)
+
+    monkeypatch.setattr(wikidata, "ask", flaky)
+    out = await wikidata.search(WIKIDATA_FILTERS, 200, http=wd.client())
+    assert len(out["companies"]) == 100 and out["pages"] == 1
+    assert "RuntimeError: something unexpected" in out["stopped"]

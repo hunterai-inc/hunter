@@ -5,7 +5,7 @@ from conftest import (WIKIDATA_FILTERS, WikidataStandIn, approved_plan, haulier,
                       plan_inputs, run_plan, save_settings)
 
 from hunter import actions, checks
-from hunter_outreach import find, plan, sb
+from hunter_outreach import find, plan, sb, wikidata
 
 
 def events(con, type_):
@@ -150,3 +150,19 @@ async def test_a_paid_segment_search_tags_only_companies_it_found_not_unrelated_
     names = {r["name"] for r in sb.rows("SELECT name FROM companies WHERE id IN (%s)" % ",".join("?" * len(found["companies"])),
                                         tuple(found["companies"]))}
     assert found["segment"] == v["segments"][0]["id"] and names == {"Found Ltd"}
+
+
+async def test_an_unexpected_error_in_a_wikidata_search_is_logged_and_said_and_changes_nothing(con, monkeypatch):
+    await approved_plan(con)
+    shown = await find.preview_segment(con, {"segment": "UK haulage", "count": 30, "max_spend": 0},
+                                       http=WikidataStandIn().client())
+    done = actions.run(con, shown["preview_id"], "test")
+
+    async def broken(filters, want, *, http=None, sleep=None):
+        raise RuntimeError("something unexpected")
+
+    monkeypatch.setattr(wikidata, "search", broken)
+    out = await find.after_run(con, done, http=WikidataStandIn().client())
+    assert out["found"] == 0 and "RuntimeError: something unexpected" in out["note"] and "OpenStreetMap" in out["note"]
+    assert "RuntimeError: something unexpected" in events(con, "companies_found")[0]["error"]
+    assert checks.leads(con) == []

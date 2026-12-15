@@ -193,12 +193,17 @@ async def ask(query: str, web: httpx.AsyncClient, sleep=asyncio.sleep) -> dict:
 
 
 def _value(row: dict, name: str) -> str:
-    return str((row.get(name) or {}).get("value") or "")
+    binding = row.get(name)
+    return str(binding.get("value") or "") if isinstance(binding, dict) else ""
 
 
-def _rows(answer: dict) -> list[dict]:
-    rows = ((answer or {}).get("results") or {}).get("bindings")
-    return rows if isinstance(rows, list) else []
+def _rows(answer) -> list[dict]:
+    """The answer's rows. Raises WikidataError when the answer is not the shape Wikidata's JSON results have."""
+    results = answer.get("results") if isinstance(answer, dict) else None
+    rows = results.get("bindings") if isinstance(results, dict) else None
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise WikidataError("Wikidata's answer could not be read.")
+    return rows
 
 
 async def search_labels(text: str, *, http=None, sleep=asyncio.sleep) -> list[dict]:
@@ -250,6 +255,9 @@ async def search(filters: dict, want: int, *, http=None, sleep=asyncio.sleep) ->
             except WikidataError as error:
                 stopped = str(error)
                 break
+            except Exception as error:  # anything else also keeps the pages already read
+                stopped = f"Hunter could not read Wikidata's answer ({type(error).__name__}: {error})."
+                break
             read += 1
             for row in rows:
                 qid = _value(row, "item").rsplit("/", 1)[-1]
@@ -260,7 +268,7 @@ async def search(filters: dict, want: int, *, http=None, sleep=asyncio.sleep) ->
                 if _value(row, "employees") and item["employees"] is None:
                     try:
                         item["employees"] = int(float(_value(row, "employees")))
-                    except ValueError:
+                    except (OverflowError, ValueError):  # "inf", "nan" or not a number: no count
                         pass
             if len(_companies(items)[0]) >= want or len(rows) < PAGE:
                 break

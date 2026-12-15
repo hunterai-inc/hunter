@@ -199,7 +199,11 @@ def _found_under(con, search: dict, provider: str, companies: list[str]) -> None
 
 
 async def _wikidata_run(con, search: dict, http=None) -> dict:
-    found = await wikidata.search(search["filters"], search["count"], http=http)
+    try:
+        found = await wikidata.search(search["filters"], search["count"], http=http)
+    except Exception as error:  # search keeps the pages it read; anything it did not catch finds nothing
+        found = {"companies": [], "pages": 0, "skipped": 0,
+                 "stopped": f"The search did not finish ({type(error).__name__}: {error})."}
     st = await sb.state()
     ids, added, known = [], 0, 0
     for company in found["companies"]:
