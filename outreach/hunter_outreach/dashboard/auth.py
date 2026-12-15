@@ -14,8 +14,9 @@ browser, and any DNS name pointed at 127.0.0.1 can reach the port. So every requ
    same-origin or none. A top-level navigation to / is the one exception: the shell carries no data. No CORS
    header is ever sent, so another site's preflight always fails.
 3. Public: only GET or HEAD of /, /static/* and /api/instance skip the token. /api/instance answers a caller's
-   nonce with HMAC-SHA256(owner token, nonce), so Hunter's own process can tell this dashboard from another program
-   that took the port before it sends the owner token anywhere.
+   nonce with an HMAC-SHA256 under the owner token of the dashboard's own port, its instance id and the nonce
+   (instance_proof), so Hunter's own process can tell this dashboard from another program that took the port, or
+   that relays to a dashboard on another port, before it sends the owner token anywhere.
 4. A sign-in code is swapped for a pane session at POST /api/pane/redeem, with a JSON body and no token.
 5. Bearer token: everything else needs Authorization: Bearer <token>, compared in constant time. Either the owner
    token (principal "owner"; read from its 0600 file by Hunter's own outreach process, which uses it only to mint
@@ -178,10 +179,16 @@ class TokenStore:
             return self._token
 
 
-def instance_proof(token: str, nonce: str) -> str:
-    """HMAC-SHA256(owner token, nonce), hex: only a holder of the owner token can make it, and it reveals nothing of
-    the token."""
-    return hmac.new(token.encode("ascii"), nonce.encode("ascii"), hashlib.sha256).hexdigest()
+PROOF_DOMAIN = b"hunter-dashboard-instance-proof\x00"
+
+
+def instance_proof(token: str, port: int, instance: str, nonce: str) -> str:
+    """HMAC-SHA256 under the owner token of the port the dashboard listens on, its instance id and the caller's nonce,
+    hex. Only a holder of the owner token can make it, and it reveals nothing of the token. Binding the port and the
+    instance means a program on another port cannot relay the nonce to a live dashboard elsewhere and pass its answer
+    off as its own, with or without rewriting the instance id."""
+    message = PROOF_DOMAIN + f"{int(port)}\x00{instance}\x00{nonce}".encode("utf-8")
+    return hmac.new(token.encode("ascii"), message, hashlib.sha256).hexdigest()
 
 
 # ── Request checks ──

@@ -104,7 +104,8 @@ def proving(owner_path, instance, then):
         if request.url.path == auth.INSTANCE_PATH:
             owner = auth.load_or_create_token(owner_path)
             return httpx.Response(200, json={"instance": instance,
-                                             "proof": auth.instance_proof(owner, request.url.params["nonce"])})
+                                             "proof": auth.instance_proof(owner, request.url.port, instance,
+                                                                          request.url.params["nonce"])})
         return then(request)
 
     return httpx.MockTransport(handler)
@@ -300,8 +301,9 @@ async def test_the_instance_answer_proves_the_dashboard_holds_the_owner_token(co
     nonce = "ab" * 16
     async with client(served) as c:
         answer = (await c.get("/api/instance", params={"nonce": nonce})).json()
+        message = b"hunter-dashboard-instance-proof\x00" + f"5577\x00i-1\x00{nonce}".encode()
         assert answer == {"instance": "i-1",
-                          "proof": hmac.new(owner.encode(), nonce.encode(), hashlib.sha256).hexdigest()}
+                          "proof": hmac.new(owner.encode(), message, hashlib.sha256).hexdigest()}
         for bad in ("short", "zz" * 16, "ab" * 100):
             assert (await c.get("/api/instance", params={"nonce": bad})).status_code == 400, bad
 
@@ -414,3 +416,63 @@ async def test_once_too_many_redeems_failed_the_answer_says_wait_a_minute(con, t
         capped = await c.post(auth.REDEEM_PATH, json={"code": good})
     assert capped.status_code == 429
     assert capped.json()["message"] == "Too many tries. Wait a minute and ask Claude for a new link."
+
+
+# --- Final wave: the proof is bound to the port and the instance --------------------------------------------------
+
+
+@contextlib.contextmanager
+def relay(target_port: int, rewrite_to: str):
+    """Another program on a loopback port that forwards every request to a real dashboard on `target_port` and
+    rewrites the instance id in the answer to `rewrite_to`."""
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.path)
+            answer = httpx.get(f"http://127.0.0.1:{target_port}{self.path}", trust_env=False)
+            got = answer.json()
+            if isinstance(got, dict) and "instance" in got:
+                got["instance"] = rewrite_to
+            body = json.dumps(got).encode()
+            self.send_response(answer.status_code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1], seen
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(10)
+
+
+def test_a_relay_to_another_live_dashboard_does_not_pass_as_ours(con):
+    served = dashboard_app.create_app(token_path=run.token_file(), instance="theirs")
+    with serving(served) as (url, port):
+        assert run.is_ours(url, "theirs")  # the real dashboard proves itself where it stands
+        with relay(port, "ours") as (relay_port, seen):
+            run.write_address(relay_port, "ours", pid=4242)
+            assert not run.is_ours(run.url_for(relay_port), "ours")
+            assert seen and all(p.startswith(auth.INSTANCE_PATH + "?nonce=") for p in seen)
+            killed = []
+            assert run.stop(kill=lambda pid, sig: killed.append(pid), alive=lambda pid: True) is False
+            assert killed == []
+            with pytest.raises(ValueError, match="not Hunter's dashboard"):
+                run.mint(run.read_address())
+
+
+def test_the_proof_names_the_port_and_the_instance():
+    nonce = "cd" * 16
+    base = auth.instance_proof("t" * 43, 5577, "i-1", nonce)
+    assert base != auth.instance_proof("t" * 43, 5578, "i-1", nonce)
+    assert base != auth.instance_proof("t" * 43, 5577, "i-2", nonce)
+    assert base != auth.instance_proof("t" * 43, 5577, "i-1", "ef" * 16)

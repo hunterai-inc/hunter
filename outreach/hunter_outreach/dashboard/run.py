@@ -2,9 +2,10 @@
 
 The address file <workspace>/outreach/dashboard.json (0600) names the port, the process and a random instance id.
 The instance id is no secret: any local program can read it from a running dashboard and answer with it later from
-the same port. So a caller trusts an address only when the dashboard there answers a fresh random nonce with
-HMAC-SHA256(owner token, nonce) and the id the file names (is_ours). Only then is the owner token sent there, or the
-process signalled.
+the same port. So a caller trusts an address only when the dashboard there answers a fresh random nonce with the id
+the file names and an HMAC-SHA256 under the owner token of that port, that id and the nonce (is_ours). A program
+that relays the nonce to a live dashboard on another port gets a proof for the wrong port and fails. Only then is the
+owner token sent there, or the process signalled.
 """
 
 from __future__ import annotations
@@ -105,16 +106,19 @@ def is_ours(url: str, instance: str, *, timeout: float = 1.0, transport=None) ->
         return False
     nonce = secrets.token_hex(16)
     try:
+        port = httpx.URL(url).port
+        if not port:
+            return False
         with _client(timeout, transport) as client:
             answer = client.get(url + auth.INSTANCE_PATH, params={"nonce": nonce})
         got = answer.json() if answer.status_code == 200 else None
-    except (httpx.HTTPError, ValueError):
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         return False
     if not isinstance(got, dict) or str(got.get("instance") or "") != str(instance):
         return False
     proof = got.get("proof")
-    return isinstance(proof, str) and hmac.compare_digest(proof.encode("utf-8", "replace"),
-                                                          auth.instance_proof(token, nonce).encode("ascii"))
+    expected = auth.instance_proof(token, port, str(instance), nonce)
+    return isinstance(proof, str) and hmac.compare_digest(proof.encode("utf-8", "replace"), expected.encode("ascii"))
 
 
 def forget_address(instance: str) -> None:

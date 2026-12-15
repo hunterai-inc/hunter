@@ -277,7 +277,11 @@ def create_app(*, token_path: Path, instance: str, panes: auth.PaneSessions | No
             token = tokens.get()
         except auth.TokenError as error:
             return Json({"error": "token_unavailable", "message": str(error)}, 503)
-        return Json({"instance": instance, "proof": auth.instance_proof(token, nonce)})
+        # The port of the socket this request arrived on, never the Host header, which a relaying program controls.
+        server = request.scope.get("server")
+        if not server or not server[1]:
+            return Json({"error": "no_port", "message": "This dashboard cannot tell which port it listens on."}, 503)
+        return Json({"instance": instance, "proof": auth.instance_proof(token, server[1], instance, nonce)})
 
     @answer
     async def redeem(request: Request):

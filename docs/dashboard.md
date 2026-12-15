@@ -55,6 +55,9 @@ clicks are yours. The pane is your session, so check what you confirm.
 - Every request except the page itself needs a session. Sessions come only from one-use sign-in codes, which only
   Hunter's own outreach process can make, with a token kept in `<workspace>/outreach/dashboard-token` (readable by
   your user account only).
+- Before Hunter asks a dashboard for a sign-in code or stops it, the dashboard must answer a fresh random challenge
+  with a proof made from that token, its own port and its id. Another program on the port, or one that passes the
+  challenge on to a dashboard on another port, cannot make that proof and never sees the token.
 - Text from websites, replies, imports and Wikidata is shown as text, never run as part of the page.
 - It stops by itself after two hours with no request. Its address is in `<workspace>/outreach/dashboard.json` and
   what it prints in `<workspace>/outreach/dashboard.log`.
