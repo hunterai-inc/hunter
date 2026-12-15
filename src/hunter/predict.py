@@ -944,3 +944,193 @@ def estimate(train: list[Unit], targets: list[Unit], at: str, kind: str = "deal"
     """Fit on the decided units in `train` and estimate each target as of day `at`."""
     fitted = fit_tiers(train, at, kind, excluded)
     return fitted, [(u, predict_unit(fitted, u, at)) for u in targets]
+
+
+# --- scores and the backtest ---------------------------------------------------------------------
+
+
+def brier(ps: list[float], ys: list[int], ws: list[float]) -> float:
+    return sum(w * (p - y) ** 2 for p, y, w in zip(ps, ys, ws)) / sum(ws)
+
+
+def log_loss(ps: list[float], ys: list[int], ws: list[float]) -> float:
+    return sum(w * _log_loss_one(p, y) for p, y, w in zip(ps, ys, ws)) / sum(ws)
+
+
+def skill(tier_brier: float, base_brier: float) -> float | None:
+    """Brier skill against the base rate: above 0 is better, 0 the same, below 0 worse. None when the base is perfect."""
+    return None if base_brier == 0 else 1.0 - tier_brier / base_brier
+
+
+def _metrics(sums: list[tuple[float, float, float, float]]) -> tuple[float, float, float | None]:
+    w = sum(s[0] for s in sums)
+    b, ll, b0 = (sum(s[i] for s in sums) / w for i in (1, 2, 3))
+    return b, ll, skill(b, b0)
+
+
+def scores(groups: list[list[tuple[float, float, int, float]]]) -> dict:
+    """Brier, log loss and Brier skill, each with a 90% bootstrap interval that resamples units.
+
+    groups holds, per unit, its predictions as (estimate, base-rate estimate, outcome, weight).
+    """
+    sums = [(sum(w for *_, w in g), sum(w * (p - y) ** 2 for p, _, y, w in g),
+             sum(w * _log_loss_one(p, y) for p, _, y, w in g), sum(w * (b - y) ** 2 for _, b, y, w in g)) for g in groups]
+    point = _metrics(sums)
+    rng = random.Random(SEED)
+    draws = [_metrics(rng.choices(sums, k=len(sums))) for _ in range(BOOTSTRAP)]
+
+    def interval(i: int) -> list[float] | None:
+        values = sorted(d[i] for d in draws if d[i] is not None)
+        if not values:
+            return None
+        return [round(values[round(0.05 * (len(values) - 1))], 4), round(values[round(0.95 * (len(values) - 1))], 4)]
+
+    return {"brier": round(point[0], 4), "brier_interval": interval(0), "log_loss": round(point[1], 4),
+            "log_loss_interval": interval(1), "skill": None if point[2] is None else round(point[2], 4),
+            "skill_interval": interval(2) if point[2] is not None else None}
+
+
+def verdict(skill_interval: list[float] | None) -> str:
+    if not skill_interval:
+        return "not scored: the overall rate made no error to improve on"
+    if skill_interval[0] > 0:
+        return "better than your overall rate"
+    if skill_interval[1] < 0:
+        return "worse than your overall rate"
+    return "not clearly better than your overall rate"
+
+
+def calibration(predictions: list[tuple[float, int, float, str]], kind: str = "deal") -> dict:
+    """Ten groups of equal weight by estimated chance, or the reason there is no table.
+
+    predictions are (estimate, outcome, weight, unit id).
+    """
+    yes_word, no_word = WORDS[kind]
+    outcome_of = {u: y for _, y, _, u in predictions}
+    yes = sum(outcome_of.values())
+    no = len(outcome_of) - yes
+    if yes < CALIBRATION_EACH or no < CALIBRATION_EACH:
+        return {"shown": False, "reason": f"A calibration table needs {CALIBRATION_EACH} {yes_word} and {CALIBRATION_EACH} "
+                                          f"{no_word} among the scored {kind}s. This history has {yes} {yes_word} and {no} {no_word}."}
+    ordered = sorted(predictions)
+    total, before = sum(w for _, _, w, _ in ordered), 0.0
+    groups: list[list[tuple[float, int, float, str]]] = [[] for _ in range(10)]
+    for p in ordered:
+        groups[min(9, int(10 * before / total))].append(p)
+        before += p[2]
+    rows = []
+    for g in groups:
+        if not g:
+            continue
+        weight = sum(w for _, _, w, _ in g)
+        units = {u: y for _, y, _, u in g}
+        rows.append({"mean_estimate": round(sum(p * w for p, _, w, _ in g) / weight, 3),
+                     "observed_rate": round(sum(y * w for _, y, w, _ in g) / weight, 3),
+                     "units": len(units), "yes": sum(units.values()), "no": len(units) - sum(units.values())})
+    return {"shown": True, "rows": rows}
+
+
+def _month_start(day: str) -> str:
+    return day[:8] + "01"
+
+
+def origins_for(units: list[Unit], as_of: str) -> list[str]:
+    """Month starts from the first with 20 decided units before it to the last on or before as_of; the latest 24."""
+    decided = sorted(u.decided_at for u in units if u.outcome is not None and u.decided_at)
+    if len(decided) < MIN_DECIDED:
+        return []
+    month, last, out = _month_after(decided[MIN_DECIDED - 1]), _month_start(as_of), []
+    while month <= last:
+        out.append(month)
+        month = _month_after(month)
+    return out[-MAX_ORIGINS:]
+
+
+def backtest_units(units: list[Unit], kind: str, as_of: str, excluded: frozenset[str] | set[str] = frozenset()) -> dict:
+    """Replay the history month by month: train on what was decided before each origin, estimate what
+    was live that month, and score every tier against what happened."""
+    yes_word, no_word = WORDS[kind]
+    undated = {u.id for u in units if not u.start or (u.outcome is not None and not u.decided_at)
+               or (u.decided_at and u.decided_at < u.start)}  # a close date before the create date cannot be placed
+    result: dict = {"kind": kind, "as_of": as_of, "origins": [], "tiers": {}, "scored_units": 0, "resolved": 0,
+                    "unresolved": 0, "undated": len(undated), "notes": []}
+    if kind == "deal" and units and not any(u.start for u in units):
+        result["notes"].append("No deal has a create date, so the history cannot be replayed.")
+        return result
+    origins = origins_for(units, as_of)
+    if not origins:
+        result["notes"].append(f"Fewer than {MIN_DECIDED} {kind}s have a decided date before {as_of}, so there is "
+                               "no month to replay yet.")
+        return result
+    end_of = dict(zip(origins, origins[1:] + [next_day(as_of)]))
+    scored: dict[str, list[tuple[int, dict]]] = {}
+    still_open: set[str] = set()
+    outcome = {u.id: u.outcome for u in units}
+    for i, t in enumerate(origins):
+        end = end_of[t]
+        train = [u for u in units if u.outcome is not None and u.decided_at and u.decided_at < t]
+        fitted = fit_tiers(train, t, kind, excluded)
+        live = 0
+        for u in units:
+            if u.id in undated:
+                continue
+            if kind == "prospect":
+                if not (t <= u.start < end):
+                    continue
+                when = u.start
+            else:
+                if not (u.start < end and (u.decided_at is None or u.decided_at > t)):
+                    continue
+                when = max(u.start, t)
+            if u.outcome is None:
+                still_open.add(u.id)
+                continue
+            if fitted.allowed == "none":
+                continue
+            live += 1
+            scored.setdefault(u.id, []).append((i, predict_unit(fitted, u, when)))
+        result["origins"].append({"origin": t, "decided": fitted.decided, "yes": fitted.yes, "tier_allowed": fitted.allowed,
+                                  "scored": live})
+    result.update(scored_units=len(scored) + len(still_open), resolved=len(scored), unresolved=len(still_open))
+    for tier in ("T0", "T1", "T2"):
+        groups, flat = [], []
+        for unit_id, preds in scored.items():
+            ran = [p for _, p in preds if tier in p]
+            if not ran:
+                continue
+            y = outcome[unit_id]
+            groups.append([(p[tier][0], p["T0"][0], y, 1.0 / len(ran)) for p in ran])
+            flat += [(p[tier][0], y, 1.0 / len(ran), unit_id) for p in ran]
+        if not groups:
+            continue
+        entry: dict = {"resolved": len(groups)}
+        if len(groups) < MIN_RESOLVED:
+            entry["verdict"] = "too few resolved predictions to check"
+        else:
+            entry.update(scores(groups))
+            if tier == "T0":
+                entry["skill"] = entry["skill_interval"] = None
+                entry["verdict"] = "the overall rate, which the other tiers are compared with"
+            else:
+                entry["verdict"] = verdict(entry["skill_interval"])
+            entry["calibration"] = calibration(flat, kind)
+        result["tiers"][tier] = entry
+    return result
+
+
+def tier_and_label(fitted: Fitted, bt: dict) -> tuple[str, str, list[str]]:
+    """Counts choose the tier; the backtest chooses its label. A tier that did clearly worse drops to the one below."""
+    tier, notes = fitted.allowed, []
+    while tier in ("T2", "T1"):
+        entry = bt["tiers"].get(tier, {})
+        interval = entry.get("skill_interval")
+        if interval and interval[1] < 0:
+            lower = "T1" if tier == "T2" and fitted.segments else "T0"
+            notes.append(f"When the history was replayed, {TIER_NAMES[tier]}s did worse than your overall rate (Brier skill "
+                         f"{entry['skill']}, 90% interval {interval[0]} to {interval[1]}), so Hunter uses {lower}.")
+            tier = lower
+            continue
+        if not interval:
+            notes.append(f"{tier}: too few resolved predictions to check.")
+        return tier, "backtested" if interval and interval[0] > 0 else "estimate", notes
+    return (tier, "base rate", notes) if tier == "T0" else ("none", "insufficient data", notes)

@@ -454,3 +454,103 @@ def test_estimate_gives_every_target_each_tier_it_can():
 def test_a_field_with_more_than_thirty_values_is_skipped():
     fitted = predict.fit_tiers(history(200, 60, industry=leaning, note=lambda i, y: f"note {i % 40}"), AT)
     assert {"dimension": "note", "reason": "40 distinct values, more than 30"} in fitted.skipped
+
+
+# --- scores and the backtest ----------------------------------------------------------------------
+
+
+def test_scores_match_values_worked_out_by_hand():
+    ps, ys, ws = [0.8, 0.3, 0.6], [1, 0, 0], [1.0, 1.0, 1.0]
+    assert predict.brier(ps, ys, ws) == pytest.approx(0.163333, abs=1e-6)
+    assert predict.log_loss(ps, ys, ws) == pytest.approx(0.498703, abs=1e-6)
+    assert predict.brier([1 / 3] * 3, ys, ws) == pytest.approx(2 / 9)
+    assert predict.skill(predict.brier(ps, ys, ws), 2 / 9) == pytest.approx(0.265, abs=1e-6)
+    assert predict.skill(0.1, 0.0) is None
+
+
+def test_the_bootstrap_gives_the_same_interval_twice():
+    rng = random.Random(1)
+    groups = [[(rng.random(), 0.4, rng.randrange(2), 1.0)] for _ in range(50)]
+    first, second = predict.scores(groups), predict.scores(groups)
+    assert first == second and first["skill_interval"][0] <= first["skill"] <= first["skill_interval"][1]
+
+
+def test_a_calibration_table_needs_two_hundred_of_each():
+    def predictions(yes, no):
+        return [(0.3 + 0.4 * (i % 10) / 10, int(i < yes), 1.0, str(i)) for i in range(yes + no)]
+
+    absent = predict.calibration(predictions(199, 200))
+    assert absent == {"shown": False, "reason": "A calibration table needs 200 won and 200 lost among the scored deals. "
+                                                "This history has 199 won and 200 lost."}
+    table = predict.calibration(predictions(200, 200))
+    assert table["shown"] and len(table["rows"]) == 10 and sum(r["units"] for r in table["rows"]) == 400
+
+
+def test_origins_start_once_twenty_are_decided_and_keep_the_latest_24():
+    found = [unit(i, i % 2, start="2020-01-01", decided=f"20{20 + i // 12}-{i % 12 + 1:02d}-15") for i in range(72)]
+    origins = predict.origins_for(found, "2025-12-31")
+    assert len(origins) == 24 and origins[-1] == "2025-12-01" and origins[0] == "2024-01-01"
+    assert predict.origins_for(found[:30], "2022-06-30")[0] == "2021-09-01"  # the 20th was decided 2021-08-15
+
+
+INDUSTRIES = ["logistics", "retail", "healthcare", "software"]
+
+
+def synthetic(seed, decided=600, signal=True, months=24, first="2024-01-01"):
+    """Deals over 24 months whose true chance is σ(−1 + 1.2·[logistics] + 0.8·[competitor named]), or σ(−1)."""
+    rng = random.Random(seed)
+    begin = date.fromisoformat(first)
+    as_of = begin + timedelta(days=months * 30)
+    out = []
+    while sum(u.outcome is not None for u in out) < decided:
+        i = len(out)
+        industry, competitor = rng.choice(INDUSTRIES), rng.random() < 0.4
+        logit = -1 + (1.2 * (industry == "logistics") + 0.8 * competitor if signal else 0)
+        y = int(rng.random() < 1 / (1 + math.exp(-logit)))
+        created = begin + timedelta(days=rng.randrange(months * 30 - 10))
+        closed = created + timedelta(days=rng.randrange(10, 90))
+        features = [predict.Feature("industry", industry, None, "record_snapshot"),
+                    predict.Feature(predict.DAYS_OPEN, 0.0, None, "create_date", predict.DAYS_OPEN),
+                    predict.Feature("competitor", "present" if competitor else "absent",
+                                    (created + timedelta(days=5)).isoformat(), "conversation_date", "fact")]
+        done = closed <= as_of
+        out.append(predict.Unit(str(i), f"Deal {i}", created.isoformat(), closed.isoformat() if done else None,
+                                y if done else None, features))
+    return out, as_of.isoformat()
+
+
+def test_the_backtest_finds_a_planted_signal():
+    found, as_of = synthetic(seed=0)
+    bt = predict.backtest_units(found, "deal", as_of)
+    fitted = predict.fit_tiers([u for u in found if u.outcome is not None], predict.next_day(as_of))
+    assert fitted.segments.dimension == "industry"
+    assert bt["tiers"]["T2"]["skill_interval"][0] > 0
+    assert predict.tier_and_label(fitted, bt)[:2] == ("T2", "backtested")
+    assert bt["unresolved"] > 0 and len(bt["origins"]) <= 24
+
+
+def test_with_no_signal_nothing_is_labelled_backtested():
+    for seed in range(10):
+        found, as_of = synthetic(seed=seed, signal=False)
+        bt = predict.backtest_units(found, "deal", as_of)
+        fitted = predict.fit_tiers([u for u in found if u.outcome is not None], predict.next_day(as_of))
+        assert predict.tier_and_label(fitted, bt)[1] != "backtested", seed
+
+
+def test_a_tier_with_under_twenty_resolved_predictions_is_not_scored():
+    found, as_of = synthetic(seed=2, decided=40, months=4)
+    bt = predict.backtest_units(found, "deal", as_of)
+    assert any(t.get("verdict") == "too few resolved predictions to check" for t in bt["tiers"].values()) or not bt["tiers"]
+
+
+def test_with_no_create_dates_the_history_cannot_be_replayed():
+    found = [predict.Unit(str(i), f"Deal {i}", None, "2025-05-01", i % 2) for i in range(30)]
+    bt = predict.backtest_units(found, "deal", "2025-12-31")
+    assert bt["notes"] == ["No deal has a create date, so the history cannot be replayed."] and bt["undated"] == 30
+
+
+def test_a_deal_closed_before_it_was_created_is_never_scored():
+    found, as_of = synthetic(seed=3, decided=200)
+    found.append(predict.Unit("odd", "Odd deal", "2025-06-01", "2025-03-01", 1))
+    bt = predict.backtest_units(found, "deal", as_of)
+    assert bt["undated"] >= 1 and bt["resolved"] == predict.backtest_units(found[:-1], "deal", as_of)["resolved"]
