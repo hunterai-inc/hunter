@@ -217,6 +217,28 @@ def _number(value, low, high, whole: bool):
     return number if low <= number <= high else None
 
 
+def _no_live_again(con, parent: dict, plan_arms: list[dict], by_name: dict, problems: list) -> None:
+    """Refuse to set live an arm that is not live now while its counts still break a guardrail.
+
+    The guardrail's counts are cumulative and cannot change while the arm sends nothing, so setting it
+    live would only see it paused again at once. An arm paused by the owner with harmless counts may go live.
+    """
+    live_now = {a["id"] for a in live(con, parent)}
+    coming = [a for a in plan_arms if a["status"] == "live" and a["id"] not in live_now]
+    if not coming:
+        return
+    got = counts(con, {"arms": coming, "reply_window_days": REPLY_WINDOW_DAYS})
+    segments = {s["id"]: s["name"] for s in by_name["segment"].values()}
+    angles = {a["id"]: a["name"] for a in by_name["angle"].values()}
+    for a in coming:
+        c = got[a["id"]]
+        rule = allocate.guardrail(c["sent"], c["opted_out"], c["bounced"])
+        if rule:
+            problems.append(f"{segments[a['segment']]} x {angles[a['angle']]} was paused because {rule}. Its counts "
+                            "still break that rule, so it cannot go live again. To try again, change its segment or "
+                            "angle, which makes a new arm, or start a new plan.")
+
+
 def validate(con, inputs: dict) -> dict:
     """The plan version these inputs make, checked against §7.4 of the design. Every problem is listed."""
     inputs = inputs if isinstance(inputs, dict) else {}
@@ -288,6 +310,7 @@ def validate(con, inputs: dict) -> dict:
                 problems.append(f"The {kind} '{item['name']}' is used by no live arm.")
 
     if parent:
+        _no_live_again(con, parent, plan_arms, by_name, problems)
         segment_ids = {s["id"] for s in segments if s}
         angle_ids = {a["id"] for a in angles if a}
         segments_changed = (segment_ids != {s["id"] for s in parent["segments"]}
@@ -728,7 +751,8 @@ def _sentence(con, v: dict, parent: dict | None) -> str:
         for a in v["arms"]:
             if a["status"] == "live" and a["id"] in was:
                 p = was[a["id"]]
-                parts.append(f"The guardrail paused {arm_name(v, a)} ({p['rule']}). This version sets it live again.")
+                parts.append(f"The guardrail paused {arm_name(v, a)} ({p['rule']}). Its counts no longer break "
+                             "that rule, so this version sets it live again.")
         gone = [a for a in live(con, parent) if a["id"] not in {x["id"] for x in v["arms"] if x["status"] == "live"}]
         if gone:
             parts.append("Approved emails on arms that are no longer live are cancelled before anything else is sent.")

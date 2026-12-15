@@ -166,18 +166,40 @@ async def test_a_plan_must_be_previewed_through_the_plan_preview(con):
         actions.preview(con, "save_plan", 0, plan_inputs(sources, plan_checks(con)))
 
 
-async def test_a_paused_arm_set_live_again_says_the_rule_fired(con):
+async def test_a_paused_arm_whose_counts_no_longer_break_the_rule_may_go_live_and_the_preview_says_the_rule_fired(con):
     from hunter.store import log
 
     sources, first = await approved_plan(con)
     arm = first["arms"][1]["id"]
+    # a pause logged with counts the arm no longer has: nothing was sent on it, so no rule is broken now
     log(con, "gtm_arm_paused", "hunter", plan=1, version=1, arm=arm, rule="bounces: 1 of 10 first emails, more than 5%",
         sent=10, opted_out=0, bounced=1, cancelled=0)
     con.commit()
     assert [a["status"] for a in plan.arms(con, plan.current(con))] == ["live", "paused"]
     shown = plan.preview(con, plan_inputs(sources, first["check_set"], batch_size=25))
     assert "The guardrail paused" in shown["will_happen"] and "bounces: 1 of 10" in shown["will_happen"]
-    assert "sets it live again" in shown["will_happen"]
+    assert "no longer break that rule" in shown["will_happen"] and "sets it live again" in shown["will_happen"]
+    actions.run(con, shown["preview_id"], "test")
+    assert [a["status"] for a in plan.arms(con, plan.current(con))] == ["live", "live"]
+
+
+async def test_a_paused_arm_whose_counts_still_break_the_rule_cannot_go_live_again(con):
+    from conftest import first_sent, reply_event
+    from hunter_outreach import allocate
+
+    sources, first = await approved_plan(con)
+    arm = first["arms"][1]["id"]
+    for n in range(10):
+        await first_sent(con, arm, f"b{n}", "2026-11-02T15:00:00")
+    reply_event(con, "b0", kind="outreach_bounce")  # 1 of 10 bounced: over 5%
+    assert (await plan.guard(con))["paused"][0]["arm"] == arm
+    rule = allocate.guardrail(10, 0, 1)
+    with pytest.raises(ValueError) as refused:
+        plan.preview(con, plan_inputs(sources, first["check_set"], batch_size=25))
+    assert (f"UK haulage x {AUDIT} was paused because {rule}. Its counts still break that rule, so it cannot go live "
+            "again. To try again, change its segment or angle, which makes a new arm, or start a new plan."
+            ) in str(refused.value)
+    assert plan.current(con)["version"] == 1
 
 
 async def test_a_preview_made_with_no_plan_goes_stale_once_a_plan_is_approved_and_retired(con):
