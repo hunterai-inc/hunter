@@ -9,6 +9,20 @@ still change behaviour.
 
 ### Added
 
+- Working with other outbound tools, as CSV import and export (sub-project 5). `hunter_import`
+  reads past results exported from Instantly, Smartlead, lemlist, Apollo, HubSpot sequences or a
+  generic layout (`kind` `outbound`, `layout`), recognised by their columns, and files of
+  inbound leads (`kind` `inbound`, `outcomes`). Every vendor column name is unconfirmed; an
+  unknown column or value is reported, never guessed, and opens are never read. Imported people
+  become deals labelled with their tool, matched to Hunter's own contacts by email.
+  `hunter_find_patterns` and `hunter_win_loss` return `counted_by_source` and take `source`. An
+  opt-out or bounce found in an import goes on do-not-contact and cancels Hunter's own emails to
+  that address. A new outreach action, `export_campaign`, writes an approved plan's leads and
+  emails as a CSV for Instantly, Smartlead, lemlist or a generic layout, with a sequence file and
+  a do-not-contact file, and cancels those drafts: Hunter sends nothing through another tool and
+  never emails anyone it exported. `outreach_report` keeps other tools' sends on their own line.
+  The tool lists stay at twenty-three and nineteen.
+
 - Slack, product docs and customer feedback as sources (sub-project 4). Slack from a workspace
   export or the owner's own Slack connector, from the channels the owner approves in a preview
   and no others; direct messages are never imported. Threads carry speaker labels, link exactly to

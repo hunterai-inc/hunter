@@ -34,6 +34,7 @@ It carries no dates and no promises. An item under "Not built" may never be buil
   check, and the sender. Tested against invented websites, a stand-in for Gmail and a stand-in
   for Claude; the check benchmark is in [benchmark.md](benchmark.md).
 - **Outreach O2:** a GTM plan that adapts to your results, and Wikidata as a free company source. Tested with stand-ins for the owner's site, Wikidata, Gmail and Claude; not yet run on a real pilot.
+- **Working with other outbound tools, as CSV import and export.** Past results from Instantly, Smartlead, lemlist, Apollo, HubSpot sequences or a generic layout, inbound leads, and an approved plan exported for Instantly, Smartlead, lemlist or a generic layout. Tested on invented files in each layout; no real export from any tool has been read and no file has been uploaded to one yet, and every vendor column name is unconfirmed.
 - **No company has used Hunter.** Everything above has been run on invented data and test
   fixtures only.
 - **No release is published.** The Claude Desktop extension file is built and its server
@@ -61,7 +62,8 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 - A next-step suggestion for each open deal.
 - When a deal closes, money-weighted or quarterly forecasts, and meetings as an estimated outcome.
 - Saying which field made one deal's estimate high or low.
-- Working with outbound tools other than Sellbird.
+- Reading other outbound tools' results through their APIs. Their CSV exports are imported today.
+- Exporting for Apollo and HubSpot sequences in their own upload layouts. The generic layout covers them.
 - Writing anything back to a CRM.
 - Shared team workspaces.
 - Matching one deal across two sources. A deal that is in both your CRM and Sellbird is

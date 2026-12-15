@@ -11,6 +11,8 @@ ask Claude in chat, and Claude calls the tool.
 
 Slack, your product docs and customer feedback come in the same two ways: a file or folder Claude points `hunter_import` at, or records Claude passes from a connector you added to Claude. See [Slack](#slack), [Product docs](#product-docs) and [Customer feedback](#customer-feedback).
 
+Past campaigns from another outbound tool (Instantly, Smartlead, lemlist, Apollo or HubSpot sequences), and a file of inbound leads, come in as CSV files too. See [Results from other outbound tools](#results-from-other-outbound-tools) and [Inbound leads](#inbound-leads).
+
 Hunter never writes to a CRM, and it has no live connection of its own to one.
 
 ## Export files
@@ -340,6 +342,146 @@ better?"}`. `columns` works for any single CSV, and it wins over the names above
 Feedback facts sit on the company, and never in won-vs-lost patterns. See
 [Patterns and statistics](patterns-and-statistics.md#which-text-counts).
 
+## Results from other outbound tools
+
+Export a campaign or its leads from the tool, as CSV, and ask Claude to import the file. Hunter
+brings in who was sent what, who replied, who was marked interested, who booked a meeting, who
+bounced and who unsubscribed, with the campaign, the step and the template. It never reads opens
+or clicks: some mail apps load images on their own and others block them, so an open says little
+about the person. Nothing goes back to the tool, and Hunter holds no key for it.
+
+### How Hunter tells which tool a file came from
+
+1. If you or Claude name the tool (`layout`), Hunter uses that layout. Without its email column,
+   nothing is imported and the result names the column.
+2. Otherwise Hunter checks each layout's signature: columns that must all be there, including one
+   no CRM export uses for the same thing. A CRM export is read as it always was.
+3. If two layouts match, nothing is imported and both are named. Say which tool it was.
+4. If none matches, the file is read as a CRM export. With `kind` `outbound`, Hunter tries its
+   own generic layout, and imports nothing if the file has no email column.
+
+Matching ignores case, spaces at either end, and the difference between a space, `_` and `-`.
+In a folder of exports, each file is recognised on its own; another tool's file is read after
+the CRM's, so its companies match.
+
+### Columns
+
+**Every vendor column name here is UNVERIFIED.** It is Hunter's reading of each tool's export,
+not checked against a real file yet. A column Hunter does not know is never guessed: it stays in
+the stored row as it was, and the result lists it under `unknown`. Opens, clicks and reply text
+are listed under `ignored`, each with its reason. Industry, employees, country and job title
+columns are read with the names in [Columns Hunter recognises](#columns-hunter-recognises).
+
+| Field | Instantly | Smartlead | lemlist | Apollo | HubSpot sequences | Generic |
+|---|---|---|---|---|---|---|
+| email (required) | Email | email, Lead Email | email | Email | Email, Contact email | email |
+| first name | First Name | first_name | firstName | First Name | First name | first_name |
+| last name | Last Name | last_name | lastName | Last Name | Last name | last_name |
+| company | Company Name | company_name | companyName | Company | Company name | company |
+| domain | Website, Company Domain | website, company_url | companyDomain, companyUrl | Website | Company domain | domain |
+| campaign | Campaign, Campaign Name | campaign_name | campaignName | Sequence, Sequence Name | Sequence, Sequence name | campaign |
+| step | Step, Last Step | sequence_number, email_sequence_number | step, lastStep | Current Step | Current step, Step | step |
+| template | Variant, Step Variant | variant, variant_id | sequenceStep | Template | Template | template |
+| sent date | Last Contacted, Sent At | sent_time | sentAt, lastContactedDate | Last Contacted | Enrolled at, Last email sent | sent_date |
+| replied | Reply Count, Replied | reply_time, is_replied | replied, emailsReplied | Replied | Replied | replied |
+| status | Lead Status, Status | lead_category, category, status | status, state, lastState | Sequence Status, Stage | Enrollment status, Status | status |
+| interested | Interest Status | (from status) | interested | (from status) | (from status) | interested |
+| bounced | Bounced | is_bounced | bounced, emailsBounced | Email Bounced | Bounced | bounced |
+| unsubscribed | Unsubscribed | is_unsubscribed | unsubscribed, emailsUnsubscribed | Unsubscribed | Unsubscribed | unsubscribed |
+| meeting | Meeting Booked | (from status) | meetingBooked | Demoed, Meeting Booked | Meeting booked | meeting |
+| ignored | Open Count, Click Count | open_count, click_count | opened, clicked, emailsOpened, emailsClicked | Email Open, Email Click | Opens, Clicks | opens, clicks |
+| signature | Email + Lead Status + Campaign (or Campaign Name) | email + lead_category + campaign_name | email + campaignName + status or state | Email + Sequence + Replied or Email Bounced, and no Enrollment status | Email + Sequence + Enrollment status | none: named, or with kind `outbound` |
+
+Apollo's API gives sequence totals only; whether its CSV gives one row per person is UNVERIFIED.
+Without an email column, nothing is imported. HubSpot documents no reply outcome for sequence
+enrollments; a file without a reply or status column counts its rows as sends only, and says so.
+
+### Values
+
+A flag (replied, interested, bounced, unsubscribed, meeting) is yes for `yes`, `true`, a number
+above zero or a date; no for `no`, `false`, `0` or an empty cell. Anything else is reported with
+how many rows held it. A flag column wins over the status column, and each disagreement is
+counted. A status is read through this table (the values are UNVERIFIED for every tool):
+
+| Status | Means |
+|---|---|
+| interested, positive, meeting request, hot | replied, interested |
+| meeting booked, meeting scheduled, booked meeting, demoed | replied, interested, meeting |
+| not interested, negative, wrong person, not now | replied, not interested |
+| replied, completed with reply | replied |
+| out of office, auto reply, automated reply | **not** a reply, even when a reply column says yes |
+| unsubscribed, do not contact, opted out | unsubscribed, **not** a reply |
+| bounced, invalid, bounce | bounced |
+| contacted, active, in progress, completed, finished, sent | sent, no reply yet |
+| not yet contacted, paused, draft, not started | not sent |
+| anything else | unreadable: the row is stored and counted, and only its own bounce or unsubscribe column is used |
+
+Interested and a meeting count only for someone who replied. A row with no status and no send
+date is not counted as sent.
+
+### What each person becomes
+
+One person in one campaign is one deal, named "person at company (campaign, tool)", with
+`origin` outbound, `sender` the tool, the campaign and template, `replied`, `meeting` (only after
+a reply), and `outcome` open after a reply or none without one, as Hunter's own outreach deals
+are. A bounced address gets no deal. A person is one contact, known by email, so someone in an
+import whom Hunter also emailed is one contact with a deal for each. The result says how many
+people Hunter also emailed.
+
+An unsubscribe or opt-out goes on do-not-contact for good, and Hunter's own emails to that
+address are cancelled. A bounce does the same, and stays a stop even if a later file leaves it out. An address
+is matched however it is written: a plus-address such as `name+tag@company.com` matches
+`name@company.com`, as do case and odd forms. See [Privacy and data](privacy-and-data.md#other-tools-exports-and-inbound-leads).
+
+Imported history shows apart: reports and patterns say how many deals each source gave, and
+`hunter_find_patterns` and `hunter_win_loss` take a `source` filter. Drafts learn only from the CRM's
+and Hunter's own deals, never from imported outbound or inbound ones. Prediction keeps imported
+outreach fields out as leakage, and the GTM loop counts only Hunter's own sends.
+
+Importing the same file again, or the same rows under another file name, changes nothing. A row
+that changed, such as a reply since the last export, updates its deal. A file without a campaign
+column puts everyone under the campaign "unnamed", and two such files are merged person by person.
+
+## Inbound leads
+
+A file of form fills, demo requests or signups, one row per lead, comes in with `kind` `inbound`.
+These are Hunter's own column names, not a vendor's:
+
+| Field | Column names it recognises |
+|---|---|
+| date (required) | date, created, created at, submitted at, signup date, create date |
+| company | company, company name, organisation, organization |
+| domain | domain, website, company domain, company website |
+| email | email, email address, work email |
+| name | name, full name, or first name with last name |
+| title | job title, title, role |
+| channel | channel, source, lead source, utm_source, form, form name, original source |
+| outcome | outcome, status, lead status, result |
+| meeting | meeting, meeting booked, demo booked |
+| won | won, closed won, customer |
+
+A row needs a date and an email, website or company; otherwise it is skipped and counted.
+
+| Outcome | Means |
+|---|---|
+| meeting booked, demo booked, meeting held, demo held, no show | booked a meeting (a no-show still booked) |
+| qualified, sales accepted, new, open, in progress, working | nothing decided |
+| disqualified, not a fit, no response, spam, junk | no meeting |
+| won, closed won, customer, paid | won |
+| lost, closed lost, churned | lost |
+| anything else | reported with its count, and the outcome left empty |
+
+A meeting or won column wins over the outcome. A won lead does not mean a meeting: self-serve
+signups can buy without one. When the result lists an outcome Hunter could not read, tell Claude
+what it means; Claude imports the file again with `outcomes`, such as
+`{"pending review": "nothing decided"}`, onto the meanings above only.
+
+Each lead becomes a deal with `origin` inbound and its channel. Inbound deals have no `replied`,
+so they never count in "who replies". They count in "who books a meeting" and, once won or lost,
+in "who buys". When a lead's company already has a deal from another source, such as a CRM
+export, the result says how many, because those may be counted twice. One deal in two sources is
+two deals.
+
 ## Sellbird
 
 See [Outreach](outreach.md#connecting-an-existing-sellbird).
@@ -364,7 +506,12 @@ With fewer than about 20 closed deals, most patterns come back as "insufficient 
 ## Limits
 
 - **One deal in two sources is two deals.** Hunter does not match a deal in your CRM to the
-  same deal in Sellbird. Load one or the other for the same deals.
+  same deal in Sellbird. Load one or the other for the same deals. An inbound lead that is also
+  a CRM deal is counted twice when you ask who buys; the import says how many companies this
+  may affect.
+- **Other tools' column names are unconfirmed.** Hunter's names for Instantly, Smartlead,
+  lemlist, Apollo and HubSpot exports have not been checked against a real file. A column it
+  does not know is reported, not guessed.
 - **No live sync.** To update, import a fresh export or ask Claude to pull the connector
   again.
 - **Nothing is written back.** Hunter does not change your CRM, your files or Sellbird's

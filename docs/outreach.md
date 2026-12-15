@@ -169,6 +169,7 @@ approved by you. Before every send, all six checks must hold:
 1. The text, recipient and time match what you approved, by fingerprint. A follow-up waits its days after the email before it.
 2. The person is still someone to email. Hunter sends only to people whose status is new, queued or contacted, at stage new. A reply, an opt-out,
    accepted_offer or a later stage cancels the email. Any status Hunter does not know holds it. The address is judged from Hunter's latest record of finding that person.
+   An address that opted out or bounced in another tool's results you imported, or that Hunter exported to another tool, cancels the email too.
 3. It is inside the recipient's working hours on a weekday, and under the day's limit and ramp.
 4. The company still fits, from a reading less than 30 days old, and Sellbird's own pre-send check passes. This is the send rule.
 5. The email carries the opt-out line and your postal address.
@@ -211,12 +212,45 @@ save with `outreach_save_key` is read from a file that holds only the key. Hunte
 
 Customer data stays on your computer and out of Git.
 
+## Using another tool to send
+
+If you would rather keep sending from Instantly, Smartlead or lemlist, Hunter can still choose who
+to contact and write what to say, and hand it over as a file. Ask Claude for the next batch for
+that tool. Claude previews `export_campaign` with the plan and the tool, and shows you every
+person, their arm and all three emails word for word, and who was left out and why: anyone on
+a do-not-contact list, anyone who opted out, bounced or replied in results you imported (you can
+name someone who replied to include them), anyone Hunter already emailed or exported, and any
+email with a cell a spreadsheet might run as a formula or with `{{` in it.
+
+After your yes, Hunter writes three files to the `exports` folder of your Hunter workspace, or a
+folder you name (never inside a Git working tree, which is refused, and never over an existing file):
+
+- the CSV to upload as a lead list, with each email's subject and text as columns;
+- a sequence file that shows how to set up the three steps, each holding only those columns;
+- your do-not-contact list, for the tool's own blocklist.
+
+Then it cancels those drafts in its own outbox, so Hunter never sends them, and it never emails
+those people afterwards. Hunter sends nothing through other tools, and its split between arms
+counts only its own sends. **Once the other tool sends, Hunter's six send checks no longer apply:
+that tool's own sending rules do.** An opt-out the tool receives reaches Hunter only when you
+import that tool's results. When replies come in, export the campaign from the tool and give it
+to Claude: each person Hunter exported is linked back to the plan and arm, and counted as sent by
+that tool, not by Hunter, and never in the arm's own counts. The column names and the variable
+syntax are Hunter's reading of each tool's upload format and are not confirmed; if the tool
+refuses a column, tell Claude which.
+
+The files hold names, addresses and emails. They stay on your computer until you delete them;
+Hunter never deletes them. If anything fails before the drafts are cancelled, Hunter deletes the
+files it just wrote and the drafts stay as they were.
+
 ## What outreach does not do yet
 
 - Drafting answers to replies, and booking meetings (O3).
 - Outlook, SMTP and other mailboxes, LinkedIn, phone and text (O4 or later).
 - A dashboard.
 - A Google sign-in client owned by Hunter, for people who do not want to make their own.
+- Sending, scheduling or pausing anything inside another outbound tool. Export writes a file; you
+  upload it.
 - Starting the sender at login on Windows and Linux. It is built and tried on macOS.
 
 None of these has a date, and any of them may never be built.

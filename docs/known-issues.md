@@ -35,6 +35,17 @@ Where an item says it is for the security review, that review has not been done 
   later file's skipped rows.** The number in the report's data gaps can be too low. Cold
   email: no. The number is only shown.
 
+- **Other tools' column and status names are unconfirmed.** None has been checked against a real
+  export. An unknown column or status is reported with its count, never guessed, so the first real
+  file may show columns under `unknown` until the layout is corrected. Cold email: no.
+- **Some auto-replies get through.** Tools differ on whether an auto-reply counts as a reply.
+  Hunter drops the ones a status names; a reply count alone cannot show one. Cold email: no.
+- **LinkedIn and call steps cannot be told from email steps.** No known column names a step's
+  channel, so such rows count as sends. A channel column is reported as unknown. Cold email: no.
+- **An inbound lead that is also a CRM deal is two deals.** The import says how many companies
+  this may affect; Hunter does not merge them. Cold email: no.
+
+
 ## Outreach
 
 - **Wikidata lists mostly larger, well-known companies.** Small firms are often missing, and a change to how Wikidata records industries or staff numbers would shrink results without an error. Cold email: no. Your own list and the other providers stay available.
@@ -69,6 +80,12 @@ Where an item says it is for the security review, that review has not been done 
   reply still cancels that person's follow-ups, but the address is not added to do-not-contact.
   Cold email: that address could be written to again if it is found again later. Add it to your
   do-not-contact list in the outreach settings.
+
+- **Exported emails leave Hunter's checks.** Once another tool sends them, its own rules apply. A
+  person who opts out there is protected in Hunter only after you import that tool's results. The
+  do-not-contact file and the preview's words narrow this; they do not close it. Cold email: yes,
+  through the other tool.
+
 
 ## Politeness when reading websites
 

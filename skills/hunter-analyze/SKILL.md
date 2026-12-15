@@ -11,8 +11,11 @@ Every number you give must come from a Hunter tool. Do not count or estimate you
    from any answer. Offer to read them first.
 2. For "why are we losing" or "what do winners have in common", call `hunter_find_patterns`.
    For "who replies" or "who books meetings", pass `goal` as `replied` or `meeting`. Those
-   goals need outreach results, such as a connected Sellbird. In every result, `won` counts
-   the deals where the goal happened; use the result's `positive` and `negative` words.
+   goals need outreach results, such as a connected Sellbird or another tool's imported
+   export. In every result, `won` counts the deals where the goal happened; use the result's
+   `positive` and `negative` words. Always say how many counted deals came from each source
+   (`counted_by_source`), such as "from 1,124 people Instantly reached and 64 Hunter emailed".
+   If the person wants one source only, pass `source`.
 3. For a question about one field ("how do we do in healthcare?"), call `hunter_win_loss`
    with that dimension. Call it with no dimension to see which exist.
 4. To show the evidence behind a pattern, call `hunter_get` on a deal from its `deals` list

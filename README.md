@@ -167,7 +167,7 @@ Claude talks to the brain through twenty-three tools.
 
 | Tool | What it does |
 |---|---|
-| `hunter_import` | Imports a CSV export, a folder of exports and conversation files, a Slack export, product docs or a feedback file. Safe to repeat. |
+| `hunter_import` | Imports a CSV export, a folder of exports and conversation files, a Slack export, product docs, a feedback file, another outbound tool's results or inbound leads. Safe to repeat. |
 | `hunter_add_records` | Takes records Claude pulled from a connector (a CRM, Slack, a help desk) or doc text it read, at most 200 per call. |
 | `hunter_connect_sellbird` | Reads Sellbird's companies, people, replies and signals. Read-only. |
 
@@ -183,8 +183,8 @@ Claude talks to the brain through twenty-three tools.
 
 | Tool | What it does |
 |---|---|
-| `hunter_find_patterns` | Everything that separates deals where a goal happened from deals where it did not, with counts and a label. |
-| `hunter_win_loss` | Counts for a goal, overall or grouped by one dimension such as industry or objection. |
+| `hunter_find_patterns` | Everything that separates deals where a goal happened from deals where it did not, with counts, a label and how many deals came from each source. |
+| `hunter_win_loss` | Counts for a goal, overall or grouped by one dimension such as industry or objection, and how many deals came from each source. |
 | `hunter_search` | Finds accounts, contacts, deals or conversations by name or any property value. |
 | `hunter_get` | One object in full: each property with the record it came from, its links, and its facts with quotes. |
 | `hunter_sql` | One read-only SELECT, for questions the other tools do not cover. |
@@ -220,7 +220,7 @@ The outreach server has nineteen more.
 | Tool | What it does |
 |---|---|
 | `outreach_status` | Where outreach stands: setup, drafts, waiting, sent, held with reasons, replies, opt-outs, bounces, and the next step. |
-| `outreach_preview` | Says what an outreach action will do and returns its preview id. |
+| `outreach_preview` | Says what an outreach action will do and returns its preview id. One action exports an approved plan as a file for another outbound tool. |
 | `outreach_run` | Runs a previewed outreach action, once, after your yes. |
 | `outreach_connect_gmail` | Opens Google's sign-in and keeps the Gmail permission in this computer's keychain. |
 | `outreach_check_domain` | Checks the sending domain's MX, SPF, DKIM and DMARC records, its age and blocklists, each with a plain fix. |
@@ -235,7 +235,7 @@ The outreach server has nineteen more.
 | `outreach_sort_reply` | Sorts one reply as interested, not now, no or out of office, with a quote. |
 | `outreach_pause` | Stops every send at once. |
 | `outreach_mark_fit` | Records your judgment of whether a contacted company was a real fit. |
-| `outreach_report` | Replied (opt-outs left out), opted out and interested, by angle, source, fit check and plan arm, with Hunter's labels, and the trial's counts. |
+| `outreach_report` | Replied (opt-outs left out), opted out and interested, by angle, source, fit check and plan arm, with Hunter's labels, other tools' sends on their own line, and the trial's counts. |
 | `outreach_plan` | The approved plan and each arm's counts, chance of being best from these counts, label and guardrail state, the next split, and the caveat. |
 | `outreach_read_own_site` | Reads your own website and saves it, with your description of who you sell to, for the plan to quote. |
 

@@ -75,6 +75,7 @@ for Sellbird, the default folder for your system.
 | Backups of Sellbird's knowledge file | `sellbird-backups/` in the workspace |
 | The demo's invented files | `sample/` in the demo workspace |
 | One marked section | Sellbird's `skills/product_knowledge.md`, only with the id of a text you previewed |
+| Export files for another outbound tool | `exports/` in the workspace, or a folder you name, never inside a Git working tree, and only after you approved the preview |
 
 It never writes to a CRM. It never changes the files you import. It never changes an existing
 Sellbird's database. Outreach keeps its own records in Sellbird's database format, in the
@@ -185,6 +186,26 @@ file so the deleted text is not left in it. If clearing the file fails, Hunter s
 again the next time it opens. A channel is also taken off the approved list.
 
 Copies outside Hunter, such as a backup or the export zip itself, are yours to delete.
+
+## Other tools' exports and inbound leads
+
+An export from another outbound tool, or a file of inbound leads, stays where you keep it; Hunter
+does not copy the file. Its rows are stored in `hunter.db`, as read, under the same rules as every
+other import, with the tool they came from. Opens and clicks are not read.
+
+An unsubscribe or opt-out found in an import puts that address on do-not-contact for good, logged
+once with the tool's name. Hunter's own emails to it are cancelled, and at the next send cycle it
+goes on outreach's own do-not-contact list, the one Hunter's own opt-outs use. A bounce found in an
+import does the same. Someone who replied in an import is left out of your approvals and exports
+unless you name them.
+
+An export for another tool writes three files: the leads with their emails, a sequence file, and
+your do-not-contact list. They hold personal data. They go to the workspace's `exports` folder or
+a folder you name, never inside a Git working tree, and an existing file is never overwritten.
+Hunter never deletes them; delete them when you are done. Once the other tool sends, its own rules
+apply, not Hunter's send checks. Whether each tool's terms allow this use of its exports is not
+confirmed; this is Hunter's reading, not legal advice, and you are responsible for the data you
+import and export.
 
 ## What is stored about people
 

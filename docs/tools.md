@@ -88,6 +88,9 @@ folder, after `set_slack_channels`); or the company's own product docs. Safe to 
 | `kind` | empty | `deal`, `account`, `contact` or `feedback`, only when a single CSV cannot be recognised on its own; `product_doc` for the company's own docs |
 | `product` | empty | With `product_doc`: the product the docs are about |
 | `columns` | empty | For one CSV: Hunter's names mapped to its headers, such as `{"score": "NPS", "text": "Why?"}` |
+| `kind` `outbound` or `inbound` | | One CSV of another tool's past campaigns, or of inbound leads. A tool's export is also recognised without it |
+| `layout` | empty | With `outbound`: `instantly`, `smartlead`, `lemlist`, `apollo`, `hubspot` or `generic`, when two layouts match or none does |
+| `outcomes` | empty | With `inbound`: meanings for outcome values Hunter could not read, onto `booked a meeting`, `nothing decided`, `no meeting`, `won` or `lost` |
 
 Returns:
 
@@ -98,6 +101,15 @@ Returns:
 | `conversations` | `files`, `new_or_changed`, `linked_to_deal`, `unlinked`, `ambiguous_deal`; or null when the folder holds no text files |
 | `slack` | For a Slack export: `messages`, `threads`, `new_or_changed`, `linked`, `unlinked`, `ambiguous`, `threads_cut`, `buyer_messages`, `before_since`, `refused_channel`, `skipped_no_ts`, `skipped_other`, `channels`, `channels_not_named`, `direct_message_folders_skipped`, `channels_not_found` |
 | `product_docs` | For product docs: `files`, `new_or_changed`, `by_product` |
+
+For another tool's results, each entry in `imported` has `kind` `outbound`, `layout`, `rows`, `people`, `campaigns`,
+`sent`, `replied`, `interested`, `meetings`, `bounced`, `unsubscribed`, `auto_replies`, `not_sent`, `disagreements`,
+`skipped_no_email`, `merged_rows`, `new_or_changed`, `do_not_contact_added`, `also_emailed_by_hunter`, `unreadable`
+(values Hunter could not read, by what they were and as written, with counts), `columns` (`read`, `ignored` with
+reasons, `unknown`) and sometimes `notes`. Outcome counts are per person per campaign. For inbound leads: `kind`
+`inbound`, `rows`, `leads`, `skipped`, `channels`, `meetings`, `won`, `lost`, `also_deals_elsewhere`, `unreadable`,
+`columns`, and `warning` and `next` when they apply. Every vendor column name is unconfirmed; see
+[Connecting your data](connecting-your-data.md#results-from-other-outbound-tools).
 
 ### `hunter_add_records`
 
@@ -184,6 +196,7 @@ Everything that separates deals where a goal happened from deals where it did no
 |---|---|---|
 | `min_deals` | 5 | The fewest decided deals a value needs before it is tested |
 | `goal` | `won` | `won` (who buys), `meeting` (who books a meeting) or `replied` (who writes back) |
+| `source` | empty | Count deals from one source only, such as `hubspot`, `sellbird`, `instantly` or `inbound` |
 
 Returns:
 
@@ -191,6 +204,7 @@ Returns:
 |---|---|
 | `goal`, `positive`, `negative` | The goal, and the words for each side |
 | `won`, `lost`, `open`, `closed`, `win_rate` | The overall counts. `won` counts deals where the goal happened |
+| `counted_by_source` | How many of the compared deals came from each source. Imported history is never mixed in silently: say it every time |
 | `tested` | How many comparisons were made |
 | `patterns` | Every result labelled strong or preliminary, strongest first. Each has `dimension`, `value`, `won`, `lost`, `n`, `win_rate`, `rest_won`, `rest_lost`, `rest_win_rate`, `p_value`, `q_value`, `direction`, `label` and up to 25 `deals` |
 | `no_clear_difference` | How many comparisons showed none |
@@ -207,8 +221,9 @@ Counts for a goal, overall or grouped by one dimension.
 |---|---|---|
 | `dimension` | empty | A dimension such as `industry` or `objection`. Empty returns the overall counts and the list of dimensions that exist |
 | `goal` | `won` | `won`, `meeting` or `replied` |
+| `source` | empty | Count deals from one source only |
 
-Returns the overall counts and `dimensions`. With a dimension it adds `groups`: for each
+Returns the overall counts, `counted_by_source` and `dimensions`. With a dimension it adds `groups`: for each
 value, `won`, `lost`, `n`, `win_rate`, a `label` (`counted`, or `insufficient data` with no
 rate when the group has fewer than five decided deals) and up to 25 deal names.
 
@@ -409,7 +424,8 @@ Returns what the action will do and a `preview_id`. Show the sentence, and for `
 | `save_plan` | `segments`, `check_set`, `offer`, `angles`, `arms`, `batch_size`, `spend_cap`, `new_plan` (true to start a new plan). Every pain and proof quotes its source word for word. A version may change the segments or the angles, not both. |
 | `retire_plan` | none. Outreach goes back to one target. |
 | `find_companies` | `provider`, `count`, `max_spend`; with a plan approved, `segment`, `count`, `max_spend` |
-| `approve_emails` | `item_ids`; empty for every draft waiting. With a plan, it also binds the split: each arm's share and slots. |
+| `approve_emails` | `item_ids`; empty for every draft waiting. With a plan, it also binds the split: each arm's share and slots. `include`: addresses to approve although they replied in another tool's results. People another tool's results stopped, or Hunter exported, are left out with the reason (`left_out`); each email shows `also_contacted`. |
+| `export_campaign` | `plan_id`, `layout` (`instantly`, `smartlead`, `lemlist` or `generic`), `folder` (optional), `include` (optional). Shows every lead and email, `left_out` with reasons and the `files`. The run writes the CSV, a sequence file and a do-not-contact file, cancels those drafts, and returns `written`, `files`, `leads`, `drafts_cancelled` and `next`, or `written` false with the `error` when nothing was exported. |
 | `resume_outreach`, `start_sender` | none |
 
 ### `outreach_run`
@@ -528,7 +544,8 @@ For the trial's fit share.
 ### `outreach_report`
 
 No parameters. Replied (opt-outs left out), opted out and interested, by angle, by source, by fit
-check and by plan arm, with Hunter's labels (`measures`), the plans tried (`plans`), and the
+check and by plan arm, with Hunter's labels (`measures`), sends by other tools from imported results, kept
+apart, by tool and by exported plan arm (`measures.sent_by_another_tool`), the plans tried (`plans`), and the
 trial's counts and timings (`trial`). Reply rates before the counting change counted an opt-out
 as a reply, so they read lower now.
 

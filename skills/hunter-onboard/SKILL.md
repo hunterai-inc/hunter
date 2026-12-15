@@ -39,6 +39,17 @@ happened.
      the text, then import it again with `columns`, such as
      `{"score": "How likely are you to recommend us?", "text": "Why?"}`. From a help desk or
      survey connector, pass records with kind `feedback`, each with its own id.
+   - **Another outbound tool's results** (Instantly, Smartlead, lemlist, Apollo, HubSpot
+     sequences). Ask them to export the campaign or its leads as CSV, then call `hunter_import`
+     with the file. Read back the layout the result names. For every column under `unknown`
+     and every value under `unreadable`, ask what it is; never guess. If two layouts match, ask
+     which tool it came from and import again with `layout`; for a tool Hunter does not list,
+     use `kind` `outbound` with `layout` `generic`. Say that opens are never read, and that
+     anyone who unsubscribed or bounced is now on do-not-contact.
+   - **Inbound leads** (form fills, demo requests, signups). Call `hunter_import` with `kind`
+     `inbound`. For each outcome under `unreadable`, ask what it means, then import again with
+     `outcomes`, such as `{"pending review": "nothing decided"}`. Read out the `warning` about
+     companies that may be counted twice.
    - **Sellbird.** Call `hunter_connect_sellbird`. If it cannot find Sellbird, ask where
      Sellbird is installed and pass that folder.
 4. Call `hunter_status` again. Report in plain words:
