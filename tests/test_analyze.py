@@ -69,6 +69,16 @@ def test_small_groups_are_listed_as_insufficient(forty):
     assert {"dimension": "tier", "value": "gold", "n": 3} in analyze.patterns(forty)["insufficient"]
 
 
+@pytest.mark.parametrize("asked", [1, 3, 0, -2])
+def test_min_deals_is_never_below_five(forty, asked):
+    """A three-deal group gets no win rate and no label, whatever min_deals the caller passes (AGENTS rule 7)."""
+    result = analyze.patterns(forty, min_n=asked)
+    assert ("tier", "gold") not in {(p["dimension"], p["value"]) for p in result["patterns"]}
+    assert {"dimension": "tier", "value": "gold", "n": 3} in result["insufficient"]
+    gold = analyze.win_loss(forty, "tier", min_n=asked)["groups"][0]
+    assert gold["win_rate"] is None and gold["label"] == "insufficient data"
+
+
 def test_fact_patterns_compare_only_deals_whose_calls_were_read(forty, tmp_path):
     calls = tmp_path / "calls"
     calls.mkdir()

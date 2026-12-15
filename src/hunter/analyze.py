@@ -220,6 +220,7 @@ def describe(p: dict, positive: str = "won") -> str:
 def win_loss(con, dimension: str | None = None, min_n: int = MIN_N, goal: str = "won", source: str | None = None,
              exclude_origins=()) -> dict:
     """Counts for a goal, overall or grouped by one dimension. 'won' counts deals where the goal happened."""
+    min_n = max(int(min_n), MIN_N)  # it can be raised, never lowered (AGENTS rule 7)
     all_deals = from_source(deals(con, goal), source, exclude_origins)
     result = _overall(all_deals, goal)
     result["dimensions"] = sorted({k for d in all_deals for k in d["dims"]})
@@ -248,6 +249,7 @@ def win_loss(con, dimension: str | None = None, min_n: int = MIN_N, goal: str = 
 
 def patterns(con, min_n: int = MIN_N, goal: str = "won", source: str | None = None, exclude_origins=()) -> dict:
     """Every value that separates deals where the goal happened from deals where it did not."""
+    min_n = max(int(min_n), MIN_N)  # it can be raised, never lowered: a group under five gets no rate (AGENTS rule 7)
     all_deals = from_source(deals(con, goal), source, exclude_origins)
     spec = GOALS[goal]
     result = _overall(all_deals, goal)

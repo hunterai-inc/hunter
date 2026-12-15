@@ -194,7 +194,7 @@ Everything that separates deals where a goal happened from deals where it did no
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `min_deals` | 5 | The fewest decided deals a value needs before it is tested |
+| `min_deals` | 5 | The fewest decided deals a value needs before it is tested. It can be raised; a number under five is read as five |
 | `goal` | `won` | `won` (who buys), `meeting` (who books a meeting) or `replied` (who writes back) |
 | `source` | empty | Count deals from one source only, such as `hubspot`, `sellbird`, `instantly (sequences)`, `inbound` or `inbound (CRM)`. A CRM imported as `hubspot` and HubSpot sequences (`hubspot (sequences)`) are counted apart, by each deal's stored origin, as are inbound leads (`inbound`) and a CRM imported under the name inbound (`inbound (CRM)`) |
 

@@ -127,9 +127,9 @@ def hunter_find_patterns(min_deals: int = 5, goal: str = "won", source: str = ""
 
     goal is won (default: who buys), meeting (who books a meeting) or replied (who writes back; needs
     outreach results, such as Sellbird's or another tool's imported export). Each pattern has counts, denominators
-    and a label. counted_by_source says how many compared deals came from each source, such as hubspot, sellbird,
-    "instantly (sequences)", "inbound" or "inbound (CRM)": say it every time. source counts one source only, named
-    as counted_by_source names it, for example "instantly (sequences)".
+    and a label. min_deals can be raised above 5, never lowered. counted_by_source says how many compared deals came
+    from each source, such as hubspot, sellbird, "instantly (sequences)", "inbound" or "inbound (CRM)": say it every
+    time. source counts one source only, named as counted_by_source names it, for example "instantly (sequences)".
     """
     with closing(store.connect()) as con:
         return analyze.patterns(con, min_deals, goal, source or None)

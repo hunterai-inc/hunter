@@ -86,7 +86,7 @@ The adjusted figure is returned as `q_value`.
 
 Results labelled `no clear difference` are counted and not listed. `hunter_find_patterns`
 returns how many there were. The threshold of five can be raised with its `min_deals`
-parameter.
+parameter, never lowered: a smaller number is read as five.
 
 `hunter_win_loss`, which counts by one dimension without testing, uses two labels: `counted`
 for a group with at least five decided deals, and `insufficient data` for a smaller group,
