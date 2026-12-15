@@ -41,7 +41,7 @@ async def test_the_trial_measures_are_counts_and_timings_with_no_name_address_or
     await replies.sort(con, replies.pending(con)[0]["conversation_id"], "interested", "tell me more about the evening cover")
     report.mark_fit(con, account, True)
     out = report.trial(con)
-    assert out["people_emailed"] == 1 and out["replied"] == 1 and out["positive_replies"] == 1
+    assert out["people_emailed"] == 1 and out["replied"] == 1 and out["interested"] == 1
     assert out["marked_real_fit"] == 1 and out["fit_share"] is None  # one company: no share
     assert out["reply_rate"] is None  # fewer than five people: no rate
     assert len(out["minutes_per_reply"]) == 1
@@ -74,3 +74,15 @@ async def test_the_fit_share_is_shown_only_for_five_or_more_marked_companies(con
     con.commit()
     out = report.trial(con)
     assert out["marked_real_fit"] == 4 and out["fit_share"] == 0.8
+
+
+async def test_an_opt_out_is_not_counted_as_a_reply(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    gmail.inbox = [inbound("ana@lakeview.example", "Please remove me from your list.", provider_id="r9")]
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    measured, trial = report.measures(con), report.trial(con)
+    assert (measured["contacted"], measured["replied"], measured["opted_out"], measured["interested"]) == (1, 0, 1, 0)
+    assert (trial["replied"], trial["opted_out"], trial["interested"]) == (0, 1, 0)
+    assert trial["reply_rate"] is None and trial["opt_out_rate"] is None  # one person: no rate

@@ -105,10 +105,15 @@ def _by(groups: dict[str, list[bool]]) -> list[dict]:
     return tests
 
 
+def _outcomes(con) -> tuple[set[str], set[str], set[str]]:
+    """(replied, opted out, interested) people. A reply that was an opt-out is not counted as a reply."""
+    opted = _people(con, "outreach_opt_out")
+    return _people(con, "outreach_reply") - opted, opted, _people(con, "reply_sorted", sort="interested")
+
+
 def measures(con) -> dict:
     firsts = _firsts(con)
-    replied = _people(con, "outreach_reply") | _people(con, "outreach_opt_out")
-    positive = _people(con, "reply_sorted", sort="interested")
+    replied, opted, interested = _outcomes(con)
     sources = {r["id"]: r["source"] or "unknown" for r in
                sb.rows("SELECT p.id, c.source FROM prospects p LEFT JOIN companies c ON c.id=p.company_id")}
     by_angle, by_source = defaultdict(list), defaultdict(list)
@@ -116,7 +121,8 @@ def measures(con) -> dict:
         by_angle[f.get("angle") or "unknown"].append(f["prospect"] in replied)
         by_source[sources.get(f["prospect"], "unknown")].append(f["prospect"] in replied)
     return {"contacted": len(firsts), "replied": sum(f["prospect"] in replied for f in firsts),
-            "positive": sum(f["prospect"] in positive for f in firsts),
+            "opted_out": sum(f["prospect"] in opted for f in firsts),
+            "interested": sum(f["prospect"] in interested for f in firsts),
             "by_angle": _by(by_angle), "by_source": _by(by_source), "by_check": checks.results(con)["checks"]}
 
 
@@ -133,8 +139,7 @@ def trial(con) -> dict:
     firsts = _firsts(con)
     people = {f["prospect"] for f in firsts}
     companies = {f["account"] for f in firsts if f.get("account") is not None}
-    replied = (_people(con, "outreach_reply") | _people(con, "outreach_opt_out")) & people
-    positive = _people(con, "reply_sorted", sort="interested") & people
+    replied, opted, interested = (group & people for group in _outcomes(con))
     marks = {}
     for row in con.execute("SELECT payload FROM event WHERE type='outreach_fit_marked' ORDER BY id"):
         payload = json.loads(row["payload"])
@@ -160,7 +165,8 @@ def trial(con) -> dict:
         "companies_contacted": len(companies), "marked_real_fit": real, "marked_not_fit": len(marked) - real,
         "fit_share": _rate(real, len(marked)),
         "people_emailed": len(people), "replied": len(replied), "reply_rate": _rate(len(replied), len(people)),
-        "positive_replies": len(positive), "positive_rate": _rate(len(positive), len(people)),
+        "opted_out": len(opted), "opt_out_rate": _rate(len(opted), len(people)),
+        "interested": len(interested), "interested_rate": _rate(len(interested), len(people)),
         "minutes_per_batch": batches, "minutes_per_reply": handled,
     }
 
