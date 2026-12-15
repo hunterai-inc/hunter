@@ -141,6 +141,8 @@ still change behaviour.
 - An inbound lead keeps the name of a contact Hunter already holds, as an outbound import does.
 - Estimated chances name each deal's source as patterns do (`instantly (sequences)`, `inbound`,
   `inbound (CRM)`), and never use an imported send's first date as a feature.
+- `hunter_find_patterns` and `hunter_win_loss` tell the agent how to name a source in `source`, with
+  the example `instantly (sequences)`.
 - A Slack message's text keeps no Slack user id or email address: a mention becomes the author's
   speaker label in the thread or "@someone", an address becomes its domain, and a channel reference
   becomes `#name`.

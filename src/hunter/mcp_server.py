@@ -113,8 +113,9 @@ def hunter_win_loss(dimension: str = "", goal: str = "won", source: str = "") ->
     goal is won (default), meeting or replied. In the result, 'won' counts the deals where the goal happened
     and 'lost' those where it did not; 'positive' and 'negative' give the words to use. Call it with no
     dimension first to see which dimensions exist. counted_by_source says how many compared deals came from each
-    source (a CRM, sellbird for Hunter's own outreach, another tool such as instantly, or inbound): say it every
-    time. source counts one source only.
+    source (a CRM such as hubspot, sellbird for Hunter's own outreach, another tool's sequences such as
+    "instantly (sequences)", inbound leads as "inbound", or a CRM imported as inbound as "inbound (CRM)"): say it
+    every time. source counts one source only, named as counted_by_source names it.
     """
     with closing(store.connect()) as con:
         return analyze.win_loss(con, dimension or None, goal=goal, source=source or None)
@@ -126,8 +127,9 @@ def hunter_find_patterns(min_deals: int = 5, goal: str = "won", source: str = ""
 
     goal is won (default: who buys), meeting (who books a meeting) or replied (who writes back; needs
     outreach results, such as Sellbird's or another tool's imported export). Each pattern has counts, denominators
-    and a label. counted_by_source says how many compared deals came from each source: say it every time. source
-    counts one source only.
+    and a label. counted_by_source says how many compared deals came from each source, such as hubspot, sellbird,
+    "instantly (sequences)", "inbound" or "inbound (CRM)": say it every time. source counts one source only, named
+    as counted_by_source names it, for example "instantly (sequences)".
     """
     with closing(store.connect()) as con:
         return analyze.patterns(con, min_deals, goal, source or None)

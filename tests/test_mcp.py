@@ -74,3 +74,11 @@ def test_the_preview_tool_description_names_a_check_s_fields():
     doc = " ".join(mcp_server.hunter_preview_action.__doc__.split())
     for field in ("slug", "question", "role", "source", "pattern", "10 to 150", "2 to 40", "must", "nice", "offer"):
         assert field in doc, field
+
+
+def test_the_pattern_tools_name_another_tool_s_sequences_as_the_source_filter_reads_them():
+    from hunter import mcp_server
+
+    for tool in (mcp_server.hunter_find_patterns, mcp_server.hunter_win_loss):
+        doc = " ".join(tool.__doc__.split())
+        assert "instantly (sequences)" in doc and "inbound (CRM)" in doc, tool.__name__
