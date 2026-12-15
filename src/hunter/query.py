@@ -137,7 +137,12 @@ def get(con, object_id: int) -> dict:
     return out
 
 
-def _select_only(action, *_):
+PRIVATE_TABLES = {"setting"}  # the workspace's secrets: never readable through the SQL tool
+
+
+def _select_only(action, table=None, *_):
+    if action == sqlite3.SQLITE_READ and str(table).lower() in PRIVATE_TABLES:
+        return sqlite3.SQLITE_DENY
     return sqlite3.SQLITE_OK if action in READ_ONLY else sqlite3.SQLITE_DENY
 
 
@@ -155,6 +160,9 @@ def sql(statement: str, limit: int = 200, workspace: str | None = None, seconds:
     except (sqlite3.Error, sqlite3.Warning) as error:
         if time.monotonic() > deadline:
             raise ValueError(f"The query took too long (over {seconds:g} seconds) and was stopped. Narrow it down.") from error
+        if "not authorized" in str(error) and any(t in statement.lower() for t in PRIVATE_TABLES):
+            raise ValueError("Query refused: that table holds the workspace's private settings and is not readable. "
+                             "Only a single SELECT on Hunter's data tables is allowed.") from error
         raise ValueError(f"Query refused: {error}. Only a single SELECT is allowed.") from error
     finally:
         con.close()

@@ -99,3 +99,19 @@ def test_status_counts_interactions_by_kind_and_the_new_gaps(crm, tmp_path):
     assert (status["gaps"]["slack_threads_not_linked"], status["gaps"]["feedback_not_linked"]) == (1, 2)
     assert status["gaps"]["conversations_not_linked"] == []
     assert status["gaps"]["conversations_not_read"] == 3 + 4
+
+
+@pytest.mark.parametrize("statement", [
+    "SELECT value FROM setting",
+    "SELECT * FROM setting",
+    "SELECT o.id FROM object o JOIN setting s ON 1=1",
+    "SELECT (SELECT value FROM setting LIMIT 1)",
+    "SELECT name FROM object WHERE name IN (SELECT value FROM setting)"])
+def test_sql_cannot_read_the_workspace_secret(world, statement):
+    from hunter import store
+
+    secret = store.secret(world, "slack_speaker")
+    world.commit()
+    with pytest.raises(ValueError, match="Query refused") as refused:
+        query.sql(statement)
+    assert secret not in str(refused.value)
