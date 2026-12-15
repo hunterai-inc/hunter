@@ -57,8 +57,10 @@ def allocate(arms: list[tuple[str, int, int]], seed: int, batch_size: int, floor
         raise ValueError("There is no live arm to give the batch to.")
     if any(alpha < 1 or beta < 1 for _, alpha, beta in arms):
         raise ValueError("Alpha and beta are each at least 1.")
-    if len(arms) * floor > 1 or batch_size < len(arms):
-        raise ValueError("The batch is too small to give every live arm its floor.")
+    if len(arms) * floor > 1:
+        raise ValueError("There are too many live arms for the floor to give each one its share.")
+    if batch_size < math.ceil(1 / floor):
+        raise ValueError(f"The batch is too small for the floor: at least {math.ceil(1 / floor)} first emails.")
     chance = chance_best(arms, seed)
     share = shares(chance, floor)
     return {"chance": {a: round(c, 4) for a, c in chance.items()}, "shares": {a: round(s, 4) for a, s in share.items()},

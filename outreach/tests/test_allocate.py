@@ -74,3 +74,23 @@ def test_bad_inputs_are_refused():
     with pytest.raises(ValueError, match="too small"):
         allocate.allocate(THREE, 1, 2)
 
+
+
+@pytest.mark.parametrize("k", [1, 2, 3])
+def test_every_batch_from_5_to_50_gives_every_live_arm_a_slot(k):
+    arms = [("a", 1, 1), ("b", 1, 50), ("c", 30, 2)][:k]
+    for size in range(5, 51):
+        got = allocate.allocate(arms, 1, size)["slots"]
+        assert sum(got.values()) == size and min(got.values()) >= 1
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 4])
+def test_a_batch_under_5_is_refused(size):
+    with pytest.raises(ValueError, match="too small for the floor: at least 5 first emails"):
+        allocate.allocate([("a", 1, 1), ("b", 1, 50)], 1, size)
+
+
+def test_too_many_live_arms_for_the_floor_is_refused_on_its_own():
+    arms = [(f"arm-{i}", 1, 1) for i in range(6)]
+    with pytest.raises(ValueError, match="too many live arms for the floor"):
+        allocate.allocate(arms, 1, 50)
