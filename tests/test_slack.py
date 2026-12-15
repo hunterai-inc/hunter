@@ -370,7 +370,7 @@ def test_a_zip_member_over_20_mb_is_skipped_and_listed(crm, tmp_path):
 OUTSIDE = '[{"type": "message", "user": "U02", "text": "OUTSIDE-SENTINEL-77aa pilot", "ts": "1767600070.000100"}]'
 
 
-def test_a_link_pointing_outside_the_export_folder_is_refused_and_listed(crm, tmp_path):
+def test_every_link_in_a_folder_export_is_refused_and_listed_whether_it_points_in_or_out(crm, tmp_path):
     approve(crm, NAMED)
     folder = tmp_path / "export"
     shutil.copytree(EXPORT, folder)
@@ -380,14 +380,17 @@ def test_a_link_pointing_outside_the_export_folder_is_refused_and_listed(crm, tm
     (folder / "ext-northwind" / "2026-01-09.json").symlink_to(elsewhere / "2026-01-09.json")
     (folder / "ext-cedar").rename(folder / "cedar-real")
     (folder / "ext-cedar").symlink_to(elsewhere, target_is_directory=True)
-    inside = folder / "ext-blueharbor" / "2026-01-05.json"  # a link that stays inside is fine
+    (folder / "ext-blueharbor" / "2026-01-10.json").symlink_to(folder / "ext-blueharbor" / "2026-01-05.json")  # stays inside
+    (folder / "deals" / "2026-01-11.json").symlink_to(folder / "D024BE91L" / "2026-01-05.json")  # reaches a DM
     out = ingest.import_path(crm, folder)
-    refused = {r["file"] for r in out["not_imported"] if "outside" in r["reason"]}
-    assert refused == {"ext-northwind/2026-01-09.json", "ext-cedar/2026-01-09.json"}
-    assert inside.exists() and b"OUTSIDE-SENTINEL" not in db_bytes()
+    refused = {r["file"] for r in out["not_imported"] if "link" in r["reason"]}
+    assert refused == {"ext-northwind/2026-01-09.json", "ext-cedar/2026-01-09.json", "ext-blueharbor/2026-01-10.json",
+                       "deals/2026-01-11.json"}
+    assert out["slack"]["threads"] == 4 and b"OUTSIDE-SENTINEL" not in db_bytes() and b"DM-SENTINEL" not in db_bytes()
 
 
-def test_a_zip_member_named_with_dotdot_or_an_absolute_path_is_never_read_or_written(crm, tmp_path):
+def test_a_zip_member_named_with_dotdot_or_an_absolute_path_is_never_read_or_written(crm, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     approve(crm, NAMED)
     target = zipped(tmp_path)
     bad = ["../ext-northwind/2026-01-09.json", "/ext-northwind/2026-01-10.json", "ext-northwind/../deals/2026-01-11.json",
@@ -395,12 +398,12 @@ def test_a_zip_member_named_with_dotdot_or_an_absolute_path_is_never_read_or_wri
     with zipfile.ZipFile(target, "a") as z:
         for name in bad:
             z.writestr(name, OUTSIDE)
-    before = {p for p in tmp_path.parent.rglob("*")}
+    before = {p for p in tmp_path.parent.rglob("*") if "home" not in p.relative_to(tmp_path.parent).parts[1:2]}
     out = ingest.import_path(crm, target)
     listed = {r["file"] for r in out["not_imported"] if "outside" in r["reason"]}
     assert listed == set(bad)
     assert out["slack"]["threads"] == 5 and b"OUTSIDE-SENTINEL" not in db_bytes()
-    assert {p for p in tmp_path.parent.rglob("*")} == before
+    assert {p for p in tmp_path.parent.rglob("*") if "home" not in p.relative_to(tmp_path.parent).parts[1:2]} == before
 
 
 def test_a_zip_whose_members_together_are_too_big_is_refused_and_stores_nothing(crm, tmp_path, monkeypatch):
@@ -550,3 +553,169 @@ def test_the_action_event_logs_the_checked_list_and_a_changed_drop_is_refused(cr
     actions.run(crm, other["preview_id"], "chat")  # the list changes after the first preview was shown
     with pytest.raises(ValueError, match="changed since"):
         actions.run(crm, first["preview_id"], "chat")
+
+
+# --- malformed input is refused or listed, never a crash ---------------------------------
+
+
+def patch_header(target, name, offset, value: bytes):
+    """Overwrite bytes of one member's central directory entry, as a damaged or lying zip would have them."""
+    data = bytearray(target.read_bytes())
+    at = data.find(b"PK\x01\x02")
+    while at != -1:
+        length = int.from_bytes(data[at + 28:at + 30], "little")
+        if bytes(data[at + 46:at + 46 + length]) == name.encode():
+            data[at + offset:at + offset + len(value)] = value
+            target.write_bytes(bytes(data))
+            return
+        at = data.find(b"PK\x01\x02", at + 4)
+    raise AssertionError(name)
+
+
+def test_a_day_file_with_a_bad_crc_is_listed_and_the_rest_imports(crm, tmp_path):
+    approve(crm, NAMED)
+    target = zipped(tmp_path)
+    patch_header(target, "deals/2026-01-05.json", 16, b"\x01\x02\x03\x04")
+    out = ingest.import_path(crm, target)
+    assert [r["file"] for r in out["not_imported"] if r["file"] == "deals/2026-01-05.json"] == ["deals/2026-01-05.json"]
+    assert out["slack"]["threads"] == 4
+
+
+def test_a_day_file_nested_too_deep_for_json_is_listed(crm, tmp_path):
+    approve(crm, NAMED)
+    folder = tmp_path / "export"
+    shutil.copytree(EXPORT, folder)
+    (folder / "deals" / "2026-01-08.json").write_text("[" * 200000 + "]" * 200000)
+    out = ingest.import_path(crm, folder)
+    assert {"file": "deals/2026-01-08.json", "reason": "Not a list of Slack messages in JSON."} in out["not_imported"]
+    assert out["slack"]["threads"] == 5
+
+
+@pytest.mark.parametrize("error", [RuntimeError("encrypted"), NotImplementedError("compression"), zipfile.BadZipFile("bad"),
+                                   __import__("zlib").error("bad data")])
+def test_a_zip_member_that_cannot_be_opened_is_listed(crm, tmp_path, monkeypatch, error):
+    approve(crm, NAMED)
+    target = zipped(tmp_path)
+    real = zipfile.ZipFile.open
+
+    def opener(self, name, *args, **kwargs):
+        if str(getattr(name, "filename", name)) == "deals/2026-01-05.json":
+            raise error
+        return real(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", opener)
+    out = ingest.import_path(crm, target)
+    assert "deals/2026-01-05.json" in [r["file"] for r in out["not_imported"]] and out["slack"]["threads"] == 4
+
+
+@pytest.mark.parametrize("name", ["channels.json", "users.json"])
+def test_a_top_level_file_with_a_bad_crc_or_too_deep_is_refused(crm, tmp_path, name):
+    approve(crm, NAMED)
+    message = f"The export's {name} could not be read. Export it from Slack again."
+    target = zipped(tmp_path)
+    patch_header(target, name, 16, b"\x01\x02\x03\x04")
+    with pytest.raises(ValueError, match=message):
+        ingest.import_path(crm, target)
+    folder = tmp_path / "export"
+    shutil.copytree(EXPORT, folder)
+    (folder / name).write_text("[" * 200000 + "]" * 200000)
+    with pytest.raises(ValueError, match=message):
+        ingest.import_path(crm, folder)
+
+
+def test_a_file_that_is_not_a_zip_is_refused_with_its_name(crm, tmp_path):
+    approve(crm, NAMED)
+    broken = tmp_path / "export.zip"
+    broken.write_bytes(b"this is not a zip")
+    with pytest.raises(ValueError, match="The export's export.zip could not be read. Export it from Slack again."):
+        ingest.import_path(crm, broken)
+
+
+def test_a_users_file_with_odd_profiles_is_read_without_crashing(crm, tmp_path):
+    approve(crm, NAMED)
+    folder = tmp_path / "export"
+    shutil.copytree(EXPORT, folder)
+    (folder / "users.json").write_text(json.dumps([{"id": "U01", "profile": "not a dict"}, {"id": "U02", "profile": ["x"]},
+                                                   {"id": "U03", "profile": None}, {"id": "U04", "profile": {"email": 7}}, "nobody"]))
+    assert ingest.import_path(crm, folder)["slack"]["threads"] == 5
+
+
+def test_a_zip_header_that_understates_a_member_does_not_get_past_the_cap(crm, tmp_path):
+    approve(crm, NAMED)
+    target = zipped(tmp_path)
+    with zipfile.ZipFile(target, "a", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("deals/2026-01-08.json", "[" + " " * (25 * 1024 * 1024) + "]")
+    patch_header(target, "deals/2026-01-08.json", 24, (10).to_bytes(4, "little"))
+    seen = []
+    real = ingest.SlackExport.read
+
+    def spy(self, name):
+        try:
+            return real(self, name)
+        finally:
+            seen.append(self.total)
+
+    ingest.SlackExport.read = spy
+    try:
+        out = ingest.import_path(crm, target)
+    finally:
+        ingest.SlackExport.read = real
+    assert "deals/2026-01-08.json" in [r["file"] for r in out["not_imported"]]
+    assert max(seen) < 2 * 1024 * 1024 and out["slack"]["threads"] == 5
+
+
+def test_members_over_the_member_cap_count_toward_the_total(crm, tmp_path, monkeypatch):
+    approve(crm, NAMED)
+    monkeypatch.setattr(ingest, "MAX_EXPORT_MEMBER", 1000)
+    monkeypatch.setattr(ingest, "MAX_EXPORT_TOTAL", 2500)
+    folder = tmp_path / "export"
+    shutil.copytree(EXPORT, folder)
+    for day in range(1, 6):
+        (folder / "deals" / f"2026-02-0{day}.json").write_text("[" + " " * 2000 + "]")
+    with pytest.raises(ValueError, match="in all"):
+        ingest.import_path(crm, folder)
+
+
+# --- linking, round 1 ----------------------------------------------------------------------
+
+
+def test_a_thread_linked_to_an_account_only_is_counted_as_not_a_deal_and_stays_out_of_every_deal(crm):
+    from hunter import analyze
+
+    approve(crm, [{"name": "ops-shared", "account": "Northwind"}])
+    ingest.import_records(crm, "slack_message", [msg("We need this live before our Q3 peak, honestly.", 0, "dana@northwind.example",
+                                                     channel="ops-shared", channel_id="C02")], "slack")
+    row = thread_rows(crm)[0]
+    facts.record(crm, row["id"], [{"type": "buying_signal", "value": "q3 deadline", "quote": "We need this live before our Q3 peak"}])
+    tally = analyze.fact_tallies(crm)["buying_signal"][0]
+    assert (tally["not a deal"], tally["won"], tally["lost"], tally["open"]) == (1, 0, 0, 0)
+    assert all("buying_signal" not in d["dims"] for d in analyze.deals(crm))
+
+
+def test_a_name_or_domain_stem_under_four_characters_is_ambiguous_not_linked(crm):
+    ingest.import_rows(crm, "account", [{"_id": "g", "name": "Go", "domain": "go.example"}], "hubspot")
+    approve(crm, ["go-live-ops"])
+    out = ingest.import_records(crm, "slack_message", [msg("Kickoff notes.", 0, channel="go-live-ops", channel_id="C02")], "slack")
+    assert (out["linked"], out["ambiguous"]) == (0, 1) and links(crm, ALONE) == []
+
+
+def test_the_channel_name_is_lowercased_before_matching(crm):
+    approve_directly(crm, ["Ext-Northwind"])
+    out = ingest.import_records(crm, "slack_message", [msg("Status update.", 0, channel="Ext-Northwind", channel_id="C01")], "slack")
+    assert out["linked"] == 1 and links(crm, "C01/day/2026-01-05") == [("interaction_account", "Northwind")]
+
+
+def test_a_domain_that_ends_a_sentence_still_matches(slack):
+    ingest.import_records(slack, "slack_message", [msg("Sent the quote to someone at blueharbor.example.", 0, channel="deals",
+                                                       channel_id="C02")], "slack")
+    assert links(slack, ALONE) == [("interaction_account", "Blue Harbor")]
+
+
+def test_relinking_drops_the_stale_deal_link(crm):
+    record = msg("Anyone around?", 0, channel="ops-shared", channel_id="C02")
+    approve(crm, [{"name": "ops-shared", "deal": "Northwind rollout"}])
+    ingest.import_records(crm, "slack_message", [record], "slack")
+    assert ("interaction_deal", "Northwind rollout") in links(crm, ALONE)
+    approve(crm, [{"name": "ops-shared", "account": "Northwind"}])
+    ingest.import_records(crm, "slack_message", [record], "slack")
+    assert links(crm, ALONE) == [("interaction_account", "Northwind")]

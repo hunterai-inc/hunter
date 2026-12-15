@@ -12,6 +12,7 @@ import json
 import re
 import sqlite3
 import zipfile
+import zlib
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -881,7 +882,10 @@ def _put_thread(con, channel: dict, team: set[str], thread_id: str, batch: list[
 
 
 def _whole_word(needle: str, haystack: str, inner: str = "a-z0-9") -> bool:
-    return bool(needle) and re.search(rf"(?<![{inner}]){re.escape(needle)}(?![{inner}])", haystack) is not None
+    """Whether needle stands alone in haystack. With a dot among the inner characters, a dot that ends a sentence is allowed."""
+    plain = inner.replace(".", "")
+    after = rf"(?![{plain}]|\.[{plain}])" if "." in inner else rf"(?![{inner}])"
+    return bool(needle) and re.search(rf"(?<![{inner}]){re.escape(needle)}{after}", haystack) is not None
 
 
 def _one(found: set) -> tuple[int | None, bool]:
@@ -918,17 +922,22 @@ def _link_thread(con, channel: dict, team: set[str], thread: dict, batch: list[d
         domains = {m["speaker"].split()[-1] for m in messages if m["side"] == "buyer"}
         account, ambiguous = _one({a for a, _, d in accounts if d and d in domains})
     if not (deal or account or ambiguous):
-        words = re.sub(r"[-_.]+", "_", channel["name"])
-        account, ambiguous = _one({a for a, name, d in accounts
-                                   if _whole_word(re.sub(r"[-_.]+", "_", d.rpartition(".")[0]), words) or _whole_word(norm_name(name), words)})
+        words = re.sub(r"[-_.]+", "_", channel["name"].lower())
+        found, short = set(), False
+        for a, name, d in accounts:
+            for needle in (re.sub(r"[-_.]+", "_", d.rpartition(".")[0]), norm_name(name)):
+                if _whole_word(needle, words):
+                    found.add(a)
+                    short = short or len(needle) < 4  # too short to trust: a common word could match
+        account, ambiguous = _one(found) if not short else (None, True)
     if not (deal or account or ambiguous):
         text = "\n".join(m["text"] for m in messages).lower()
         account, ambiguous = _one({a for a, _, d in accounts if d and _whole_word(d, text, "a-z0-9.-")})
     if not (deal or account):
         return "ambiguous" if ambiguous else "unlinked"
+    con.execute("DELETE FROM link WHERE type IN ('interaction_deal', 'interaction_account') AND from_id=?", (interaction,))
     for link_type, target in (("interaction_deal", deal), ("interaction_account", account)):
         if target:
-            con.execute("DELETE FROM link WHERE type=? AND from_id=? AND to_id!=?", (link_type, interaction, target))
             add_link(con, link_type, interaction, target, src_id)
     con.execute("UPDATE OR IGNORE fact SET object_id=? WHERE source_record_id=?", (deal or account, src_id))
     return "linked"
@@ -1027,7 +1036,11 @@ SKIP_SUBTYPES = {"channel_join", "channel_leave", "channel_topic", "channel_purp
                  "bot_message", "bot_add", "bot_remove"}
 DM_FOLDER = re.compile(r"^D[A-Z0-9]{6,}$")
 NOT_SLACK_ZIP = "This zip is not a Slack export: it has no channels.json."
-OUT_OF_EXPORT = "its name or link points outside the export, so it was not read"
+NOT_SLACK_FOLDER = "This folder is not a Slack export: it has no channels.json."
+OUT_OF_EXPORT = "its name points outside the export, so it was not read"
+IS_A_LINK = "it is a link, and an export folder is read without following links, so it was not read"
+UNREADABLE_MEMBER = "It could not be read from the export (damaged, encrypted or an unknown format)."
+READ_ERRORS = (RecursionError, zipfile.BadZipFile, zlib.error, RuntimeError, NotImplementedError, OSError, EOFError)
 OVER_MEMBER = "Over 20 MB uncompressed, so it was not read."
 UNSAFE_ZIP_NAME = re.compile(r"(^|[/\\])\.\.([/\\]|$)|^[/\\]|^[A-Za-z]:")
 SAFE_CHANNEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -1036,15 +1049,16 @@ SAFE_CHANNEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 class SlackExport:
     """A Slack export, as the .zip Slack gives or its unzipped folder. A zip is read in place, never extracted.
 
-    Nothing outside the export is read: a zip member named with `..` or an absolute path, and a folder entry that
-    is a link resolving outside the folder, are never opened and are listed in `refused`. Each read is cut at
-    MAX_EXPORT_MEMBER bytes however large the member claims to be, and all reads together at MAX_EXPORT_TOTAL.
+    Nothing outside the export is read. A zip member named with `..`, an absolute path or a drive is never opened.
+    A folder is read without following links: an entry that is a link, or sits under a linked directory, is
+    refused whether it points inside or outside the folder. Refusals are listed in `refused`. Each read is cut at
+    MAX_EXPORT_MEMBER bytes however large the member claims to be, and all reads together at MAX_EXPORT_TOTAL,
+    a read cut at the member cap included.
     """
 
     def __init__(self, path: Path):
         self.path = path
         self.zip = zipfile.ZipFile(path) if path.is_file() else None
-        self.root = None if self.zip else path.resolve()
         self.total = 0
         self.refused: list[dict] = []
         if self.zip:
@@ -1058,14 +1072,15 @@ class SlackExport:
             self.zip.close()
 
     def _inside(self, name: str) -> Path | None:
-        """The real file of a folder export's entry, or None when it is not a file inside the folder."""
-        entry = self.path / name
-        real = entry.resolve()
-        if not real.is_relative_to(self.root):
-            if entry.exists() and not any(r["file"] == name for r in self.refused):
-                self.refused.append({"file": name, "reason": OUT_OF_EXPORT})
-            return None
-        return real if real.is_file() else None
+        """A folder export's file, or None when it is not a plain file: a link anywhere on its path is refused."""
+        entry, here = self.path / name, self.path
+        for part in Path(name).parts:
+            here = here / part
+            if here.is_symlink():
+                if not any(r["file"] == name for r in self.refused):
+                    self.refused.append({"file": name, "reason": IS_A_LINK})
+                return None
+        return entry if entry.is_file() else None
 
     def has(self, name: str) -> bool:
         if self.zip:
@@ -1083,11 +1098,11 @@ class SlackExport:
         else:
             with self._inside(name).open("rb") as handle:
                 data = handle.read(MAX_EXPORT_MEMBER + 1)
-        if len(data) > MAX_EXPORT_MEMBER:
-            raise ValueError(OVER_MEMBER)
         self.total += len(data)
         if self.total > MAX_EXPORT_TOTAL:
             raise ValueError(f"The export is over {MAX_EXPORT_TOTAL // (1024 * 1024)} MB uncompressed in all, so it was not read.")
+        if len(data) > MAX_EXPORT_MEMBER:
+            raise ValueError(OVER_MEMBER)
         return data
 
     def day_files(self, folder: str) -> list[str]:
@@ -1103,36 +1118,40 @@ class SlackExport:
 
 
 def is_slack_export(path: Path) -> bool:
-    """A folder or zip with channels.json at its top."""
+    """A folder or zip with channels.json at its top. A .zip that cannot be opened is refused, with its name."""
     if path.is_dir():
-        return (path / "channels.json").is_file()
-    if zipfile.is_zipfile(path):
+        return (path / "channels.json").is_file() and not (path / "channels.json").is_symlink()
+    try:
         with zipfile.ZipFile(path) as z:
             return "channels.json" in z.NameToInfo
-    return False
+    except (zipfile.BadZipFile, *READ_ERRORS) as error:
+        if path.suffix.lower() == ".zip":
+            raise ValueError(f"The export's {path.name} could not be read. Export it from Slack again.") from error
+        return False
 
 
-def _read_member(export: SlackExport, name: str, over: str) -> bytes:
-    """A member's bytes. One over the member cap raises `over`; the whole export over its cap raises its own error."""
+def _read_member(export: SlackExport, name: str, over: str, damaged: str) -> bytes:
+    """A member's bytes. One over the member cap raises `over`, one that cannot be read `damaged`; the whole
+    export over its cap raises its own error."""
     try:
         return export.read(name)
     except ValueError as error:
         raise ValueError(over if str(error) == OVER_MEMBER else str(error)) from error
+    except READ_ERRORS as error:
+        raise ValueError(damaged) from error
 
 
 def _export_list(export: SlackExport, name: str, required: bool = False) -> list:
     """One of the export's top-level lists. A missing optional file is an empty list; an unreadable one stops the import."""
     if not export.has(name):
         if required:
-            raise ValueError(NOT_SLACK_ZIP)
+            raise ValueError(NOT_SLACK_ZIP if export.zip else NOT_SLACK_FOLDER)
         return []
     unreadable = f"The export's {name} could not be read. Export it from Slack again."
-    if export.size(name) > MAX_EXPORT_MEMBER:
-        raise ValueError(unreadable)
-    raw = _read_member(export, name, unreadable)
+    raw = _read_member(export, name, unreadable, unreadable)
     try:
         data = json.loads(raw)
-    except (ValueError, UnicodeDecodeError) as error:
+    except (ValueError, UnicodeDecodeError, RecursionError) as error:
         raise ValueError(unreadable) from error
     if not isinstance(data, list):
         raise ValueError(unreadable)
@@ -1161,7 +1180,12 @@ def import_slack_export(con, path: str | Path) -> dict:
             if is_direct(str(c.get("id") or ""), str(c.get("name") or ""), "", c.get("is_im"), c.get("is_mpim")):
                 never |= {str(c.get("id")), str(c.get("name"))}
         never |= {str(m.get(k)) for m in _export_list(export, "mpims.json") for k in ("id", "name")}
-        emails = {str(u["id"]): str((u.get("profile") or {}).get("email") or "") for u in _export_list(export, "users.json") if u.get("id")}
+        emails = {}
+        for u in _export_list(export, "users.json"):
+            profile = u.get("profile")
+            email = profile.get("email") if isinstance(profile, dict) else None
+            if u.get("id") and isinstance(email, str):
+                emails[str(u["id"])] = email
         counts["channels_not_named"] = len(set(known) - {c["name"] for c in approved["channels"]})
         for channel in approved["channels"]:
             name, channel_id = channel["name"], known.get(channel["name"])
@@ -1173,19 +1197,16 @@ def import_slack_export(con, path: str | Path) -> dict:
                 continue
             counts["channels"] += 1
             for day_file in export.day_files(name):
-                if export.size(day_file) > MAX_EXPORT_MEMBER:
-                    counts["not_imported"].append({"file": day_file, "reason": OVER_MEMBER})
-                    continue
                 try:
-                    raw = _read_member(export, day_file, OVER_MEMBER)
+                    raw = _read_member(export, day_file, OVER_MEMBER, UNREADABLE_MEMBER)
                 except ValueError as error:
-                    if str(error) != OVER_MEMBER:
+                    if " in all" in str(error):
                         raise
-                    counts["not_imported"].append({"file": day_file, "reason": OVER_MEMBER})
+                    counts["not_imported"].append({"file": day_file, "reason": str(error)})
                     continue
                 try:
                     day = json.loads(raw)
-                except (ValueError, UnicodeDecodeError):
+                except (ValueError, UnicodeDecodeError, RecursionError):
                     day = None
                 if not isinstance(day, list):
                     counts["not_imported"].append({"file": day_file, "reason": "Not a list of Slack messages in JSON."})
