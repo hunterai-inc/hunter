@@ -42,7 +42,7 @@ async def test_the_trial_measures_are_counts_and_timings_with_no_name_address_or
     report.mark_fit(con, account, True)
     out = report.trial(con)
     assert out["people_emailed"] == 1 and out["replied"] == 1 and out["positive_replies"] == 1
-    assert out["marked_real_fit"] == 1 and out["fit_share"] == 1.0
+    assert out["marked_real_fit"] == 1 and out["fit_share"] is None  # one company: no share
     assert out["reply_rate"] is None  # fewer than five people: no rate
     assert len(out["minutes_per_reply"]) == 1
     text = json.dumps(out)
@@ -58,3 +58,19 @@ async def test_reply_rates_by_angle_and_source_carry_hunter_s_labels(con):
     out = report.measures(con)
     assert out["contacted"] == 1 and out["by_angle"] == [] and out["by_source"] == []  # one group: nothing to compare
     assert "by_check" in out
+
+
+async def test_the_fit_share_is_shown_only_for_five_or_more_marked_companies(con):
+    from hunter.store import log
+
+    for n in range(1, 6):
+        log(con, "outreach_draft", "agent", target=f"outbox:{n}", account=n, prospect=f"p{n}", step=1, angle="a")
+        log(con, "outreach_sent", "hunter", target=f"outbox:{n}", step=1, prospect=f"p{n}")
+    for n in range(1, 5):
+        log(con, "outreach_fit_marked", "chat", target=f"account:{n}", real_fit=n <= 3)
+    con.commit()
+    assert report.trial(con)["fit_share"] is None  # four marked
+    log(con, "outreach_fit_marked", "chat", target="account:5", real_fit=True)
+    con.commit()
+    out = report.trial(con)
+    assert out["marked_real_fit"] == 4 and out["fit_share"] == 0.8

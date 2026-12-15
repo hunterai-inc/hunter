@@ -158,7 +158,7 @@ def trial(con) -> dict:
                if json.loads(r["payload"])["conversation"] in received]
     return {
         "companies_contacted": len(companies), "marked_real_fit": real, "marked_not_fit": len(marked) - real,
-        "fit_share": round(real / len(marked), 3) if marked else None,
+        "fit_share": _rate(real, len(marked)),
         "people_emailed": len(people), "replied": len(replied), "reply_rate": _rate(len(replied), len(people)),
         "positive_replies": len(positive), "positive_rate": _rate(len(positive), len(people)),
         "minutes_per_batch": batches, "minutes_per_reply": handled,
