@@ -1,0 +1,10 @@
+email,first_name,last_name,company,domain,campaign,step,template,sent_date,replied,status,interested,bounced,unsubscribed,meeting,opens,clicks,notes
+ana@aspen.example,Ana,Aspen,Aspen Dental,aspen.example,Spring clinics,3,Intro,2026-08-10,no,completed,no,no,no,no,3,0,met at a fair
+ben@bluff.example,Ben,Bluff,Bluff Clinic,bluff.example,Spring clinics,1,Intro,2026-08-02,yes,interested,yes,no,no,no,2,1,
+cy@crest.example,Cy,Crest,Crest Health,crest.example,Spring clinics,2,Intro,2026-08-05,yes,meeting booked,yes,no,no,yes,4,1,
+di@delta.example,Di,Delta,Delta Physio,delta.example,Spring clinics,1,Intro,2026-08-02,no,bounced,no,yes,no,no,0,0,
+ed@ember.example,Ed,Ember,Ember Vets,ember.example,Spring clinics,2,Intro,2026-08-05,no,unsubscribed,no,no,yes,no,1,0,
+fe@flint.example,Fe,Flint,Flint Dental,flint.example,Spring clinics,1,Intro,2026-08-02,no,auto reply,no,no,no,no,0,0,
+go@proton.me,Go,Grove,Grove Care,,Spring clinics,1,Intro,2026-08-02,no,sent,no,no,no,no,0,0,
+,Hu,Hollow,Hollow Labs,hollow.example,Spring clinics,1,Intro,2026-08-02,no,sent,no,no,no,no,0,0,
+ix@ivy2.example,Ix,Ivy,Ivy Two,ivy2.example,Spring clinics,1,Intro,2026-08-02,no,archived,no,no,no,no,0,0,

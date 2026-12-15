@@ -1,0 +1,13 @@
+email,first_name,last_name,company_name,website,campaign_name,sequence_number,variant,sent_time,reply_time,lead_category,is_bounced,is_unsubscribed,open_count,click_count,lead_owner
+ana@quill.example,Ana,Quinn,Quill Dental,quill.example,Spring clinics,1,A,2026-04-01T09:00:00,,,false,false,2,0,Sam
+ana@quill.example,Ana,Quinn,Quill Dental,quill.example,Spring clinics,2,A,2026-04-04T09:00:00,2026-04-05T10:00:00,Interested,false,false,1,0,Sam
+ben@reed.example,Ben,Reed,Reed Clinic,reed.example,Spring clinics,1,A,2026-04-01T09:00:00,,,false,false,0,0,Sam
+ben@reed.example,Ben,Reed,Reed Clinic,reed.example,Spring clinics,2,B,2026-04-04T09:00:00,,,false,false,0,0,Sam
+cy@sage.example,Cy,Sage,Sage Health,sage.example,Spring clinics,1,A,2026-04-01T09:00:00,,,true,false,0,0,Sam
+di@teal.example,Di,Teal,Teal Physio,teal.example,Spring clinics,1,B,2026-04-01T09:00:00,2026-04-02T08:00:00,Not Interested,false,false,1,0,Sam
+ed@umber.example,Ed,Umber,Umber Vets,umber.example,Spring clinics,1,A,2026-04-01T09:00:00,,Out Of Office,false,false,0,0,Sam
+fe@vale.example,Fe,Vale,Vale Dental,vale.example,Spring clinics,1,A,2026-04-01T09:00:00,,Do Not Contact,false,true,0,0,Sam
+go@wren.example,Go,Wren,Wren Clinic,wren.example,Spring clinics,1,A,2026-04-01T09:00:00,2026-04-03T11:00:00,Meeting Booked,false,false,3,1,Sam
+hu@yahoo.com,Hu,Yates,Yates Care,,Spring clinics,1,A,2026-04-01T09:00:00,,,false,false,0,0,Sam
+,Ix,Zed,Zed Labs,zed.example,Spring clinics,1,A,2026-04-01T09:00:00,,,false,false,0,0,Sam
+jy@alder.example,Jy,Alder,Alder Clinic,alder.example,Spring clinics,1,A,2026-04-01T09:00:00,,Wrong Campaign,false,false,0,0,Sam

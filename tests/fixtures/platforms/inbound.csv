@@ -1,0 +1,11 @@
+Created At,Company,Website,Work Email,First Name,Last Name,Job Title,Lead Source,Status,Employees,UTM Campaign
+2026-09-01,Brightledger,brightledger.example,ana@brightledger.example,Ana,Avery,Clinic Manager,Demo form,Demo booked,40,spring
+2026-09-02,Northwind Clinics,northwind.example,ben@northwind.example,Ben,Brook,Owner,Demo form,Closed won,120,spring
+2026-09-03,Harbor Health,harbor.example,cara@harbor.example,Cara,Cole,Practice Manager,Pricing page,Closed lost,60,
+2026-09-04,Cedar Care,cedar.example,dev@cedar.example,Dev,Dunn,Owner,Pricing page,Disqualified,8,
+2026-09-05,Maple Dental,maple.example,eli@maple.example,Eli,Edge,Owner,Partner list,Pending review,15,
+2026-09-06,Oak Physio,oak.example,,,,,Partner list,No show,25,
+2026-09-07,Hart Consulting,,hal@gmail.com,Hal,Hart,Founder,Demo form,Working,3,
+,Pine Vets,pine.example,gus@pine.example,Gus,Gale,Owner,Demo form,New,10,
+2026-09-08,,,,,,,Demo form,New,,
+2026-09-09,Birch Clinic,birch.example,jo@birch.example,Jo,Jones,Owner,Pricing page,Paid,30,
