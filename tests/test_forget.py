@@ -172,3 +172,17 @@ def test_a_retry_after_a_failed_rewrite_is_rate_limited_and_never_holds_a_connec
         m.setattr(store, "rewrite_file", locked)
         store.connect().close()
     assert len(calls) == count  # still inside the ten minutes
+
+
+def test_a_channel_put_back_on_the_list_after_the_preview_refuses_the_run(loaded):
+    shown = actions.preview(loaded, "set_slack_channels", inputs={"channels": ["ext-northwind", "ext-blueharbor"],
+                                                                  "team_domains": ["lanternfly.example"]})
+    actions.run(loaded, shown["preview_id"], "chat")
+    forget = actions.preview(loaded, "forget_source", inputs={"channel": "deals"})
+    assert "off the channel list" not in forget["will_happen"]
+    shown = actions.preview(loaded, "set_slack_channels", inputs={"channels": ["ext-northwind", "ext-blueharbor", "deals"],
+                                                                  "team_domains": ["lanternfly.example"]})
+    actions.run(loaded, shown["preview_id"], "chat")
+    with pytest.raises(ValueError, match="changed since it was shown. Preview it again."):
+        actions.run(loaded, forget["preview_id"], "chat")
+    assert b"DEALS-SENTINEL-4c4c" in db_bytes()

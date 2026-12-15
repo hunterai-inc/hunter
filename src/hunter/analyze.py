@@ -81,6 +81,14 @@ def evidence(con) -> tuple[set[int], set[int]]:
     return interactions, sources
 
 
+def deal_products(con) -> dict[int, set]:
+    """Each deal's linked product names."""
+    products: dict[int, set] = {}
+    for r in con.execute("SELECT l.from_id, o.name FROM link l JOIN object o ON o.id=l.to_id WHERE l.type='deal_product'"):
+        products.setdefault(r["from_id"], set()).add(r["name"])
+    return products
+
+
 def deals(con, goal: str = "won") -> list[dict]:
     """Every deal with its result for the goal and the dimensions it can be grouped by."""
     _goal(goal)
@@ -88,9 +96,7 @@ def deals(con, goal: str = "won") -> list[dict]:
     buyer, counted = evidence(con)
     account_of = {r["from_id"]: r["to_id"] for r in con.execute("SELECT from_id, to_id FROM link WHERE type='deal_account'")}
     accounts = {r["id"]: json.loads(r["props"]) for r in con.execute("SELECT id, props FROM object WHERE type='account'")}
-    products: dict[int, set] = {}
-    for r in con.execute("SELECT l.from_id, o.name FROM link l JOIN object o ON o.id=l.to_id WHERE l.type='deal_product'"):
-        products.setdefault(r["from_id"], set()).add(r["name"])
+    products = deal_products(con)
     calls_read = {
         r["to_id"] for r in con.execute("SELECT from_id, to_id FROM link WHERE type='interaction_deal'")
         if r["from_id"] in read and r["from_id"] in buyer

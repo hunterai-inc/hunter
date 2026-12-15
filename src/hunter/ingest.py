@@ -79,6 +79,8 @@ SYNONYMS = {
 }
 FEEDBACK_IDS = {"ticket id", "response id", "review id"}
 COMMENT_HEADERS = {"comment", "comments", "feedback", "response", "answer", "review"}
+# Columns only a deal export has. "Created" and the like are left out: a survey's submission date can be called that.
+DEAL_SIGNALS = {h for f in ("amount", "owner", "create_date", "close_date") for h in SYNONYMS["deal"][f]} - set(SYNONYMS["feedback"]["date"])
 CRM_SIGNALS = {"first name", "firstname", "last name", "lastname", "account name", "industry", "number of employees",
                "annual revenue", "lead source", "lead status"}
 DATE_FORMATS = ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%m/%d/%Y", "%d/%m/%Y", "%m/%d/%y", "%b %d, %Y")
@@ -390,10 +392,11 @@ def import_rows(con: sqlite3.Connection, kind: str, rows: list[dict], source: st
                 alias_deal(con, f"n:{slug(row['name'])}", deal)
             if account:
                 add_link(con, "deal_account", deal, account, src_id)
-            for name in str(row.get("product") or "").split(";"):
-                product = resolve_product(con, name, src_id)
-                if product:
-                    add_link(con, "deal_product", deal, product, src_id)
+            products = {p for p in (resolve_product(con, name, src_id) for name in str(row.get("product") or "").split(";")) if p}
+            con.execute(f"DELETE FROM link WHERE type='deal_product' AND from_id=? AND to_id NOT IN {IN_LIST}",
+                        (deal, json.dumps(sorted(products))))  # a product taken out of the cell is no longer the deal's
+            for product in sorted(products):
+                add_link(con, "deal_product", deal, product, src_id)
             email = str(row.get("contact_email") or "").lower()
             if "@" in email:
                 known = con.execute("SELECT name FROM object WHERE type='contact' AND key=?", (email,)).fetchone()
@@ -423,7 +426,9 @@ def detect_kind(headers: list[str], named=()) -> str | None:
     lowered = {h.strip().lower() for h in headers if h}
     has = lambda kind, field: bool(lowered & set(SYNONYMS[kind][field])) or field in named
     # A ticket export's Status column is not a deal stage, so only the other stage names rule feedback out.
-    deal_only = has("deal", "close_date") or bool(lowered & (set(SYNONYMS["deal"]["stage"]) - {"status"}))
+    # An amount, owner, create date or close date column says deals, unless the file has a ticket or response id.
+    deal_only = (has("deal", "close_date") or bool(lowered & (set(SYNONYMS["deal"]["stage"]) - {"status"}))
+                 or bool(lowered & DEAL_SIGNALS and not lowered & FEEDBACK_IDS))
     # A lead or account export with a Rating and a Description is not feedback: people or account columns and no feedback id.
     # A survey (a comment-like text column, or questions as headers) with name columns is still feedback.
     survey = bool(lowered & COMMENT_HEADERS) or any(h.endswith("?") for h in lowered) or "text" in named
@@ -540,6 +545,15 @@ def put_interaction(con, kind: str, source: str, source_id: str, title: str, tex
     return interaction, src_id, changed
 
 
+def fact_target(con, interaction_id: int) -> int:
+    """The object a conversation's facts belong to: its deal, else its account, else its contact, else itself."""
+    for link_type in ("interaction_deal", "interaction_account", "interaction_contact"):
+        row = con.execute("SELECT to_id FROM link WHERE type=? AND from_id=? ORDER BY id", (link_type, interaction_id)).fetchone()
+        if row:
+            return row["to_id"]
+    return interaction_id
+
+
 def add_interaction(con, source: str, source_id: str, name: str, text: str, meta: dict) -> dict:
     """Store one conversation and link it to its deal or account.
 
@@ -568,10 +582,18 @@ def import_conversations(con, folder: str | Path, source: str = "files") -> dict
         date: 2026-10-12
         type: call
     A file is known by its folder and name, so two files called notes.md in different folders stay apart.
+    A link that resolves outside the folder is not read, and is listed under not_imported.
     """
     counts = {"files": 0, "new_or_changed": 0, "linked_to_deal": 0, "unlinked": 0, "ambiguous_deal": 0}
+    not_imported = []
+    root = Path(folder).resolve()
     for path in sorted(Path(folder).rglob("*")):
-        if path.suffix.lower() not in (".md", ".txt") or not path.is_file():
+        if path.suffix.lower() not in (".md", ".txt"):
+            continue
+        if not path.resolve().is_relative_to(root):  # a link out of the chosen folder is never followed
+            not_imported.append({"file": path.name, "reason": LINK_OUT})
+            continue
+        if not path.is_file():
             continue
         counts["files"] += 1
         text = path.read_text(encoding="utf-8-sig", errors="replace")
@@ -581,9 +603,9 @@ def import_conversations(con, folder: str | Path, source: str = "files") -> dict
         counts["linked_to_deal"] += int(added["deal"])
         counts["unlinked"] += int(not added["linked"])
         counts["ambiguous_deal"] += int(added["ambiguous"])
-    log(con, "import", "hunter", source=source, kind="interaction", **counts)
+    log(con, "import", "hunter", source=source, kind="interaction", **counts, not_imported=len(not_imported))
     con.commit()
-    return counts
+    return {**counts, "not_imported": not_imported}
 
 
 def header_lines(text: str, keys: set[str]) -> dict:
@@ -938,6 +960,10 @@ PERSON = re.compile(r"^person (\d+)$")
 SLACK_FIELDS = ("channel", "channel_id", "ts", "thread_ts", "text", "author_email", "channel_type", "is_im", "is_mpim", "is_private")
 NEED_TEAM = "Tell me your company's email domains first, so your own team is never counted as a buyer."
 LINE_BREAKS = re.compile(r"\r\n|[\r\n\v\f\x85\u2028\u2029]")
+MENTION = re.compile(r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>")
+MAILTO = re.compile(r"<mailto:([^>|]*)(?:\|[^>]*)?>")
+CHANNEL_REF = re.compile(r"<#[CG][A-Z0-9]+\|([^>]*)>")
+EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+)")
 
 
 def _truthy(value) -> bool:
@@ -976,33 +1002,56 @@ def _next_person(numbers: dict, kept) -> int:
     return max([*numbers.values(), *labelled], default=0) + 1
 
 
+def _contact_at(con, email: str):
+    """(a CRM contact with this address, the domain of its account, else of its address), or (None, "")."""
+    contact = con.execute("SELECT id, name FROM object WHERE type='contact' AND key=?", (email,)).fetchone()
+    if not contact:
+        return None, ""
+    account = con.execute(
+        "SELECT o.props FROM link l JOIN object o ON o.id=l.to_id WHERE l.type='contact_account' AND l.from_id=?",
+        (contact["id"],)).fetchone()
+    return contact, (json.loads(account["props"]).get("domain") if account else None) or email.rpartition("@")[2]
+
+
+def _buyer_contact(con, email: str, team: set[str]):
+    """The CRM contact with this address, unless they are on the owner's team by their address or their account."""
+    contact, where = _contact_at(con, email)
+    return contact if contact and email.rpartition("@")[2] not in team and where not in team else None
+
+
 def _speaker(con, email: str | None, team: set[str], numbers: dict, key: str, thread_id: str = "", kept=()) -> tuple[str, str]:
     """(label, side) for one author, decided from the email address, which is then forgotten.
 
     A contact Hunter holds is named with their account's domain; someone at a known account's domain is
-    "someone at <domain>"; anyone else, and anyone at the owner's own domains, is "person N" within the thread.
+    "someone at <domain>"; anyone else, and anyone at the owner's own domains (by address or by the contact's
+    account), is "person N" within the thread.
     """
     email = (email or "").strip().lower()
     domain = email.rpartition("@")[2] if "@" in email else ""
     if domain and domain not in team:
-        contact = con.execute("SELECT id, name FROM object WHERE type='contact' AND key=?", (email,)).fetchone()
-        if contact:
-            account = con.execute(
-                "SELECT o.props FROM link l JOIN object o ON o.id=l.to_id WHERE l.type='contact_account' AND l.from_id=?",
-                (contact["id"],)).fetchone()
-            where = (json.loads(account["props"]).get("domain") if account else None) or domain
+        contact, where = _contact_at(con, email)
+        if contact and where not in team:
             named = contact["name"] and "@" not in contact["name"]
             return (f"{contact['name']}, {where}" if named else f"someone at {where}"), "buyer"
-        if norm_domain(domain) and find_alias(con, "account", f"d:{norm_domain(domain)}"):
+        if not contact and norm_domain(domain) and find_alias(con, "account", f"d:{norm_domain(domain)}"):
             return f"someone at {domain}", "buyer"
     hashed = _author_hash(con, thread_id, key)  # the author is remembered only as this hash, per thread
-    old = hashlib.sha256(key.encode()).hexdigest()[:12]  # before the keyed hash: moved to the new key
-    if old in numbers and hashed not in numbers:
-        numbers[hashed] = numbers.pop(old)
     if hashed not in numbers:
         numbers[hashed] = _next_person(numbers, kept)
     number = numbers[hashed]
     return f"person {number}", "unknown"
+
+
+def _plain_text(text: str, labels: dict) -> str:
+    """A message's text with no Slack user id or email address left in it.
+
+    A mention becomes the mentioned author's label in this thread, or "@someone"; an email address, in a
+    mailto link or bare, becomes its domain; a channel reference becomes "#name".
+    """
+    text = MENTION.sub(lambda m: f"@{labels.get(m.group(1), 'someone')}", text)
+    text = MAILTO.sub(lambda m: m.group(1).rpartition("@")[2].lower() or "an address", text)
+    text = CHANNEL_REF.sub(lambda m: f"#{m.group(1)}", text)
+    return EMAIL.sub(lambda m: m.group(1).lower(), text)
 
 
 def _thread_text(messages: list[dict]) -> str:
@@ -1018,12 +1067,20 @@ def _put_thread(con, channel: dict, team: set[str], thread_id: str, batch: list[
     incoming = {m["ts"]: m for m in sorted(batch, key=lambda m: float(m["ts"]))}
     kept = {m["ts"]: m for m in before.get("messages", []) if m["ts"] not in incoming}
     numbers: dict = dict(before.get("speakers") or {})
+    labels: dict = {}  # a Slack user id -> the author's label in this thread, for mentions
     for ts, m in incoming.items():
         speaker, side = _speaker(con, m.get("author_email"), team, numbers, m.get("author_key") or f"ts:{ts}",
                                  thread_id, kept.values())
         kept[ts] = {"ts": ts, "speaker": speaker, "side": side, "text": m["text"]}
-    for ts in [k for k in numbers if len(k) == 12]:  # an old unkeyed hash no author in this batch matched
-        del numbers[ts]
+        if m.get("author_key"):
+            labels[m["author_key"]] = speaker
+    for ts in incoming:
+        text = kept[ts]["text"]
+        for user in set(MENTION.findall(text)) - set(labels):  # an earlier batch's author, known only by number
+            number = numbers.get(_author_hash(con, thread_id, user))
+            if number:
+                labels[user] = f"person {number}"
+        kept[ts]["text"] = _plain_text(text, labels)
     if moved and moved["ts"] not in kept:  # a parent that was stored alone, now joining its thread
         if PERSON.match(moved["speaker"]):
             number = _next_person(numbers, kept.values())
@@ -1070,9 +1127,13 @@ def _link_thread(con, channel: dict, team: set[str], thread: dict, batch: list[d
     Returns linked, unlinked or ambiguous.
     """
     interaction, src_id, messages = thread["interaction"], thread["src_id"], thread["messages"]
+    for r in con.execute("SELECT l.id, o.key FROM link l JOIN object o ON o.id=l.to_id"
+                         " WHERE l.type='interaction_contact' AND l.from_id=?", (interaction,)).fetchall():
+        if not _buyer_contact(con, r["key"], team):  # a contact now known to be on the owner's team
+            con.execute("DELETE FROM link WHERE id=?", (r["id"],))
     for email in {(m.get("author_email") or "").strip().lower() for m in batch} - {""}:
-        contact = con.execute("SELECT id FROM object WHERE type='contact' AND key=?", (email,)).fetchone()
-        if contact and email.rpartition("@")[2] not in team:
+        contact = _buyer_contact(con, email, team)
+        if contact:
             add_link(con, "interaction_contact", interaction, contact["id"], src_id)
     accounts = []
     for r in con.execute("SELECT id, name, props FROM object WHERE type='account' ORDER BY id"):
@@ -1100,16 +1161,13 @@ def _link_thread(con, channel: dict, team: set[str], thread: dict, batch: list[d
     if not (deal or account or ambiguous):
         text = "\n".join(m["text"] for m in messages).lower()
         account, ambiguous = _one({a for a, _, d in accounts if d and _whole_word(d, text, "a-z0-9.-")})
-    if not (deal or account):  # nothing in the current config supports a link: drop what an earlier import made
-        con.execute("DELETE FROM link WHERE type IN ('interaction_deal', 'interaction_account') AND from_id=?", (interaction,))
-        con.execute("UPDATE OR IGNORE fact SET object_id=? WHERE source_record_id=?", (interaction, src_id))
-        return "ambiguous" if ambiguous else "unlinked"
+    # links nothing in the current config supports are dropped, and the facts follow the links that are left
     con.execute("DELETE FROM link WHERE type IN ('interaction_deal', 'interaction_account') AND from_id=?", (interaction,))
     for link_type, target in (("interaction_deal", deal), ("interaction_account", account)):
         if target:
             add_link(con, link_type, interaction, target, src_id)
-    con.execute("UPDATE OR IGNORE fact SET object_id=? WHERE source_record_id=?", (deal or account, src_id))
-    return "linked"
+    con.execute("UPDATE OR IGNORE fact SET object_id=? WHERE source_record_id=?", (fact_target(con, interaction), src_id))
+    return "linked" if deal or account else "ambiguous" if ambiguous else "unlinked"
 
 
 def _take_parent_from_day(con, channel: dict, thread_id: str) -> dict | None:
@@ -1447,7 +1505,8 @@ def forget_target(con, inputs: dict) -> dict:
         on_list = {c["name"] for c in (approved_slack(con) or {}).get("channels", [])}
         channels = sorted(n for n in names if n and n in on_list)  # the listed channels these threads came from
     fact_ids = [r["id"] for r in con.execute(f"SELECT id FROM fact WHERE source_record_id IN {IN_LIST} ORDER BY id", (json.dumps(ids),))]
-    digest = hashlib.sha256(json.dumps([sorted(ids), fact_ids, channels]).encode()).hexdigest()[:16]
+    # whether the channel is on the list changes the sentence and what the run does, so it is bound too
+    digest = hashlib.sha256(json.dumps([sorted(ids), fact_ids, channels, listed]).encode()).hexdigest()[:16]
     return {**what, "ids": ids, "facts": len(fact_ids), "listed": listed, "channels": channels, "digest": digest}
 
 
@@ -1556,12 +1615,11 @@ def import_path(con, path: str | Path, kind: str | None = None, product: str | N
         else:
             not_imported.append({"file": file.name, "reason": UNKNOWN_CSV, "headers": headers})
     imported = [import_csv(con, file, detected) for _, file, detected in sorted(found)]
-    has_text = any(p.suffix.lower() in (".md", ".txt") for p in path.rglob("*") if p.is_file())
-    return {
-        "imported": imported,
-        "not_imported": not_imported,
-        "conversations": import_conversations(con, path) if has_text else None,
-    }
+    has_text = any(p.suffix.lower() in (".md", ".txt") for p in path.rglob("*") if p.is_file() or p.is_symlink())
+    conversations = import_conversations(con, path) if has_text else None
+    if conversations:
+        not_imported += conversations.pop("not_imported")
+    return {"imported": imported, "not_imported": not_imported, "conversations": conversations}
 
 
 RECORD_KINDS = ("deal", "account", "contact", "slack_message", "product_doc", "feedback")

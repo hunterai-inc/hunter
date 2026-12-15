@@ -258,3 +258,37 @@ def test_a_contact_s_buying_role_is_kept_as_role(con, tmp_path):
     rows = [{"Email": "dana@northwind.example", "First Name": "Dana", "Buying Role": "Economic buyer"}]
     ingest.import_csv(con, write_csv(tmp_path / "contacts.csv", rows))
     assert objects(con, "contact")[0]["props"]["role"] == "Economic buyer"
+
+
+def test_a_changed_product_cell_drops_the_deal_s_old_product_links(con):
+    ingest.import_rows(con, "deal", [{"_id": "p1", "name": "Pilot", "stage": "Proposal", "product": "Route Planner;Fleet Tracker"}], "crm")
+    ingest.import_rows(con, "deal", [{"_id": "p1", "name": "Pilot", "stage": "Proposal", "product": "Fleet Tracker"}], "crm")
+    linked = con.execute("SELECT p.name FROM link l JOIN object p ON p.id=l.to_id WHERE l.type='deal_product'").fetchall()
+    assert [r["name"] for r in linked] == ["Fleet Tracker"]
+    ingest.import_rows(con, "deal", [{"_id": "p1", "name": "Pilot", "stage": "Closed Won"}], "crm")
+    assert con.execute("SELECT COUNT(*) FROM link WHERE type='deal_product'").fetchone()[0] == 0
+
+
+def test_a_hand_made_deal_csv_with_a_description_is_deals_not_feedback():
+    assert ingest.detect_kind(["Title", "Status", "Description", "Amount"]) == "deal"
+    assert ingest.detect_kind(["Name", "Status", "Description", "Owner", "Close Date"]) == "deal"
+    # a help desk export keeps its ticket id, and that still says feedback
+    assert ingest.detect_kind(["Ticket ID", "Subject", "Status", "Description", "Owner"]) == "feedback"
+    assert ingest.detect_kind(["Comment", "Score", "Created"]) == "feedback"
+
+
+def test_a_link_in_a_transcript_folder_to_a_file_outside_it_is_refused_and_listed(con, tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "secret.md").write_text("Buyer: OUTSIDE-SENTINEL-77aa\n")
+    calls = tmp_path / "calls"
+    calls.mkdir()
+    (calls / "a.md").write_text("Buyer: we spoke about timing.\n")
+    (calls / "b.md").symlink_to(outside / "secret.md")
+    (calls / "c.md").symlink_to(calls / "a.md")  # a link that stays inside the folder is read
+    out = ingest.import_path(con, calls)
+    assert {"file": "b.md", "reason": ingest.LINK_OUT} in out["not_imported"]
+    assert out["conversations"]["files"] == 2
+    stored = " ".join(r["text"] or "" for r in con.execute("SELECT text FROM source_record"))
+    assert "OUTSIDE-SENTINEL-77aa" not in stored
+    assert "b.md" not in " ".join(r["payload"] for r in con.execute("SELECT payload FROM event"))

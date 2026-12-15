@@ -766,22 +766,12 @@ def test_an_author_is_a_different_unguessable_hash_in_every_thread(slack):
                for r in slack.execute("SELECT value FROM setting WHERE key='slack_speaker_secret'"))
 
 
-def test_numbering_is_stable_after_a_partial_reimport_and_an_old_key_is_rekeyed(slack):
-    import hashlib
-
+def test_numbering_is_stable_after_a_partial_reimport(slack):
     first = [msg("One from a.", 0, "a@x.example", thread=0), msg("One from b.", 10, "b@x.example", thread=0)]
     ingest.import_records(slack, "slack_message", first, "slack")
-    sid = f"C01/{DAY}.000100"
     before = thread_rows(slack)[0]["text"]
-    # an old payload: the same numbers, keyed by an unsalted hash of the author
-    row = slack.execute("SELECT id, payload FROM source_record WHERE source_id=?", (sid,)).fetchone()
-    payload = json.loads(row["payload"])
-    payload["speakers"] = {hashlib.sha256(b"a@x.example").hexdigest()[:12]: 1, hashlib.sha256(b"b@x.example").hexdigest()[:12]: 2}
-    slack.execute("UPDATE source_record SET payload=? WHERE id=?", (json.dumps(payload), row["id"]))
     ingest.import_records(slack, "slack_message", [first[1]], "slack")
-    after = json.loads(thread_rows(slack)[0]["payload"])["speakers"]
-    assert sorted(after.values()) == [1, 2] or sorted(after.values()) == [2]
-    assert not any(len(k) == 12 for k in after)
+    assert sorted(json.loads(thread_rows(slack)[0]["payload"])["speakers"].values()) == [1, 2]
     assert thread_rows(slack)[0]["text"] == before
 
 
@@ -793,3 +783,81 @@ def test_links_a_thread_no_longer_has_grounds_for_are_dropped(slack):
     approve(slack, ["deals"])
     assert ingest.import_records(slack, "slack_message", [note], "slack")["unlinked"] == 1
     assert links(slack, f"C03/{DAY}.000100") == []
+
+
+# --- final review fixes -----------------------------------------------------------------
+
+def test_mentions_mailto_links_and_bare_addresses_in_text_never_reach_the_file(crm, tmp_path):
+    folder = tmp_path / "export"
+    shutil.copytree(EXPORT, folder)
+    day = folder / "ext-northwind" / "2026-01-06.json"
+    messages = json.loads(day.read_text())
+    messages.append({"type": "message", "user": "U04", "ts": "1767686460.000100", "thread_ts": "1767600000.000100",
+                     "text": "Thanks <@U02>, and <@U01|dana> signs. Invoice to <mailto:lee@northwind.example|lee@northwind.example>,"
+                             " cc ap-team@northwind.example, ask <@U09ZZZ|Quinn Vale>. See <#C03|deals>."})
+    day.write_text(json.dumps(messages))
+    approve(crm, NAMED)
+    ingest.import_path(crm, folder)
+    ingest.import_records(crm, "slack_message", [msg("Ping <@U0LEE77|Lee Park>, mail <mailto:lee@northwind.example|Lee> today.",
+                                                     5000, "dana@northwind.example")], "slack")
+    texts = {r["source_id"]: r["text"] for r in thread_rows(crm)}
+    assert texts[f"C01/{DAY}.000100"].endswith(
+        "[someone at northwind.example] Thanks @person 1, and @Dana Reyes, northwind.example signs. Invoice to northwind.example,"
+        " cc northwind.example, ask @someone. See #deals.")
+    assert texts["C01/day/2026-01-05"].endswith("[Dana Reyes, northwind.example] Ping @someone, mail northwind.example today.")
+    data = db_bytes()
+    for gone in (b"U02", b"U09ZZZ", b"U0LEE77", b"Lee Park", b"Quinn Vale", b"lee@northwind.example", b"ap-team@", b"C03|", b"mailto"):
+        assert gone not in data, gone
+    thread = [r["id"] for r in thread_rows(crm) if r["source_id"] == f"C01/{DAY}.000100"][0]
+    out = facts.record(crm, thread, [{"type": "buying_signal", "value": "invoice details",
+                                      "quote": "Invoice to northwind.example, cc northwind.example"}])
+    assert out["saved"] == [{"type": "buying_signal", "value": "invoice details"}]
+
+
+def test_a_contact_on_free_mail_whose_account_is_the_owner_s_own_is_person_n_and_never_linked(slack):
+    ingest.import_rows(slack, "contact", [{"email": "pat@gmail.com", "name": "Pat Quill", "account_domain": "lanternfly.example"}],
+                       "hubspot")
+    ingest.import_records(slack, "slack_message", [msg("Sending the order form now.", 0, "pat@gmail.com", thread=0)], "slack")
+    [row] = thread_rows(slack)
+    assert row["text"] == "[person 1] Sending the order form now."
+    assert [m["side"] for m in json.loads(row["payload"])["messages"]] == ["unknown"]
+    assert not [link for link in links(slack, f"C01/{DAY}.000100") if link[0] == "interaction_contact"]
+
+
+def test_an_unkeyed_hash_of_an_author_is_not_taken_as_that_author(slack):
+    import hashlib
+
+    first = [msg("One from a.", 0, "a@x.example", thread=0)]
+    ingest.import_records(slack, "slack_message", first, "slack")
+    sid = f"C01/{DAY}.000100"
+    row = slack.execute("SELECT id, payload FROM source_record WHERE source_id=?", (sid,)).fetchone()
+    payload = json.loads(row["payload"])
+    old = hashlib.sha256(b"c@x.example").hexdigest()[:12]
+    payload["speakers"][old] = 7
+    slack.execute("UPDATE source_record SET payload=? WHERE id=?", (json.dumps(payload), row["id"]))
+    ingest.import_records(slack, "slack_message", [msg("One from c.", 20, "c@x.example", thread=0)], "slack")
+    after = json.loads(thread_rows(slack)[0]["payload"])["speakers"]
+    assert after[old] == 7 and sorted(after.values()) == [1, 7, 8]
+    assert thread_rows(slack)[0]["text"].endswith("[person 8] One from c.")
+
+
+def test_relinking_drops_contact_links_that_no_longer_hold(slack):
+    ingest.import_records(slack, "slack_message", [THREAD[0]], "slack")
+    assert ("interaction_contact", "Dana Reyes") in links(slack, f"C01/{DAY}.000100")
+    approve(slack, ["ext-northwind", "ext-blueharbor", "deals"], team_domains=("lanternfly.example", "northwind.example"))
+    ingest.import_records(slack, "slack_message", [THREAD[1]], "slack")
+    assert not [link for link in links(slack, f"C01/{DAY}.000100") if link[0] == "interaction_contact"]
+
+
+def test_an_unlinked_thread_keeps_its_facts_where_reading_put_them(crm):
+    ingest.import_rows(crm, "contact", [{"email": "pat@gmail.com", "name": "Pat Quill"}], "hubspot")
+    approve(crm, ["lobby"])
+    record = msg("We would sign this month if the price holds.", 0, "pat@gmail.com", channel="lobby", channel_id="C09", thread=0)
+    assert ingest.import_records(crm, "slack_message", [record], "slack")["unlinked"] == 1
+    thread = thread_rows(crm)[0]["id"]
+    assert links(crm, f"C09/{DAY}.000100") == [("interaction_contact", "Pat Quill")]
+    facts.record(crm, thread, [{"type": "buying_signal", "value": "sign this month", "quote": "We would sign this month"}])
+    where = crm.execute("SELECT object_id FROM fact").fetchone()["object_id"]
+    assert where == facts._about(crm, thread) != thread
+    ingest.import_records(crm, "slack_message", [{**record, "text": "We would sign this month if the price holds, truly."}], "slack")
+    assert crm.execute("SELECT object_id FROM fact").fetchone()["object_id"] == facts._about(crm, thread) == where

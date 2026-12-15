@@ -31,9 +31,6 @@ Where an item says it is for the security review, that review has not been done 
   rows, so a jump is visible. Cold email: no.
 - **A contacts CSV with both a text-like column (Comments, Description) and a Title or Subject
   column is read as feedback.** Import it with `kind` set to `contact`. Cold email: no.
-- **A folder of transcripts still follows symbolic links.** A link inside the folder to a file
-  elsewhere is read as a conversation. This is an old limit. A Slack export folder refuses every
-  link, and a product docs folder refuses links that point outside it. Cold email: no.
 - **When two different deal exports are imported, "rows skipped on import" counts only the
   later file's skipped rows.** The number in the report's data gaps can be too low. Cold
   email: no. The number is only shown.

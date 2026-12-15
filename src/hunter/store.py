@@ -56,6 +56,7 @@ CREATE INDEX IF NOT EXISTS link_from ON link(from_id);
 CREATE INDEX IF NOT EXISTS link_to ON link(to_id);
 CREATE INDEX IF NOT EXISTS fact_object ON fact(object_id);
 CREATE INDEX IF NOT EXISTS event_target ON event(type, json_extract(payload, '$.target'));
+CREATE INDEX IF NOT EXISTS event_type ON event(type);
 """
 
 
@@ -119,7 +120,8 @@ def finish_forget(con: sqlite3.Connection) -> None:
     """If the newest forget never finished clearing the file, try again, and log that it did as a new event.
 
     At most once in ten minutes, and never for long: a passive checkpoint first, then the rewrite only when no
-    reader was in the way, each waiting at most 100 ms.
+    reader was in the way, each waiting at most 100 ms. A passive checkpoint never reports busy, so "no reader in
+    the way" is read from its counts: every frame in the log was copied back into the file.
     """
     last = con.execute("SELECT MAX(id) FROM event WHERE type='forget'").fetchone()[0]
     if not last or con.execute("SELECT 1 FROM event WHERE type='forget_cleared' AND json_extract(payload, '$.forget_id')=?",
@@ -132,7 +134,8 @@ def finish_forget(con: sqlite3.Connection) -> None:
     try:
         con.execute("INSERT OR REPLACE INTO setting(key, value) VALUES ('forget_retry_at', ?)", (str(time.time()),))
         con.commit()
-        if con.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()[0] == 0 and try_rewrite(con):
+        busy, frames, copied = con.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+        if busy == 0 and frames == copied and try_rewrite(con):
             log(con, "forget_cleared", "hunter", forget_id=last)
             con.commit()
     except sqlite3.Error:

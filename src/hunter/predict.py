@@ -432,6 +432,7 @@ def deal_units(con, as_of: str) -> tuple[list[Unit], dict]:
     fact_types = set(ontology()["facts"])
     account_of = {r["from_id"]: r["to_id"] for r in con.execute("SELECT from_id, to_id FROM link WHERE type='deal_account'")}
     accounts = {r["id"]: json.loads(r["props"]) for r in con.execute("SELECT id, props FROM object WHERE type='account'")}
+    products = analyze.deal_products(con)
     read = read_ids(con)
     buyer, counted = analyze.evidence(con)  # only buyer evidence is a conversation or a fact here
     conversations: dict[int, list[tuple[int, str]]] = {}  # deal -> (source record, date) of each dated conversation
@@ -491,6 +492,8 @@ def deal_units(con, as_of: str) -> tuple[list[Unit], dict]:
                 features.append(Feature(k, str(v), None, "record_snapshot"))
         if isinstance(props.get("amount"), (int, float)):
             features.append(Feature("amount_band", analyze.amount_band(props["amount"]), None, "record_snapshot"))
+        if d["id"] in products:  # the linked products, as one value: the product dimension analyze groups by
+            features.append(Feature("product", "; ".join(sorted(products[d["id"]])), None, "record_snapshot"))
         account = accounts.get(account_of.get(d["id"]), {})
         own = {f.name for f in features}
         for k, v in account.items():

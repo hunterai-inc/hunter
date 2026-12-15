@@ -80,7 +80,8 @@ still change behaviour.
 ### Changed
 
 - A deal's product column becomes products the deal links to, and the dimension `product`, instead
-  of a free-text property.
+  of a free-text property. Estimated chances use the linked products as a feature too, and a product
+  taken out of a deal's cell is unlinked on the next import.
 - A single CSV Hunter cannot recognise is listed under `not_imported` with its column names, instead
   of stopping the import, so Claude can ask which column is which.
 - A fact is counted only when its source is a conversation, a Slack thread or feedback. The
@@ -102,6 +103,20 @@ still change behaviour.
 
 ### Fixed
 
+- A Slack message's text keeps no Slack user id or email address: a mention becomes the author's
+  speaker label in the thread or "@someone", an address becomes its domain, and a channel reference
+  becomes `#name`.
+- A CRM contact with a personal address whose company is the owner's own is on the owner's team in
+  Slack: "person N", and never linked to the thread.
+- Linking a Slack thread again drops contact links that no longer hold, and an unlinked thread's
+  facts stay where reading puts them (a contact, else the thread).
+- A forget preview for one Slack channel is refused if the channel went back on the list after it.
+- The retry that clears a forgotten source from the file runs only when no reader is in the way.
+- A hand-made deal CSV with a Description column, such as Title, Status, Description and Amount, is
+  read as deals, not feedback.
+- A transcript folder no longer follows a symbolic link to a file outside it; the file is listed
+  under `not_imported`.
+- Events are indexed by type.
 - The pattern finder no longer compares fields a CRM works out from the stage, such as a
   probability, a forecast category or a weighted amount: they restate whether the deal was won.
 - The pattern finder no longer compares a lifecycle field, such as a company's lifecycle stage,

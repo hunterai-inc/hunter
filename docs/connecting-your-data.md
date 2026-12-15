@@ -32,7 +32,7 @@ exports and transcripts.
 
 It looks at the column names:
 
-1. a feedback text column together with a score, a subject, or a ticket, response or review id, and no close date or stage column other than `Status`, means **feedback**;
+1. a feedback text column together with a score, a subject, or a ticket, response or review id, and no close date or stage column other than `Status`, means **feedback**. An amount, deal owner, create date or close date column means deals instead, unless the file has a ticket, response or review id column;
 2. otherwise a stage column or a close date column means **deals**;
 3. otherwise, if any column name ends with `?`, the file is a survey and is listed with its columns;
 4. otherwise an email column means **contacts**;
@@ -173,6 +173,8 @@ Other things worth knowing:
   exists.
 - A file is known by its folder and its name, so `notes.md` in two different folders stays
   two conversations.
+- A symbolic link to a file outside the folder is not read. It is listed under `not_imported`.
+  A link to a file inside the folder is read.
 - If a file's text changes, it becomes unread again.
 
 Hunter does not record calls and does not transcribe audio. It reads text files.
@@ -249,7 +251,18 @@ address, which is then forgotten:
 - A contact Hunter holds is shown by name and their company's domain.
 - Someone at a known company's domain is shown as "someone at <domain>".
 - Anyone else, and anyone at your own domains, is "person 1", "person 2", numbered within
-  that thread. Hunter does not tell a teammate from a guest, so these are not the buyer.
+  that thread. Hunter does not tell a teammate from a guest, so these are not the buyer. A
+  contact whose company in your CRM is your own is on your team too, even with a personal
+  address such as Gmail, and is never linked to the thread.
+
+**Inside the text.** A mention of a person becomes their speaker label in that thread, such as
+`@person 1`, or `@someone` if they did not write in it. An email address becomes its domain, so
+`lee@northwind.example` reads `northwind.example`. A channel reference becomes `#name`. Quotes are
+checked against this text.
+
+**Facts after linking.** Each import links the thread again. A contact link that no longer holds,
+such as someone now known to be on your team, is dropped. The thread's facts move to its deal, else
+its company, else a contact, else stay on the thread: the same place reading would put them.
 
 **Linking.** Hunter tries four steps in order, and the first that finds exactly one company wins:
 

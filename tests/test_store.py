@@ -81,3 +81,36 @@ def test_a_second_writer_waits_for_the_first_instead_of_failing(con):
     con.commit()
     thread.join()
     assert con.execute("SELECT COUNT(*) FROM event WHERE type='test'").fetchone()[0] == 2
+
+
+def test_a_reader_in_the_way_stops_the_forget_retry_before_the_rewrite(con, monkeypatch):
+    store.log(con, "forget", "hunter", channel="x")
+    con.commit()
+    calls = []
+    monkeypatch.setattr(store, "try_rewrite", lambda c: calls.append(1) or True)
+    reader = sqlite3.connect(store.db_path())
+    reader.execute("BEGIN")
+    reader.execute("SELECT COUNT(*) FROM event").fetchone()  # holds a snapshot the checkpoint cannot pass
+    store.finish_forget(con)
+    assert calls == []
+    reader.rollback()
+    reader.close()
+    con.execute("DELETE FROM setting WHERE key='forget_retry_at'")
+    con.commit()
+    store.finish_forget(con)
+    assert calls == [1]
+
+
+def test_events_by_type_are_found_through_an_index_and_the_log_stays_append_only(con):
+    store.connect().close()  # a second connect on the same file creates nothing twice
+    plans = {q: " ".join(r[3] for r in con.execute("EXPLAIN QUERY PLAN " + q)) for q in (
+        "SELECT MAX(id) FROM event WHERE type='forget'",
+        "SELECT payload FROM event WHERE type='sellbird_sync' ORDER BY id DESC LIMIT 1")}
+    for q, plan in plans.items():
+        assert "event_type" in plan and "TEMP B-TREE" not in plan, (q, plan)
+    store.log(con, "forget", "hunter")
+    con.commit()
+    with pytest.raises(sqlite3.DatabaseError):
+        con.execute("UPDATE event SET type='x'")
+    with pytest.raises(sqlite3.DatabaseError):
+        con.execute("DELETE FROM event")

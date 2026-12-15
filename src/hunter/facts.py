@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 
-from .ingest import RECORD_KIND, upsert_object
+from .ingest import RECORD_KIND, fact_target, upsert_object
 from .store import log, now, ontology
 
 MIN_QUOTE = 12
@@ -87,11 +87,7 @@ def readable(row) -> bool:
 
 def _about(con, interaction_id: int) -> int:
     """The object a conversation's facts belong to: its deal, else its account, else its contact, else itself."""
-    for link_type in ("interaction_deal", "interaction_account", "interaction_contact"):
-        row = con.execute("SELECT to_id FROM link WHERE type=? AND from_id=?", (link_type, interaction_id)).fetchone()
-        if row:
-            return row["to_id"]
-    return interaction_id
+    return fact_target(con, interaction_id)
 
 
 def _source(con, row) -> tuple[int, str]:

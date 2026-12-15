@@ -149,7 +149,10 @@ text needed to check quotes, from the channels you named, and nothing else.
 **Stored, in `hunter.db` in the workspace:**
 
 - the approved channel list (names, the account or deal named, the start date, your own domains);
-- for each thread: the channel id and name, and each message's `ts`, speaker label, side and text;
+- for each thread: the channel id and name, and each message's `ts`, speaker label, side and text.
+  Before a message's text is stored, a mention of a person (`<@U…>`) becomes that author's
+  speaker label in the thread, or "@someone"; an email address, bare or in a mail link, becomes
+  its domain; and a channel reference becomes `#name`;
 - links to accounts, deals and contacts Hunter already held;
 - for feedback: the subject, text, score, type and date of each row;
 - for product docs: the text, title, date and file name;
@@ -162,7 +165,8 @@ text needed to check quotes, from the channels you named, and nothing else.
 - direct messages and group direct messages, from either route;
 - channels you did not name, and messages before the `since` date;
 - Slack user profiles: names, titles, photos, phone numbers, time zones, status;
-- Slack user ids, and email addresses (read in memory to match a known contact, then dropped).
+- Slack user ids, and email addresses (read in memory to match a known contact, then dropped),
+  including those written inside a message's text.
   Authors are remembered only as a hash, keyed by a secret held in the workspace that the SQL
   tool cannot read, different in every thread;
 - files, attachments, images, reactions, edit history, bot and join messages;

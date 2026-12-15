@@ -991,3 +991,11 @@ def test_a_check_answer_counts_only_from_a_web_page(con):
                     " VALUES (?, 'check:q', ?, 'extracted', ?, 'x', '2020-01-01', 'sql')", (acct, kind, src))
     row = con.execute(predict.CHECK_ANSWER_SQL, (acct, "check:q", "2030-01-01")).fetchone()
     assert row["value"] == "web_page"
+
+
+def test_a_deal_s_linked_products_are_a_feature(con):
+    add_deals(con, [deal(1, "Proposal", "2025-01-01", product="Route Planner;Fleet Tracker"), deal(2, "Proposal", "2025-01-01")])
+    units, _ = predict.deal_units(con, AS_OF)
+    found = {u.name: [f for f in u.features if f.name == "product"] for u in units}
+    assert [(f.value, f.known_at, f.known_from) for f in found["Deal 1"]] == [("Fleet Tracker; Route Planner", None, "record_snapshot")]
+    assert found["Deal 2"] == []
