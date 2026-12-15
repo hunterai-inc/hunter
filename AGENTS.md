@@ -6,24 +6,49 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
 
 ## Layout
 
-- `src/hunter/` is the engine. One module, one job: `store`, `ingest`, `facts`, `analyze`,
-  `query`, `sample`, `report`, `sellbird`, `checks`, `actions`, `mcp_server`, `cli`.
+- `src/hunter/` is the engine. One module, one job: `store`, `ingest`, `platforms`, `facts`, `analyze`,
+  `predict`, `query`, `sample`, `report`, `sellbird`, `checks`, `actions`, `mcp_server`, `cli`.
 - `outreach/` is `hunter-outreach` (AGPL-3.0-only): finding, fit checks in chat, drafts, approval
   and the background sender, built on Sellbird's code at one pinned commit. Run its tests with
-  `uv run --project outreach pytest -q outreach/tests`.
+  `uv run --project outreach pytest -q outreach/tests`. `outreach/bench/checks/` is the check
+  benchmark, run by hand; it is part of neither package.
 - `skills/` holds the six skills the plugin ships: onboard, read calls, analyze, Sellbird, the
   hunt and outreach.
 - `manifest.json`, `server.py` and `scripts/build_bundle.py` make the Claude Desktop extension file.
 - `bench/run.py` measures the pattern finder against planted patterns.
-- `tests/` has one file per module. Run `uv run pytest -q`.
+- `bench/predict/` measures estimated chances on invented deals with known chances and, by hand, on one public dataset.
+- `tests/` has one file per module, one per new source (`test_slack`, `test_feedback`, `test_product_docs`,
+  `test_forget`), and invented fixtures under `tests/fixtures/`. Run `uv run pytest -q`.
 
 ## Rules that must hold
 
 1. **No model, no network in `src/hunter`.** The user's agent does the reading and reasoning.
-   Only `outreach/` touches the network: prospects' public web pages (robots.txt obeyed, one
-   request a second per site, 10 second timeout, 2 MB a page, web pages only, redirects only
-   within the same site, a user agent naming the project), the search providers the owner approved
-   a spend for, and Gmail. Nothing in this repository calls a model.
+   Apart from the one exception below, only `outreach/` touches the network. It reaches:
+   - company websites, the prospects' and the owner's own: robots.txt obeyed (401 or 403 read as
+     "read nothing", 429 as unreadable), one request a second per site, 10 second timeout, 2 MB a
+     page, web pages only, https only on the default port, redirects only within the same site
+     and never down to http, a user agent naming the project, proxies ignored, and every name
+     resolved first, refusing private, loopback, link-local, shared and metadata addresses
+     (`pages.py`);
+   - the search providers the owner approved in a `find_companies` preview: the free ones first
+     (OpenStreetMap's Overpass, with Nominatim for place names, and Wikidata's public query
+     service: no key, one query at a time, the same user agent), and a paid one only after its
+     spend is approved;
+   - the paid email-checking providers whose keys the owner saved;
+   - Google's sign-in and the Gmail API;
+   - DNS (MX, SPF, DKIM, DMARC and DNS blocklists) and rdap.org, for the sending domain's check;
+   - a company's own mail server, over SMTP on port 25, when grading an address there, unless the
+     owner saved `smtp_check` false.
+   Most of these go through Sellbird's code; the docs list them all in
+   [docs/privacy-and-data.md](docs/privacy-and-data.md). A new destination updates this list and
+   that page in the same change.
+   Nothing in `src/hunter` or `outreach/hunter_outreach` calls a model. One benchmark,
+   `outreach/bench/checks/run.py`, run by hand, asks the Claude Code CLI, through `sb.py`; tests
+   and CI never run it.
+   The one exception: `bench/predict/data.py` downloads one public dataset, UCI Bank Marketing
+   (CC BY 4.0), checked against a pinned SHA-256 and cached outside the checkout, and only when a
+   developer runs the benchmark by hand. Tests and CI never download, and `src/hunter` never
+   touches the network (`tests/test_no_network.py`).
 2. **Counting is code.** Every number shown to a person comes from a query in `analyze` or
    `query`, never from model output.
 3. **No fact without a quote.** `facts.py` is the only module that stores facts, through
@@ -45,13 +70,16 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
    imports it (`sellbird.py` reads a Sellbird database read-only). `hunter-ai` is Apache-2.0;
    `hunter-outreach` is AGPL-3.0-only.
 10. **No terminal for users.** Skills, tool results and the README's install steps never
-    tell a person to run a command. The `hunter` command is for developers.
+    tell a person to run a command. The `hunter` command is for developers. The one exception
+    is installing uv and git once: it needs a command, so the docs say so plainly, in one marked
+    box in `docs/setup-outreach.md` that the README and troubleshooting point to, and offer to let
+    Claude Code run it after the owner's yes.
 
 ## Before you finish a change
 
 Run `uv run pytest -q`, and `uv run --project outreach pytest -q outreach/tests` if you touched
 `outreach/`. If you touched `analyze` or `sample`, also run
-`uv run python bench/run.py --seeds 20` and report the numbers as printed.
+`uv run python bench/run.py --seeds 20` and report the numbers as printed. If you touched `predict`, run `uv run python bench/predict/run.py --quick` and report the numbers as printed.
 
 ## Working on this repository
 
@@ -68,6 +96,7 @@ uv run pytest -q                         # the whole suite, a few seconds, no ne
 uv run pytest -q tests/test_facts.py     # one module
 uv run --project outreach pytest -q outreach/tests   # the outreach suite
 uv run python bench/run.py --seeds 20    # only after touching analyze or sample
+uv run python bench/predict/run.py --quick   # only after touching predict; no download
 uv run python scripts/build_bundle.py    # writes dist/hunter.mcpb
 claude plugin validate .                 # the plugin and marketplace manifests
 ```
@@ -86,8 +115,8 @@ Python 3.11 and 3.12. The suite has never been run on Windows.
 - **Versions move together.** `pyproject.toml`, `manifest.json` and
   `.claude-plugin/plugin.json` carry the same version. `scripts/build_bundle.py` stops if
   the first two differ.
-- **The tool list is a contract.** `tests/test_mcp.py` holds the twenty-one tool names, and
-  `outreach/tests/test_mcp.py` holds the seventeen outreach tool names, under the same rule. Adding,
+- **The tool list is a contract.** `tests/test_mcp.py` holds the twenty-three tool names, and
+  `outreach/tests/test_mcp.py` holds the nineteen outreach tool names, under the same rule. Adding,
   renaming or removing a tool means updating that test, [docs/tools.md](docs/tools.md), the
   README's tools tables and the skills that name the tool.
 - **Docs follow the code.** A behaviour change updates the matching guide in `docs/` and

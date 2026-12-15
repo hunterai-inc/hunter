@@ -1,6 +1,6 @@
 ---
 name: hunter-hunt
-description: Set up and run the hunt, where Hunter checks each company outreach finds and holds email to the ones that do not fit. Use when the person wants Hunter to find, qualify, rank or follow up leads, asks which leads fit, why an email is held, or wants to change what Hunter checks.
+description: Set up and run the hunt, where each company outreach finds is checked in chat against a few questions its own website can answer, and email to the ones that do not fit is held. Use when the person wants Hunter to find, qualify, rank or follow up leads, asks which leads fit, why an email is held, or wants to change what Hunter checks.
 ---
 
 # The hunt
@@ -18,13 +18,12 @@ before every email goes.
 ## Setting it up
 
 The hunt needs the outreach tools (`outreach_status`). If they are missing, say that outreach
-comes with the Claude Code plugin and stop. Otherwise call `hunter_leads`. If `checking.state` is
-`paused`, tell the person the reason.
+comes with the Claude Code plugin and stop. Otherwise call `hunter_leads`.
 
 ## Choosing the checks
 
 1. Ask what they sell and who to, in one sentence.
-2. Propose three to six checks. Each is one question a company's own website can answer
+2. Propose 3 to 8 checks. Each is one question a company's own website can answer
    ("Is booking done by phone only, with no online booking?"), not a guess about the
    company's mind ("Would they like AI?"). Mark the ones that must be true as must-haves.
 3. Look at `pattern_candidates` from `hunter_leads`. A winning pattern about what buyers said
@@ -45,7 +44,7 @@ Each check has:
 - `source`: `offer` (from what they sell) or `pattern` (from a winning pattern). A
   `pattern` check also carries `pattern`, copied from the candidate.
 
-A set has three to eight checks and at least one must-have.
+A set has 3 to 8 checks and at least one must-have.
 
 ## Reviewing leads
 
@@ -71,5 +70,6 @@ A set has three to eight checks and at least one must-have.
 
 Repeat the label (strong, preliminary, no clear difference, insufficient data). A difference
 in replies is not a proven cause. `suggestions` holds changes Hunter proposes to the checks;
-offer each one, and accept or decline it only with the person's yes. Accepting a suggestion
-keeps each company's last reading, so no email waits because of it.
+offer each one. To accept it, preview `accept_check_change`; to decline it, preview
+`decline_check_change`, each with the suggestion's id as `target_id`. Show `will_happen` and run it only after the person's yes. Accepting a
+suggestion keeps each company's last reading, so no email waits because of it.

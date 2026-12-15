@@ -1,0 +1,10 @@
+email,firstName,lastName,companyName,companyDomain,campaignName,lastStep,sequenceStep,sentAt,replied,status,interested,bounced,unsubscribed,meetingBooked,emailsOpened,emailsClicked,icebreaker
+ana@ash.example,Ana,Ash,Ash Dental,ash.example,Spring clinics,3,Intro,2026-05-10,false,completed,false,false,false,false,3,0,Loved your site
+ben@bay.example,Ben,Bay,Bay Clinic,bay.example,Spring clinics,1,Intro,2026-05-02,true,interested,true,false,false,false,2,1,
+cy@cove.example,Cy,Cove,Cove Health,cove.example,Spring clinics,2,Intro,2026-05-05,true,meeting booked,true,false,false,true,4,1,
+di@dale.example,Di,Dale,Dale Physio,dale.example,Spring clinics,1,Intro,2026-05-02,false,bounced,false,true,false,false,0,0,
+ed@elm.example,Ed,Elm,Elm Vets,elm.example,Spring clinics,2,Intro,2026-05-05,false,unsubscribed,false,false,true,false,1,0,
+fe@fern.example,Fe,Fern,Fern Dental,fern.example,Spring clinics,1,Intro,2026-05-02,false,out of office,false,false,false,false,0,0,
+go@hotmail.com,Go,Gill,Gill Care,,Spring clinics,1,Intro,2026-05-02,false,contacted,false,false,false,false,0,0,
+,Hu,Holt,Holt Labs,holt.example,Spring clinics,1,Intro,2026-05-02,false,contacted,false,false,false,false,0,0,
+ix@isle.example,Ix,Isle,Isle Clinic,isle.example,Spring clinics,1,Intro,2026-05-02,false,reviewed,false,false,false,false,0,0,

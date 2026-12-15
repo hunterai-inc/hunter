@@ -7,8 +7,156 @@ still change behaviour.
 
 ## [Unreleased]
 
+### Fixed (the live end-to-end run of 2026-12-15)
+
+- A company's own published address is emailed when no named person has a verified address or
+  one the site publishes as theirs. Before, a named person's unconfirmable guess won, and on live
+  data no fitting company could be emailed with the SMTP check off and no paid key. A general
+  contact address (`hello@`, `welcome@`, `contact@`, `info@`) comes before any other, a role
+  address such as `finance@` or `careers@` only when nothing else is published, and a no-reply
+  address never. The address is graded as before, one graded invalid is not used, and send check
+  2 applies the same rule. `outreach_find_person` gives the `source` (`own site` or `guessed from
+  the name`) and `chosen_because`.
+- Names are folded to plain ASCII before an address is guessed: Bora Ünlü is guessed as
+  `bora.unlu@`, not `bora.nl@` (NFKD with the accents dropped, and ß, æ, ø, ł, đ, þ and the like
+  spelled out). The email still greets the person as the site writes their name.
+- A Wikidata company with no English label is named by its label in another language, then by
+  its website's domain, never by its bare Q-id.
+- `outreach_draft_context` after a find that could not confirm an address repeats that reason and
+  says what would unblock it (a paid email-checking key, the SMTP check, or the next company),
+  instead of "Use outreach_find_person first". `outreach_find_person` says the same.
+- A check answer refused for a short quote says "quote too short (minimum 12 characters)", and one
+  citing an unsaved page says "page not saved for this company", not "quote not found on page".
+- `hunter_status` counts the rows outbound and inbound imports skipped in
+  `rows_skipped_on_import`, once per source.
+- The Claude Desktop extension file carries `.python-version` (3.12), so `uv run` uses the Python
+  the tests run on, not the newest one installed.
+- A SQL query that reads the private settings table says so, rather than "Only a single SELECT is
+  allowed". The export preview says "1 lead", not "1 leads".
+- `outreach_find_options` is marked read-only and as reaching outside, since it can send search
+  words to Wikidata. The docs name the tools that carry marks.
+- The docs say what "a batch under 5 is refused" means: the plan's `batch_size`, not how many
+  first emails a batch preview holds.
+- The test suites never touch the real `~/.hunter`: one test opened two workspaces there. Both
+  suites give every test its own `HUNTER_HOME` and fail a test that resolves the real one, and
+  the outreach suite fails a test that asks real DNS.
+
+### Fixed (outreach send safety, from the outreach audit)
+
+- "Pause outreach" pauses the workspace the background sender sends from, which the sender and its
+  login item record, even while the demo is active; it names that workspace. `outreach_status`
+  reports on the sender's workspace, and every other outreach tool refuses while another
+  workspace is active. Starting the demo says the sender keeps its own workspace.
+- A reply found in another tool's results stops Hunter's approved emails at send time, not only at
+  the approval preview: check 2 and the sender's imported-stops pass cancel them, unless the owner
+  named the address in `include` on the approval, which the approval now binds.
+- One matcher decides "stopped" for check 2, both previews, the export and the imported-stops pass.
+  Hunter's own opt-outs and bounces, a person who replied, and the owner's do-not-contact list are
+  matched in canonical form, as imported stops already were.
+- The unsubscribe link carries a per-email opaque token, and an unsubscribe is matched by it, so
+  one sent from a shared inbox, a colleague or a forwarding address still stops that person's
+  follow-ups. A plain "unsubscribe" from an unknown address opts out Hunter's people at its
+  domain, and one that matches no one is listed in `outreach_status`.
+- Saving the outreach settings never empties or shrinks the do-not-contact list: entries given are
+  added to the saved list. An entry leaves only when named in `remove_from_do_not_contact`, and
+  the preview names each one removed.
+- The website reader never reaches the owner's own network. It resolves each name before
+  connecting and refuses private, loopback, link-local, shared and metadata addresses, connecting
+  to the address it checked; it reads https only on the default port, never follows a redirect to
+  plain http, ignores proxy settings, and refuses a site given as an address or with a port.
+- A plan arm's label is at most `preliminary`, and its chance of being best reads "too few to
+  say", until each arm compared has 30 counted first emails: five lucky replies no longer read as
+  `strong`. The plan view says the split was adaptive.
+- Outside text is marked as data. A company name inside `will_happen` is put in curly quotes, on
+  one line, cut at 60 characters, and the preview carries a `data_note`; results that carry page,
+  reply, import or Wikidata text carry the same note; Wikidata labels and descriptions are capped.
+  `outreach_run` is annotated as destructive and the read-only tools as read-only.
+- The SMTP check that grading runs against a small company's own mail server, from the owner's
+  internet address, is disclosed in the settings preview and the docs, and the owner can turn it
+  off with `smtp_check` false. The docs now list every network destination outreach reaches.
+- Smaller fixes from the same audit: saving a new draft cancels the old drafts only while they
+  are still waiting, all or none, so an approval that lands meanwhile is never overwritten; one
+  time parser converts a UTC offset everywhere; an email that may have gone out counts toward the
+  day's limit; a robots.txt answered 401 or 403 reads as "read nothing" and 429 as unreadable;
+  hidden page text is not read; export files and the sender's log are created readable by the
+  owner only; another tool's contact is shown under any form of the address.
+
+### Fixed (the design and docs audit's outreach items)
+
+- `outreach_status` and the outreach skill agree for an owner with no wins: after the domain
+  check, `next` says to save fit checks, then make a plan from the owner's own site
+  (`outreach_read_own_site`, `outreach_find_options`, `save_plan`), with a single target still
+  possible. The domain check's own `next` says "Make a plan next". The Gmail step's `next` names
+  the consent-screen choice, the 7-day limit in "Testing" and the setup guide.
+- The cold email checklist stays in `outreach_status` until Gmail is connected, and the skill
+  shows it before asking for the settings, so it is never skipped.
+- After an update moves Hunter's folder, the Mac login item can point at a Python that is gone
+  or is an old copy. `outreach_status` now reads the login item, reports `sender_started` false
+  and `sender_stale` true, and says to start the sender again.
+- An OpenStreetMap search credits its data: "Map data © OpenStreetMap contributors (ODbL)." is in
+  the search's preview and result and in `outreach_find_options`.
+- The check benchmark moved from `bench/checks` to `outreach/bench/checks`, on the AGPL-3.0-only
+  side, with its fixed prompt (`judge.py`, no longer in the shipped package). It reaches
+  Sellbird's Claude Code runtime through `sb.py`, so AGENTS.md's Sellbird rule has no exception.
+- The outreach skill covers the Gmail consent screen and the 7-day limit in "Testing", the daily
+  limit's range, Wikidata searches through `outreach_find_options`, exporting a batch for another
+  tool, the follow-up days, and starting the sender again after an update. `docs/outreach.md`,
+  `docs/privacy-and-data.md`, the README and AGENTS.md list every network destination outreach
+  reaches, and everything Hunter writes outside its folder: export files and the Mac login item.
+
 ### Added
 
+- Working with other outbound tools, as CSV import and export (sub-project 5). `hunter_import`
+  reads past results exported from Instantly, Smartlead, lemlist, Apollo, HubSpot sequences or a
+  generic layout (`kind` `outbound`, `layout`), recognised by their columns, and files of
+  inbound leads (`kind` `inbound`, `outcomes`). Every vendor column name is unconfirmed; an
+  unknown column or value is reported, never guessed, and opens are never read. Imported people
+  become deals labelled with their tool, matched to Hunter's own contacts by email.
+  `hunter_find_patterns` and `hunter_win_loss` return `counted_by_source` and take `source`. An
+  opt-out or bounce found in an import goes on do-not-contact and cancels Hunter's own emails to
+  that address. A new outreach action, `export_campaign`, writes an approved plan's leads and
+  emails as a CSV for Instantly, Smartlead, lemlist or a generic layout, with a sequence file and
+  a do-not-contact file, and cancels those drafts: Hunter sends nothing through another tool and
+  never emails anyone it exported. `outreach_report` keeps other tools' sends on their own line.
+  The tool lists stay at twenty-three and nineteen.
+
+- Slack, product docs and customer feedback as sources (sub-project 4). Slack from a workspace
+  export or the owner's own Slack connector, from the channels the owner approves in a preview
+  and no others; direct messages are never imported. Threads carry speaker labels, link exactly to
+  companies and deals Hunter holds, and are cut at 300 messages or 30,000 characters. Product docs
+  from `.md`, `.txt` and `.html` files or text Claude passes, linked to a product and never counted
+  as buyer evidence. Feedback from a CSV (with `columns` for survey headers) or a connector, linked
+  by contact, domain or company name, and kept out of won-vs-lost patterns.
+- The product object, three fact types (`buying_signal`, `feature_request`, `strategy`), a `role`
+  on contacts, and the actions `set_slack_channels` and `forget_source`. `forget_source` deletes a
+  channel's or source's text and facts and rewrites the database file.
+- Estimated chances (`src/hunter/predict.py`): for each open deal and each person emailed from
+  Hunter, from the company's own history, in three tiers (a base rate, segment rates and a ridge
+  logistic regression) chosen by counts and labelled by a monthly replay of that history. Every
+  estimate carries its interval, tier, label and counts. Pure Python, no new dependency. A
+  leakage guard leaves out fields that restate the outcome (including probability, forecast and
+  weighted fields), fields filled in only on decided deals as of today's record, and values dated
+  on or after the day of the estimate, and fields with an account value set at a win or loss,
+  such as customer or churned, or a name saying lifecycle. A person emailed is decided no 14 days
+  after their last email, the same wait outreach uses, also when their reply was out of office
+  or seen only in the thread, as the GTM plan counts it; an opt-out at any point is a no. The
+  decided count shown is the set the tiers are fitted on, and deals with no create date or close
+  date are still estimated today. The first call on new data stores the replay as a `backtest`
+  event, with counts and scores only.
+- Two MCP tools, `hunter_predict` and `hunter_backtest`, and the guide `docs/prediction.md`.
+- `bench/predict/`: invented deals with known chances, and UCI Bank Marketing, downloaded by hand
+  with a pinned checksum.
+- A GTM plan that adapts to your results (outreach O2): segments, angles and arms saved only
+  through a preview, every pain and proof quoted from its source; each batch split between the
+  live arms by Thompson sampling from interested replies after a 14-day reply window, with at
+  least 20% per arm and a logged seed; guardrails that pause an arm on opt-outs or bounces and
+  cancel its unsent emails; a plan view with each arm's counts, label and the caveat. At these
+  volumes the plan steers the next batch and catches large failures; it cannot show that one plan
+  beats another.
+- Wikidata as a free company source, searched by industry, country and staff numbers, one query
+  at a time with Hunter's user agent.
+- Two outreach tools, `outreach_plan` and `outreach_read_own_site` (nineteen in all), and the
+  actions `save_plan` and `retire_plan`.
 - Outreach (`hunter-outreach`, AGPL-3.0-only): find companies with Sellbird's discovery after an
   approved spend, or from the owner's own list; check fit in chat from each company's own site;
   find the person and grade the address; draft three emails with Claude, citing the site and buyer
@@ -16,7 +164,7 @@ still change behaviour.
   the owner's Gmail through a background sender with six fail-closed checks; replies, bounces and
   opt-outs cancel follow-ups at once; reply sorting with quotes; reply rates by angle, source and
   check; trial counts.
-- Seventeen outreach tools and the `hunter-outreach` skill.
+- Seventeen outreach tools at first (nineteen now, below) and the `hunter-outreach` skill.
 - The Gmail permission and paid keys live in the macOS keychain.
 
 - The hunt: check sets, quoted check answers from prospects' own websites, a fit ranking, and
@@ -42,18 +190,120 @@ still change behaviour.
 
 ### Changed
 
+- A deal's product column becomes products the deal links to, and the dimension `product`, instead
+  of a free-text property. Estimated chances use the linked products as a feature too, and a product
+  taken out of a deal's cell is unlinked on the next import.
+- A single CSV Hunter cannot recognise is listed under `not_imported` with its column names, instead
+  of stopping the import, so Claude can ask which column is which.
+- A fact is counted only when its source is a conversation, a Slack thread or feedback. The
+  benchmark's numbers did not move.
+- Reply rates in `outreach_report` leave out opt-outs, including the by-angle and by-source
+  breakdowns, and count opt-outs and interested replies apart. Reply rates shown before this
+  change counted an opt-out as a reply, so they read lower now.
+- The reports say `interested` where they said `positive`.
+- While a plan is approved, `save_target` is refused: change the plan instead.
 - Hunter now sends, but only what the owner approved, from the owner's own Gmail.
 - The brain (`hunter-ai`) still makes no network calls and holds no keys; the outreach package
   does both.
 - `docs/sellbird.md` is now `docs/outreach.md`. Connecting an existing Sellbird is a section in it.
+- The design and docs audit's fixes: a new guide, `docs/setup-outreach.md` (uv and git, the
+  Google sign-in client step by step and its 7-day limit in "Testing", the sending domain and its
+  records, the postal address and the daily ramp); the README's install steps say that no release
+  is published and that installing uv and git needs one terminal command; the README and the
+  benchmark page show how rarely the `backtested` label came with fewer than 300 decided deals;
+  imported results are described as counted in patterns, with their columns unconfirmed;
+  `docs/competition.md` says only what Hunter does; OpenStreetMap (ODbL), Wikidata (CC0) and UCI
+  Bank Marketing (CC BY 4.0) are credited in `docs/open-source-reuse.md`; troubleshooting,
+  the roadmap, the hunt and onboard skills and the check benchmark's notes match the code.
 
 ### Removed
 
+- `hunter_leads` no longer returns `checking`. Nothing set it since fit moved into chat, so it
+  always read "running".
 - The `hunter-sellbird` connector. Its website reader and judge moved into `hunter-outreach`; its
   send rule is now send check 4. Fit is checked in chat instead of in Sellbird's heartbeat.
 
 ### Fixed
 
+- A decided deal with no close date no longer invents a days-open signal: it is seen once, and
+  while any decided deal lacks a close date, days open and the recent conversation count are left
+  out of every estimate, with a note saying why. Before, lost deals with no close date were
+  trained as open until today, and a young open deal could be estimated near 0.8 against a true
+  0.3.
+- The calibration table keeps equal estimates in one row, so it can have fewer than ten rows.
+  Before, ties were split with every "no" first, and the base-rate rows of the UCI benchmark
+  showed observed rates of 0.0 that were an artefact. The benchmark docs quote the corrected rows.
+- `min_deals` can be raised but never lowered below five, so a smaller group never gets a win
+  rate or a label.
+- The demo is marked by a setting its loader writes, not by a source named `sample`, so records
+  imported under that name no longer lock a workspace into the demo. A connector's source must be
+  a plain name and cannot be `sample`, `sellbird`, `slack` or `inbound`.
+- Imported outbound and inbound rows keep only the values Hunter reads and the names of other
+  columns, never their cells: a reply, message, phone number or free-text answer is not stored
+  under any column name. Rows stored whole before are stripped the next time Hunter opens.
+- An import status that reads as a bounce or opt-out, such as Hard Bounce, Spam complaint,
+  Blocked, Do Not Email, Opt-out or Unsubscribed (manual), in any case, stops the address.
+- `forget_source` takes `outbound` and `inbound`, deleting the rows, the deals built from them and
+  anyone known only from them; their opt-outs and bounces stay on do-not-contact. Forgetting names
+  the reports, Sellbird's knowledge file and its backups, which it does not change. Its preview id
+  covers each record's content.
+- A Slack user id outside a mention, such as in a profile link, and an email address with a
+  non-ASCII letter are rewritten before storing.
+- The free-mail list covers about a hundred common providers and their country domains, a
+  subdomain of a shared host (sites.google.com, m.facebook.com) names no company, and the fit
+  checks read the same list. A domain loses its port, query and fragment.
+- A re-imported inbound lead whose outcome or meeting can no longer be read loses the old value.
+- Two conversation files with the same folder and file name no longer overwrite each other;
+  conversation files over 2 MB, and files in hidden folders such as `.git`, are not read.
+- The win/loss report says how many closed deals came from each source when more than one counted.
+- A row from another source no longer renames a company; a CSV cell over 131,072 characters
+  imports; `hs_projected_amount` and `hs_date_entered_closedwon` style columns are skipped as
+  restating the outcome.
+- An import's bounce or unsubscribe is taken from any column that shows it: a status of
+  Unsubscribed, Bounced or Do Not Contact stops the address even when its own column is empty, and
+  a stop cell holding anything but empty, no, false or 0 (such as `Y` or a date and time) stops it.
+- A stop from an import or an export and the address an email goes to are compared in one form:
+  lowercase, the +tag dropped, trailing dots and a leading `www.` taken off the domain, and the
+  domain in ASCII. A stop stored as `ben+x@www.northwind.example` now stops `ben@northwind.example`.
+  The sender reads those stops once a cycle, and again only after a new one is logged.
+- Reply text is never stored under other column names either: any column whose name says reply
+  with text, body, message or content (camelCase split, such as lemlist's `replyText`), or last
+  reply.
+- Plan proposals learn only from the CRM's and Hunter's own deals, as drafts do: the find options'
+  wins and patterns, a plan's basis, check ideas and the brief written into Sellbird leave imported
+  outbound and inbound deals out.
+- An export leaves out a lead whose drafts go to an address that is no longer the person's, as
+  send check 2 holds such an email.
+- The do-not-contact file an export writes is proper CSV, so a value holding a comma or a quote
+  stays one value. An import's email cell holding several addresses, separated by commas or
+  semicolons, puts each of them on do-not-contact when the row shows a stop.
+- A reply in imported results is matched in the same canonical form, as are the addresses named in
+  `include`, so a reply under `ana+spring@www.example.com` leaves out `ana@example.com` from approvals
+  and exports.
+- An inbound lead keeps the name of a contact Hunter already holds, as an outbound import does.
+- Estimated chances name each deal's source as patterns do (`instantly (sequences)`, `inbound`,
+  `inbound (CRM)`), and never use an imported send's first date as a feature.
+- `hunter_find_patterns` and `hunter_win_loss` tell the agent how to name a source in `source`, with
+  the example `instantly (sequences)`.
+- The tool reference documents `do_not_contact_quoted` in what `export_campaign` returns.
+- A Slack message's text keeps no Slack user id or email address: a mention becomes the author's
+  speaker label in the thread or "@someone", an address becomes its domain, and a channel reference
+  becomes `#name`.
+- A CRM contact with a personal address whose company is the owner's own is on the owner's team in
+  Slack: "person N", and never linked to the thread.
+- Linking a Slack thread again drops contact links that no longer hold, and an unlinked thread's
+  facts stay where reading puts them (a contact, else the thread).
+- A forget preview for one Slack channel is refused if the channel went back on the list after it.
+- The retry that clears a forgotten source from the file runs only when no reader is in the way.
+- A hand-made deal CSV with a Description column, such as Title, Status, Description and Amount, is
+  read as deals, not feedback.
+- A transcript folder no longer follows a symbolic link to a file outside it; the file is listed
+  under `not_imported`.
+- Events are indexed by type.
+- The pattern finder no longer compares fields a CRM works out from the stage, such as a
+  probability, a forecast category or a weighted amount: they restate whether the deal was won.
+- The pattern finder no longer compares a lifecycle field, such as a company's lifecycle stage,
+  which a CRM moves to customer when a deal is won.
 - Outreach reads each follow-up's Gmail thread before sending it, and holds the follow-up if
   anyone but the owner wrote there, so a reply that was archived or is over a week old still
   stops it. A thread that cannot be read holds the follow-up.

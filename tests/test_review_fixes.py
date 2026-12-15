@@ -171,6 +171,33 @@ def test_real_data_is_refused_while_the_demo_is_loaded(demo, tmp_path):
     assert "invented" in query.status(demo)["next"]
 
 
+def test_a_source_named_sample_does_not_lock_the_workspace_into_the_demo(con, tmp_path):
+    """Audit I7: before the fix, one record with source sample refused every later import."""
+    ingest.import_rows(con, "deal", [{"_id": "1", "name": "Real", "stage": "Closed Won"}], "sample")
+    assert not ingest.is_demo(con) and query.status(con)["demo"] is False
+    ingest.import_path(con, write_csv(tmp_path / "deals.csv", DEALS))
+    assert ingest.import_records(con, "deal", [{"id": "2", "name": "Also real"}], "hubspot")["new_or_changed"] == 1
+    from hunter import checks, report
+
+    assert not checks.showing_sample(con) and report.build(con)["synthetic"] is False
+
+
+@pytest.mark.parametrize("source", ["sample", "Sample", "sellbird", "slack", "inbound", "", "  ", "crm:eu", "a/b"])
+def test_a_connector_cannot_use_a_reserved_or_unclear_source_name(con, source):
+    with pytest.raises(ValueError, match="source"):
+        ingest.import_records(con, "deal", [{"id": "1", "name": "Real"}], source)
+    assert not con.execute("SELECT 1 FROM source_record").fetchone()
+
+
+def test_the_demo_is_marked_by_its_loader_only(demo):
+    assert ingest.is_demo(demo) and query.status(demo)["demo"] is True
+
+
+def test_a_demo_loaded_before_the_marker_existed_is_still_the_demo(demo):
+    demo.execute("DELETE FROM setting WHERE key=?", (ingest.DEMO_KEY,))
+    assert ingest.is_demo(demo)
+
+
 def test_the_demo_will_not_start_inside_a_named_workspace(con, monkeypatch):
     monkeypatch.setenv("HUNTER_WORKSPACE", "acme")
     with pytest.raises(ValueError, match="HUNTER_WORKSPACE"):

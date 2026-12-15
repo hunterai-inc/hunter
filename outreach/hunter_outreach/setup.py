@@ -108,7 +108,7 @@ async def check_domain(con) -> dict:
         results=[{"name": r["name"], "status": r["status"]} for r in results])
     con.commit()
     return {"domain": domain, "ready": ready, "checks": results,
-            "next": ("The domain can send. Choose a target next." if ready else
+            "next": ("The domain can send. Make a plan next." if ready else
                      "Fix the records marked fail or info (each says how), then check again. Nothing sends until then.")}
 
 

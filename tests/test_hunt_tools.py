@@ -22,7 +22,7 @@ def test_the_hunt_runs_from_chat(con, lead):
     assert recorded["fit"] == "fits"
     listed = mcp_server.hunter_leads()
     assert listed["counts"]["fits"]["value"] == 1 and listed["leads"][0]["name"] == "Lakeview Dental"
-    assert listed["checking"] == {"state": "running", "reason": ""} and listed["suggestions"] == []
+    assert "checking" not in listed and listed["suggestions"] == []
     history = [h["action"] for h in mcp_server.hunter_lead(lead)["history"] if "action" in h]
     assert history == []  # checking is not an owner's action; release and cancel are
     mcp_server.hunter_run_action(mcp_server.hunter_preview_action("release_lead", lead)["preview_id"])
@@ -43,7 +43,7 @@ def test_winning_patterns_about_what_buyers_said_are_offered_as_check_ideas(con,
         {"dimension": "industry", "value": "dental", "won": 9, "n": 12, "win_rate": 0.75,
          "rest_win_rate": 0.3, "label": "preliminary", "direction": "wins more"},
     ]}
-    monkeypatch.setattr(analyze, "patterns", lambda con, goal="won": found)
+    monkeypatch.setattr(analyze, "patterns", lambda con, goal="won", **kwargs: found)
     assert [c["value"] for c in checks.pattern_candidates(con)] == ["same day quotes"]
 
 

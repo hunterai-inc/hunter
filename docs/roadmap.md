@@ -21,19 +21,25 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 - A demo on an invented company, and a benchmark with planted patterns.
 - A Claude Code plugin with six skills, and a Claude Desktop extension file built from the
   same code.
-- 119 tests, run on Python 3.11 and 3.12.
+- A test suite for each package, run on Python 3.11 and 3.12 on Linux and macOS.
 
 ## Built, not yet tried by anyone
 
+- **Slack, product docs and customer feedback as sources.** Tested on an invented Slack export, invented feedback files and invented docs; not yet run on a real workspace.
+- **Estimated chances** for open deals and for people emailed from Hunter, each with its interval,
+  tier and label, checked by replaying your history (`hunter_predict`, `hunter_backtest`). Tested
+  on invented data; the benchmark is described in [benchmark.md](benchmark.md#prediction).
 - Outreach and the hunt: checks with quoted answers for every company outreach finds, a fit
   ranking, a send check that holds poor fits, actions with a decision log, reply rates per
   check, and the sender. Tested against invented websites, a stand-in for Gmail and a stand-in
   for Claude; the check benchmark is in [benchmark.md](benchmark.md).
+- **Outreach O2:** a GTM plan that adapts to your results, and Wikidata as a free company source. Tested with stand-ins for the owner's site, Wikidata, Gmail and Claude; not yet run on a real pilot.
+- **Working with other outbound tools, as CSV import and export.** Past results from Instantly, Smartlead, lemlist, Apollo, HubSpot sequences or a generic layout, inbound leads, and an approved plan exported for Instantly, Smartlead, lemlist or a generic layout. Tested on invented files in each layout; no real export from any tool has been read and no file has been uploaded to one yet, and every vendor column name is unconfirmed.
 - **No company has used Hunter.** Everything above has been run on invented data and test
   fixtures only.
-- **No release is published.** The Claude Desktop extension file is built and its server
-  starts from the unpacked file. It has not yet been installed in Claude Desktop by a real
-  user.
+- **No release is published.** The Claude Desktop extension file can be built from a
+  checkout, and its server starts from the unpacked file. It has not yet been installed in
+  Claude Desktop by anyone.
 - **Windows.** The test suite has never been run on Windows, and the test workflow covers
   Linux and macOS only. The extension's manifest lists Windows, and the code has Windows
   paths for finding Sellbird, but none of it has been tried there.
@@ -49,16 +55,15 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 ## Not built
 
 - The dashboard for the hunt (plan 2).
-- Outreach O2: learning that changes the next batch from the reply records, so the GTM plan
-  adapts to your results.
 - Outreach O3: drafted answers to replies, and booking meetings.
 - Outreach O4: Outlook, SMTP and other mailboxes.
 - Starting the sender at login on Windows and Linux.
 - Live read-only connections to a CRM, Gmail, a calendar or Stripe.
 - A next-step suggestion for each open deal.
-- Predictions checked against your own history.
-- Slack, product docs and customer feedback as sources.
-- Working with outbound tools other than Sellbird.
+- When a deal closes, money-weighted or quarterly forecasts, and meetings as an estimated outcome.
+- Saying which field made one deal's estimate high or low.
+- Reading other outbound tools' results through their APIs. Their CSV exports are imported today.
+- Exporting for Apollo and HubSpot sequences in their own upload layouts. The generic layout covers them.
 - Writing anything back to a CRM.
 - Shared team workspaces.
 - Matching one deal across two sources. A deal that is in both your CRM and Sellbird is

@@ -9,10 +9,10 @@ import json
 from collections import Counter, defaultdict
 from datetime import datetime
 
-from hunter import analyze, checks
+from hunter import analyze, checks, platforms
 from hunter.store import log
 
-from . import login, sb, settings, setup, target
+from . import allocate, login, plan, sb, settings, setup, target
 
 
 def _count(con, type_: str) -> int:
@@ -32,16 +32,22 @@ def _next(con, s, ready: dict, counts: Counter) -> str:
     steps = [
         (ready["settings"], "Set up outreach: ask for the sender's name, Gmail address, postal address, daily limit, "
                             "sending hours and time zone, then preview save_outreach_settings."),
-        (ready["gmail"], "Connect Gmail: walk the owner through making a Desktop app sign-in client in Google Cloud, "
-                         "then outreach_connect_gmail with the downloaded file."),
+        (ready["gmail"], "Connect Gmail: walk the owner through making a Desktop app sign-in client in Google Cloud "
+                         "(docs/setup-outreach.md step 2). Consent screen: Internal for a Workspace address; for "
+                         "@gmail.com, External and Publish app, or Testing with a weekly sign-in, because in Testing "
+                         "Google ends the sign-in after 7 days. Then outreach_connect_gmail with the downloaded file."),
         (ready["domain"], "Check the sending domain with outreach_check_domain."),
-        (ready["target"], "Propose a target from the wins (outreach_find_options), then preview save_target."),
         (ready["checks"], "Propose 3 to 8 fit checks and save them with hunter_preview_action save_checks."),
+        (ready["target"], "Make a plan: with no wins yet, read the owner's site and description "
+                          "(outreach_read_own_site), then outreach_find_options and preview save_plan. A single "
+                          "target (save_target) still works."),
         (bool(checks.leads(con)), "Find companies: preview find_companies, or import the owner's list."),
         (counts["pending_review"] + counts["approved"] + counts["sent"] > 0,
          "Check fit with outreach_next_company, find people, then draft with outreach_save_drafts."),
         (counts["approved"] + counts["sent"] > 0, "Show the batch with outreach_preview approve_emails."),
-        (ready["sender_started"], "Start the sender: preview start_sender."),
+        (ready["sender_started"], "Start the sender again: its login item points at an older copy of Hunter, so it "
+                                  "is not running. Preview start_sender." if ready.get("sender_stale")
+                                  else "Start the sender: preview start_sender."),
     ]
     return next((text for done, text in steps if not done), "Outreach is running. Read new replies with outreach_replies.")
 
@@ -55,8 +61,9 @@ async def status(con) -> dict:
     held = Counter(decisions[f"outbox:{i['id']}"]["details"]["reason"] for i in items
                    if i["status"] == "approved" and decisions.get(f"outbox:{i['id']}", {}).get("action") == "hold_email")
     ready = {"settings": bool(s), "gmail": setup.connected(s), "domain": bool(s) and setup.domain_ready(con, s)[0],
-             "target": target.current(con) is not None, "checks": checks.active_set(con) is not None,
-             "sender_started": login.installed()}
+             "target": target.current(con) is not None or plan.current(con) is not None,
+             "checks": checks.active_set(con) is not None,
+             "sender_started": (sender_state := login.state()) == "current", "sender_stale": sender_state == "stale"}
     return {
         "setup": ready, "paused": await st.get_setting("sending_paused") or None,
         "emails": {"drafted": counts["pending_review"], "approved_waiting": counts["approved"], "sent": counts["sent"],
@@ -64,7 +71,10 @@ async def status(con) -> dict:
         "held": [{"reason": reason, "emails": n} for reason, n in held.most_common()],
         "people": {"replied": _count(con, "outreach_reply"), "opted_out": _count(con, "outreach_opt_out"),
                    "bounced": _count(con, "outreach_bounce")},
-        "checklist": None if s else {"items": list(setup.CHECKLIST), "note": setup.NOT_ADVICE},
+        "unsubscribes_unmatched": [json.loads(r["payload"]) for r in con.execute(
+            "SELECT payload FROM event WHERE type='outreach_unsubscribe_unmatched' ORDER BY id DESC LIMIT 20")],
+        # shown until Gmail is connected, so it is still there when Claude reads the status after saving settings
+        "checklist": None if ready["gmail"] else {"items": list(setup.CHECKLIST), "note": setup.NOT_ADVICE},
         "next": _next(con, s, ready, counts),
     }
 
@@ -105,10 +115,17 @@ def _by(groups: dict[str, list[bool]]) -> list[dict]:
     return tests
 
 
+def _outcomes(con) -> tuple[set[str], set[str], set[str]]:
+    """(replied, opted out, interested) people. A person who opted out is counted as neither replied nor interested,
+    as in plan.counts."""
+    opted = _people(con, "outreach_opt_out")
+    return (_people(con, "outreach_reply") - opted, opted,
+            _people(con, "reply_sorted", sort="interested") - opted)
+
+
 def measures(con) -> dict:
     firsts = _firsts(con)
-    replied = _people(con, "outreach_reply") | _people(con, "outreach_opt_out")
-    positive = _people(con, "reply_sorted", sort="interested")
+    replied, opted, interested = _outcomes(con)
     sources = {r["id"]: r["source"] or "unknown" for r in
                sb.rows("SELECT p.id, c.source FROM prospects p LEFT JOIN companies c ON c.id=p.company_id")}
     by_angle, by_source = defaultdict(list), defaultdict(list)
@@ -116,8 +133,79 @@ def measures(con) -> dict:
         by_angle[f.get("angle") or "unknown"].append(f["prospect"] in replied)
         by_source[sources.get(f["prospect"], "unknown")].append(f["prospect"] in replied)
     return {"contacted": len(firsts), "replied": sum(f["prospect"] in replied for f in firsts),
-            "positive": sum(f["prospect"] in positive for f in firsts),
-            "by_angle": _by(by_angle), "by_source": _by(by_source), "by_check": checks.results(con)["checks"]}
+            "opted_out": sum(f["prospect"] in opted for f in firsts),
+            "interested": sum(f["prospect"] in interested for f in firsts),
+            "by_angle": _by(by_angle), "by_source": _by(by_source), "by_check": checks.results(con)["checks"],
+            "plans": plans(con), "sent_by_another_tool": other_tools(con)}
+
+
+OTHER_TOOLS = ("Sent by another tool, from the results you imported, not by Hunter. These counts are never added to "
+               "Hunter's own above, nor to a plan arm's counts or its split.")
+
+
+def other_tools(con) -> dict:
+    """Imported history, kept apart from Hunter's own sends: by tool, and by plan arm for the people Hunter exported."""
+    by_tool, by_arm = {}, {}
+    for h in platforms.history(con):
+        if not h["sent"]:
+            continue
+        rows = [by_tool.setdefault(platforms.TOOL_NAMES[h["source"]], Counter())]
+        if h["via_export"]:
+            x = h["via_export"]
+            rows.append(by_arm.setdefault((x["tool"], x["plan"], x["version"], x["arm"]), Counter()))
+        for counted in rows:
+            counted.update(sent=1, replied=h["replied"], interested=h["interested"], meetings=h["meeting"],
+                           bounced=h["bounced"], opted_out=h["unsubscribed"])
+    keys = ("sent", "replied", "interested", "meetings", "bounced", "opted_out")
+    return {"by_tool": {tool: {k: c[k] for k in keys} for tool, c in sorted(by_tool.items())},
+            "exported_plans": [{"tool": platforms.TOOL_NAMES.get(t, t), "plan_version": f"{p}.{v}", "arm": arm,
+                                **{k: c[k] for k in keys}} for (t, p, v, arm), c in sorted(by_arm.items())],
+            "note": OTHER_TOOLS}
+
+
+def plans(con) -> dict:
+    """Plan versions and arms tried, and each arm of the latest version with its counts and label."""
+    versions = plan.approved_versions(con)
+    tried = {a["id"] for v in versions for a in v["arms"]}
+    if not versions:
+        return {"versions": 0, "arms": 0, "by_arm": [], "caveat": plan.CAVEAT}
+    latest = plan.current(con) or versions[-1]
+    got = plan.counts(con, latest)
+    marks = plan.labels(got)
+    return {"versions": len(versions), "arms": len(tried), "plan_version": f"{latest['plan']}.{latest['version']}",
+            "by_arm": [{"arm": a["id"], "name": plan.arm_name(latest, a), "status": a["status"], **got[a["id"]],
+                        "label": marks[a["id"]]} for a in plan.arms(con, latest)],
+            "caveat": plan.CAVEAT}
+
+
+def _plan_counts(con) -> dict:
+    """For the trial, counts only: plan versions, arms, allocations re-run from their seeds, quotes checked again."""
+    versions = plan.approved_versions(con)
+    logged = [json.loads(r[0]) for r in con.execute("SELECT payload FROM event WHERE type='gtm_allocation' ORDER BY id")]
+    matched = sum(allocate.allocate([(a["arm"], a["alpha"], a["beta"]) for a in x["arms"]], x["seed"], x["batch_size"],
+                                    x["floor"]) == {k: x[k] for k in ("chance", "shares", "slots")} for x in logged)
+    checked = found = 0
+    for v in versions:
+        for angle in v["angles"]:
+            for part in ("pain", "proof"):
+                checked += 1
+                found += plan._part(con, "", angle[part], []) is not None
+    return {"plan_versions": len(versions), "arms": len({a["id"] for v in versions for a in v["arms"]}),
+            "allocations": len(logged), "allocations_matched_on_rerun": matched,
+            "plan_quotes": checked, "plan_quotes_found_word_for_word": found}
+
+
+def _wikidata_counts(con) -> dict:
+    current = checks.active_set(con)
+    found = readable = fitting = 0
+    for row in sb.rows("SELECT id FROM companies WHERE source='wikidata'"):
+        found += 1
+        account = checks.account_for_company(con, row["id"])
+        if account and checks.pages(con, account):  # a page record counts even after its text expired
+            readable += 1
+            fitting += bool(current) and checks.fit(current, checks.answers(con, account, current)) == "fits"
+    return {"wikidata_companies_found": found, "wikidata_companies_readable": readable,
+            "wikidata_companies_fitting": fitting}
 
 
 def _ts(text: str) -> datetime:
@@ -133,8 +221,7 @@ def trial(con) -> dict:
     firsts = _firsts(con)
     people = {f["prospect"] for f in firsts}
     companies = {f["account"] for f in firsts if f.get("account") is not None}
-    replied = (_people(con, "outreach_reply") | _people(con, "outreach_opt_out")) & people
-    positive = _people(con, "reply_sorted", sort="interested") & people
+    replied, opted, interested = (group & people for group in _outcomes(con))
     marks = {}
     for row in con.execute("SELECT payload FROM event WHERE type='outreach_fit_marked' ORDER BY id"):
         payload = json.loads(row["payload"])
@@ -160,8 +247,9 @@ def trial(con) -> dict:
         "companies_contacted": len(companies), "marked_real_fit": real, "marked_not_fit": len(marked) - real,
         "fit_share": _rate(real, len(marked)),
         "people_emailed": len(people), "replied": len(replied), "reply_rate": _rate(len(replied), len(people)),
-        "positive_replies": len(positive), "positive_rate": _rate(len(positive), len(people)),
-        "minutes_per_batch": batches, "minutes_per_reply": handled,
+        "opted_out": len(opted), "opt_out_rate": _rate(len(opted), len(people)),
+        "interested": len(interested), "interested_rate": _rate(len(interested), len(people)),
+        "minutes_per_batch": batches, "minutes_per_reply": handled, **_plan_counts(con), **_wikidata_counts(con),
     }
 
 

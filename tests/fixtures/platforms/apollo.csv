@@ -1,0 +1,10 @@
+Email,First Name,Last Name,Company,Website,Sequence,Current Step,Template,Last Contacted,Replied,Sequence Status,Email Bounced,Unsubscribed,Meeting Booked,Email Open,Email Click,Lead Owner,Employees
+ana@arch.example,Ana,Arch,Arch Dental,arch.example,Spring clinics,3,Intro A,2026-06-10,false,Finished,false,false,false,true,false,Sam,12
+ben@beam.example,Ben,Beam,Beam Clinic,beam.example,Spring clinics,1,Intro A,2026-06-02,true,Interested,false,false,false,true,true,Sam,40
+cy@cliff.example,Cy,Cliff,Cliff Health,cliff.example,Spring clinics,2,Intro B,2026-06-05,true,Meeting Booked,false,false,true,true,false,Sam,80
+di@dune.example,Di,Dune,Dune Physio,dune.example,Spring clinics,1,Intro A,2026-06-02,false,Bounced,true,false,false,false,false,Sam,9
+ed@edge.example,Ed,Edge,Edge Vets,edge.example,Spring clinics,2,Intro A,2026-06-05,false,Opted Out,false,true,false,true,false,Sam,15
+fe@ford.example,Fe,Ford,Ford Dental,ford.example,Spring clinics,1,Intro B,2026-06-02,false,Auto Reply,false,false,false,false,false,Sam,22
+go@icloud.com,Go,Gray,Gray Care,,Spring clinics,1,Intro A,2026-06-02,false,Active,false,false,false,false,false,Sam,5
+,Hu,Hill,Hill Labs,hill.example,Spring clinics,1,Intro A,2026-06-02,false,Active,false,false,false,false,false,Sam,7
+ix@inlet.example,Ix,Inlet,Inlet Clinic,inlet.example,Spring clinics,1,Intro A,2026-06-02,false,Snoozed,false,false,false,false,false,Sam,30

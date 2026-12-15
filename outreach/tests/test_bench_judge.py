@@ -1,6 +1,11 @@
+import sys
+from pathlib import Path
+
 from conftest import CHECKS
 
-from hunter_outreach import judge
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench" / "checks"))
+
+import judge  # noqa: E402  (the benchmark's own prompt, not part of the shipped package)
 
 
 def test_the_prompt_marks_page_text_as_untrusted_and_lists_every_check():

@@ -1,5 +1,5 @@
 hunter-outreach
-Copyright 2026 The Hunter authors
+Copyright 2026 Hunter AI
 
 This package is licensed under the GNU Affero General Public License, version 3 only
 (AGPL-3.0-only). The full text is in LICENSE.
@@ -11,3 +11,7 @@ not copied into this repository and is not modified.
 
 The rest of Hunter, the hunter-ai package in the parent folder, is licensed under
 Apache-2.0. A bundle that contains both packages is distributed under AGPL-3.0 as a whole.
+
+Company search uses OpenStreetMap data, © OpenStreetMap contributors, available under the
+Open Database License (ODbL) 1.0: https://www.openstreetmap.org/copyright. It also uses
+Wikidata, whose structured data is available under CC0 1.0.

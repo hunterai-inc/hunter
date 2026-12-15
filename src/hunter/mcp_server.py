@@ -13,7 +13,7 @@ from contextlib import closing
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from . import __version__, actions, analyze, checks, ingest, query, report, sample, sellbird, store
+from . import __version__, actions, analyze, checks, ingest, predict, query, report, sample, sellbird, store
 from . import facts as fact_store
 
 server = MCPServer(
@@ -30,6 +30,8 @@ server = MCPServer(
         " For the hunt (checking the companies Sellbird finds), start with hunter_leads. Before hunter_run_action, "
         "show the person the preview's will_happen sentence and get a clear yes. Saving new checks pauses cold email "
         "until every company is checked again; say so before saving."
+        " Give an estimated chance with its interval, tier and label in the same sentence; never say a deal will close "
+        "or a person will reply."
     ),
 )
 
@@ -70,14 +72,24 @@ def hunter_ontology() -> dict:
 
 
 @tool
-def hunter_import(path: str, kind: str = "") -> dict:
-    """Import a CSV export, or a folder of CSV exports and conversation files (.md, .txt).
+def hunter_import(path: str, kind: str = "", product: str = "", columns: dict | None = None, layout: str = "",
+                  outcomes: dict | None = None) -> dict:
+    """Import a CSV export; a folder of CSV exports and conversation files (.md, .txt); a Slack export (its .zip or
+    folder, after set_slack_channels); the company's own product docs; another outbound tool's results; or inbound leads.
 
-    Safe to repeat: unchanged rows are skipped. Set kind to deal, account or contact only when a
-    single CSV cannot be recognised on its own.
+    Safe to repeat: unchanged rows are skipped. Set kind to deal, account, contact or feedback only when a single
+    CSV cannot be recognised on its own, or to product_doc for .md, .txt and .html docs, with product naming what
+    they are about. columns maps Hunter's names to one CSV's headers when they cannot be told, for example
+    {"score": "How likely are you to recommend us?", "text": "Why?"}.
+
+    kind outbound reads an export of past campaigns from another tool (Instantly, Smartlead, lemlist, Apollo or HubSpot
+    sequences are recognised by their columns; layout names the tool when two match, or generic). kind inbound reads
+    form fills, demo requests and signups; outcomes maps values Hunter could not read onto booked a meeting, nothing
+    decided, no meeting, won or lost, for example {"pending review": "nothing decided"}. The result names the layout
+    used and every column it did not read. Opens are never read.
     """
     with closing(store.connect()) as con:
-        return ingest.import_path(con, path, kind or None)
+        return ingest.import_path(con, path, kind or None, product or None, columns or None, layout or None, outcomes or None)
 
 
 @tool
@@ -95,41 +107,79 @@ def hunter_get(object_id: int) -> dict:
 
 
 @tool
-def hunter_win_loss(dimension: str = "", goal: str = "won") -> dict:
+def hunter_win_loss(dimension: str = "", goal: str = "won", source: str = "") -> dict:
     """Counts for a goal, overall or grouped by one dimension such as industry or objection.
 
     goal is won (default), meeting or replied. In the result, 'won' counts the deals where the goal happened
     and 'lost' those where it did not; 'positive' and 'negative' give the words to use. Call it with no
-    dimension first to see which dimensions exist.
+    dimension first to see which dimensions exist. counted_by_source says how many compared deals came from each
+    source (a CRM such as hubspot, sellbird for Hunter's own outreach, another tool's sequences such as
+    "instantly (sequences)", inbound leads as "inbound", or a CRM imported as inbound as "inbound (CRM)"): say it
+    every time. source counts one source only, named as counted_by_source names it.
     """
     with closing(store.connect()) as con:
-        return analyze.win_loss(con, dimension or None, goal=goal)
+        return analyze.win_loss(con, dimension or None, goal=goal, source=source or None)
 
 
 @tool
-def hunter_find_patterns(min_deals: int = 5, goal: str = "won") -> dict:
+def hunter_find_patterns(min_deals: int = 5, goal: str = "won", source: str = "") -> dict:
     """Everything that separates deals where a goal happened from deals where it did not.
 
     goal is won (default: who buys), meeting (who books a meeting) or replied (who writes back; needs
-    outreach results such as Sellbird's). Each pattern has counts, denominators and a label.
+    outreach results, such as Sellbird's or another tool's imported export). Each pattern has counts, denominators
+    and a label. min_deals can be raised above 5, never lowered. counted_by_source says how many compared deals came
+    from each source, such as hubspot, sellbird, "instantly (sequences)", "inbound" or "inbound (CRM)": say it every
+    time. source counts one source only, named as counted_by_source names it, for example "instantly (sequences)".
     """
     with closing(store.connect()) as con:
-        return analyze.patterns(con, min_deals, goal)
+        return analyze.patterns(con, min_deals, goal, source or None)
 
 
 @tool
-def hunter_next_conversation() -> dict:
-    """The next unread conversation: its text, what it is about, the fact types, and the vocabulary already in use."""
+def hunter_predict(kind: str = "deal", ids: list[str] | None = None, as_of: str = "", limit: int = 50, offset: int = 0) -> dict:
+    """The estimated chance for each open deal (of being won) or outreach prospect (of replying interested).
+
+    kind is deal or prospect. ids are deal ids as hunter_get shows them, or prospect ids; empty means every
+    open one. as_of is a past date, YYYY-MM-DD, to see what Hunter would have estimated then; empty means
+    today. Each estimate carries its interval, tier (T0 base rate, T1 segment rate, T2 model), label and the
+    counts behind it, highest first. An estimate is not a forecast, and a field is not a cause.
+    The first call for a given set of data stores its backtest as an event.
+    """
     with closing(store.connect()) as con:
-        return fact_store.next_conversation(con)
+        return predict.predict(con, kind, ids, as_of, limit, offset)
+
+
+@tool
+def hunter_backtest(kind: str = "deal", as_of: str = "") -> dict:
+    """How good the estimates have been: the history replayed month by month, scored against what happened.
+
+    Returns each tier's Brier score, log loss and Brier skill against the overall rate, each with a 90%
+    interval and a verdict, the per-month counts, and the calibration table or why it is absent.
+    The first call for a given set of data stores its backtest as an event.
+    """
+    with closing(store.connect()) as con:
+        return predict.backtest(con, kind, as_of)
+
+
+@tool
+def hunter_next_conversation(kind: str = "") -> dict:
+    """The next unread conversation: its text, what it is about, the fact types, and the vocabulary already in use.
+
+    kind (conversation, slack_thread or feedback) reads that kind only, to read one kind first. Product docs are
+    never handed out.
+    """
+    with closing(store.connect()) as con:
+        return fact_store.next_conversation(con, kind or None)
 
 
 @tool
 def hunter_record_facts(interaction_id: int, facts: list[dict]) -> dict:
     """Record what a conversation said. Each fact is {"type", "value", "quote"}.
 
-    The quote must be copied word for word from the conversation, or the fact is refused. Reuse a value
-    from the vocabulary when one fits. Send an empty list when the conversation holds nothing to record.
+    The quote must be copied word for word from the conversation, or the fact is refused. In a Slack thread it
+    must sit inside one message, and every type but strategy must quote a buyer's message. A buyer_role fact may
+    add "contact" (an email address) to set that contact's role. Reuse a value from the vocabulary when one fits.
+    Send an empty list when the conversation holds nothing to record.
     """
     with closing(store.connect()) as con:
         return fact_store.record(con, interaction_id, facts)
@@ -156,9 +206,12 @@ def hunter_sql(query: str, limit: int = 200) -> dict:
 
 @tool
 def hunter_add_records(kind: str, records: list[dict], source: str) -> dict:
-    """Add records you pulled from a connector the person has plugged in, such as a CRM.
+    """Add records you pulled from a connector the person has plugged in, such as a CRM, Slack or a help desk.
 
-    kind is deal, account or contact. source names where they came from, such as hubspot. Send at most 200
+    kind is deal, account or contact; slack_message (channel, channel_id, ts, thread_ts, text, author_email,
+    channel_type; approved channels only, never direct messages); product_doc (id, title, text, product, date);
+    or feedback (each with its own id). Transcripts are not taken as records: import them as files. source names
+    where they came from, such as hubspot: a plain name, never sample, sellbird, slack or inbound. Send at most 200
     records per call, with the source's own field names and each record's own id. The result gives the running
     total Hunter holds for that source: compare it with the source's own count before going on.
     """
@@ -215,15 +268,14 @@ def hunter_leads(fit: str = "", limit: int = 50, offset: int = 0) -> dict:
     """The companies Sellbird found, ranked by how well they fit the checks, and how each check has done.
 
     fit filters to one group: fits, unclear, does not fit or not checked. Also returns suggested
-    changes to the checks, ideas for new checks from winning patterns, and whether background
-    checking is running or paused.
+    changes to the checks and ideas for new checks from winning patterns.
     """
     with closing(store.connect()) as con:
         checks.suggest_changes(con)
         ranked = checks.rank(con, fit, limit, offset)
         ranked["counts"] = {f: query.counted("leads", n, fit=f) for f, n in ranked["counts"].items()}
         return {**ranked, "results": checks.results(con), "suggestions": checks.suggestions(con),
-                "pattern_candidates": checks.pattern_candidates(con), "checking": checks.checking_status(con)}
+                "pattern_candidates": checks.pattern_candidates(con)}
 
 
 @tool
@@ -258,7 +310,9 @@ def hunter_preview_action(action: str, target_id: int = 0, inputs: dict | None =
     slug of 2 to 40 lower-case letters, digits or _, a question of 10 to 150 characters ending with ?, a role
     must or nice, and a source offer or pattern; a pattern check also carries pattern, copied whole from the
     candidate; a set has 3 to 8 checks and at least one must), release_lead, cancel_lead, recheck_lead (target_id: the company), accept_check_change and
-    decline_check_change (target_id: the suggestion). Show will_happen to the person before running it."""
+    decline_check_change (target_id: the suggestion), set_slack_channels (inputs: channels, each a name with an
+    optional account, deal and since; team_domains, the owner's own email domains) and forget_source (inputs:
+    channel, or source and kind: slack_thread, feedback, product_doc, outbound or inbound). Show will_happen to the person before running it."""
     with closing(store.connect()) as con:
         return actions.preview(con, action, target_id, inputs)
 

@@ -1,0 +1,9 @@
+[
+ {"type": "message", "subtype": "channel_join", "user": "U04", "text": "<@U04> has joined the channel", "ts": "1767599940.000100"},
+ {"type": "message", "user": "U01", "text": "We need this live before our Q3 peak, honestly.", "ts": "1767600000.000100", "thread_ts": "1767600000.000100", "reply_count": 3},
+ {"type": "message", "user": "U02", "text": "Understood. I'll send the rollout plan today.", "ts": "1767600060.000100", "thread_ts": "1767600000.000100"},
+ {"type": "message", "user": "U04", "text": "Our ops lead wants to see the driver app first.", "ts": "1767600120.000100", "thread_ts": "1767600000.000100"},
+ {"type": "message", "subtype": "bot_message", "bot_id": "B01", "text": "BOT-SENTINEL-1d2e reminder", "ts": "1767600180.000100"},
+ {"type": "message", "user": "U02", "text": "", "ts": "1767600240.000100", "files": [{"name": "FILE-SENTINEL-8b8b.pdf"}]},
+ {"type": "message", "user": "U04", "text": "Lunch is on us when you visit the depot.", "ts": "1767600300.000100"}
+]

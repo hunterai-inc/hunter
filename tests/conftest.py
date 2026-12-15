@@ -1,8 +1,32 @@
 import csv
+from pathlib import Path
 
 import pytest
 
 from hunter import store
+
+REAL_HUNTER_HOME = Path.home() / ".hunter"  # read once, before any test can change HOME
+
+
+def _inside_real_home(path: Path) -> bool:
+    path = Path(path).expanduser()
+    return path == REAL_HUNTER_HOME or REAL_HUNTER_HOME in path.parents
+
+
+@pytest.fixture(autouse=True)
+def private_hunter_home(tmp_path_factory, monkeypatch):
+    """Every test gets its own HUNTER_HOME, and a test that resolves the owner's real ~/.hunter fails at once."""
+    monkeypatch.setenv("HUNTER_HOME", str(tmp_path_factory.mktemp("hunter-home")))
+    monkeypatch.delenv("HUNTER_WORKSPACE", raising=False)
+    real = store.home
+
+    def guarded() -> Path:
+        path = real()
+        if _inside_real_home(path):
+            pytest.fail(f"A test resolved the real ~/.hunter ({path}). Use the con fixture or set HUNTER_HOME.")
+        return path
+
+    monkeypatch.setattr(store, "home", guarded)
 
 
 @pytest.fixture
@@ -75,3 +99,23 @@ def save_page(con, account_id, url, text):
 
     page_id, _ = ingest.put_source(con, "web", "web_page", url, {"account_id": account_id, "url": url}, text)
     return page_id
+
+
+
+
+CRM_ACCOUNTS = [{"_id": "a1", "name": "Northwind", "domain": "northwind.example"},
+                {"_id": "a2", "name": "Blue Harbor", "domain": "blueharbor.example"},
+                {"_id": "a3", "name": "Lanternfly", "domain": "lanternfly.example"}]
+
+
+@pytest.fixture
+def crm(con):
+    """The owner's CRM, as Slack and feedback find it: three accounts (Lanternfly is the owner's own company),
+    one won deal and one known contact."""
+    from hunter import ingest
+
+    ingest.import_rows(con, "account", CRM_ACCOUNTS, "hubspot")
+    ingest.import_rows(con, "deal", [{"_id": "d1", "name": "Northwind rollout", "stage": "Closed Won",
+                                      "account_domain": "northwind.example"}], "hubspot")
+    ingest.import_rows(con, "contact", [{"email": "dana@northwind.example", "first_name": "Dana", "last_name": "Reyes"}], "hubspot")
+    return con

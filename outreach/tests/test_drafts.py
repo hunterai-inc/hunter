@@ -95,6 +95,33 @@ async def test_a_company_without_a_sendable_person_cannot_be_drafted(con):
         drafts.context(con, account)
 
 
+async def test_a_company_never_searched_is_told_to_find_a_person_first(con):
+    save_settings(con)
+    _, account = await add_company(con)
+    fit_company(con, account)
+    with pytest.raises(ValueError, match="Use outreach_find_person first"):
+        drafts.context(con, account)
+
+
+async def test_after_a_find_the_refusal_repeats_its_reason_and_says_what_would_unblock_it(con, memory_keyring):
+    save_settings(con, smtp_check=False)
+    company, account = await add_company(con)
+    fit_company(con, account)
+    await add_person(con, company, account, status="guess")
+    with pytest.raises(ValueError) as error:
+        drafts.context(con, account)
+    said = str(error.value)
+    assert "outreach_find_person first" not in said
+    assert "could not be confirmed (graded guess)" in said
+    assert "outreach_save_key" in said and "smtp_check" in said and "outreach_next_company" in said
+    memory_keyring.set_password("hunter-outreach", "key:REOON_API_KEY", "k")
+    save_settings(con, smtp_check=True)
+    with pytest.raises(ValueError) as error:
+        drafts.context(con, account)
+    assert "outreach_save_key" not in str(error.value) and "smtp_check" not in str(error.value)
+    assert "outreach_next_company" in str(error.value)
+
+
 async def test_a_buyer_source_must_be_a_quote_from_a_won_deal(con, tmp_path):
     account, url = await prepared(con)
     won = buyer_fact(con, tmp_path)
@@ -107,3 +134,71 @@ async def test_a_buyer_source_must_be_a_quote_from_a_won_deal(con, tmp_path):
     out = await drafts.save(con, account, emails(url, buyer=other), now=DRAFTED_AT)
     assert not out["saved"] and any(f"Fact {other} is not a quote" in p for p in out["problems"])
     assert (await drafts.save(con, account, emails(url, buyer=won), now=DRAFTED_AT))["saved"]
+
+
+async def test_the_draft_context_says_who_else_contacted_the_person(con, tmp_path):
+    from hunter import platforms
+
+    account, _ = await prepared(con)
+    path = tmp_path / "results.csv"
+    path.write_text("email,campaign,status,sent_date\nana@lakeview.example,Spring,sent,2026-10-01\n")
+    platforms.import_outbound(con, path, "generic")
+    assert drafts.context(con, account)["also_contacted"] == [
+        {"tool": "another tool", "campaign": "Spring", "first_sent": "2026-10-01", "replied": False}]
+
+
+async def test_imported_won_deals_never_change_the_draft_context_s_patterns(con, tmp_path):
+    from hunter import analyze, platforms
+
+    account, _ = await prepared(con)
+    before = drafts.context(con, account)["won_patterns"]
+    lines = ["Created At,Company,Website,Work Email,First Name,Last Name,Job Title,Lead Source,Status,Employees,UTM Campaign"]
+    for i in range(16):
+        won = i < 8
+        lines.append(f"2026-09-01,Co{i},co{i}.example,p{i}@co{i}.example,P,Q,Owner,{'Demo form' if won else 'Pricing page'},"
+                     f"{'Closed won' if won else 'Closed lost'},40,")
+    path = tmp_path / "inbound-many.csv"
+    path.write_text("\n".join(lines) + "\n")
+    platforms.import_inbound(con, path)
+    assert any(p["dimension"] == "channel" for p in analyze.patterns(con)["patterns"])  # the leak, were it counted
+    assert drafts.context(con, account)["won_patterns"] == before
+
+
+async def test_a_crm_imported_as_hubspot_stays_in_the_draft_patterns_while_hubspot_sequences_do_not(con, tmp_path):
+    from hunter import analyze, ingest, platforms
+
+    account, _ = await prepared(con)
+    rows = [{"_id": f"H{i}", "name": f"H{i}", "stage": "Closed Won" if i < 8 else "Closed Lost",
+             "industry": "alpha" if i < 8 else "beta"} for i in range(16)]
+    ingest.import_rows(con, "deal", rows, "hubspot")
+    patterns = drafts.context(con, account)["won_patterns"]
+    assert any(p["value"] == "alpha" for p in patterns)
+    lines = ["Email,Campaign,Status,Sent Date"] + [f"p{i}@co{i}.example,Spring,replied,2026-10-01" for i in range(12)]
+    path = tmp_path / "hubspot-seq.csv"
+    path.write_text("\n".join(lines) + "\n")
+    platforms.import_outbound(con, path, "hubspot")
+    assert drafts.context(con, account)["won_patterns"] == patterns
+    assert "hubspot (sequences)" in analyze.win_loss(con, goal="replied")["counted_by_source"]
+
+
+async def test_a_draft_approved_while_a_new_one_is_saved_is_never_cancelled(con, monkeypatch):
+    import sqlite3
+
+    from conftest import DRAFTED_AT, drafted, emails
+    from hunter_outreach import drafts, sb
+
+    account, ids = await drafted(con)
+    real = sb.state
+
+    async def approved_meanwhile(*args, **kwargs):  # the owner's approval lands between the read and the cancel
+        raw = sqlite3.connect(sb.db_path())
+        raw.execute("UPDATE outbox SET status='approved', approved_by='you' WHERE id=?", (ids[0],))
+        raw.commit()
+        raw.close()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(sb, "state", approved_meanwhile)
+    with pytest.raises(ValueError, match="changed"):
+        await drafts.save(con, account, emails(), now=DRAFTED_AT)
+    monkeypatch.setattr(sb, "state", real)
+    assert sb.rows("SELECT status FROM outbox WHERE id=?", (ids[0],))[0]["status"] == "approved"

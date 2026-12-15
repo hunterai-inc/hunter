@@ -12,13 +12,15 @@ import json
 import re
 from math import exp, lgamma
 
-from .facts import read_ids
+from .facts import kind_of, read_ids
 from .store import ontology
 
 MIN_N = 5
 MAX_VALUES = 30
-OUTCOME_LIKE = re.compile(r"(^|_)(outcome|won|lost|closed?)(_|$)")  # a column that restates the result is not a pattern
-DEAL_SKIP = {"name", "stage", "outcome", "amount", "close_date", "create_date", "replied", "meeting"}
+OUTCOME_LIKE = re.compile(r"(^|_)(outcome|won|lost|closed?|closed_?(won|lost)|probab\w*|forecast\w*|weighted|projected|lifecycle\w*)(_|$)")  # a column that restates the result is not a pattern
+DEAL_SKIP = {"name", "stage", "outcome", "amount", "close_date", "create_date", "replied", "meeting",
+             # an outreach result restated, kept on imported deals for the loop and the reports (platforms.py)
+             "interested", "bounced", "unsubscribed", "reply_step", "steps_sent", "first_sent"}
 ACCOUNT_SKIP = {"name", "domain", "employees", "revenue"}
 # goal -> the deal property that decides it, and how to say each side.
 GOALS = {
@@ -27,6 +29,11 @@ GOALS = {
     "replied": {"field": "replied", "yes": "yes", "no": "no", "positive": "replied", "negative": "did not reply"},
 }
 DECIDED = ("won", "lost")
+# The interaction kinds whose facts count as buyer evidence. Fixed here, not read from ontology.toml,
+# so a user's own ontology file cannot move product docs across.
+BUYER_EVIDENCE = frozenset({"conversation", "slack_thread", "feedback"})
+# Feedback is buyer evidence, but it is not about a deal's result, so it never reaches won-versus-lost (spec section 9).
+WON_LOSS_EVIDENCE = BUYER_EVIDENCE - {"feedback"}
 
 
 def _goal(goal: str) -> dict:
@@ -61,20 +68,48 @@ def amount_band(amount: float) -> str:
     return _band(amount, (10_000, 50_000, 100_000), ("under 10k", "10k-50k", "50k-100k", "100k+"))
 
 
+def evidence(con) -> tuple[set[int], set[int]]:
+    """(interactions, source records) whose facts count in win/loss, patterns and tallies.
+
+    An allow-list: a source record counts only when an interaction of a WON_LOSS_EVIDENCE kind stands behind it,
+    or it is a web page (a check's answer). Seller text, an orphaned record and feedback are all out, however
+    a fact got attached. Feedback is buyer evidence (BUYER_EVIDENCE) but is never counted against a deal's result.
+    """
+    interactions, sources = set(), {r["id"] for r in con.execute("SELECT id FROM source_record WHERE kind='web_page'")}
+    for r in con.execute("SELECT * FROM object WHERE type='interaction'"):
+        if kind_of(r) in WON_LOSS_EVIDENCE:
+            interactions.add(r["id"])
+            sources.add(json.loads(r["prop_source"]).get("file"))
+    return interactions, sources
+
+
+def deal_products(con) -> dict[int, set]:
+    """Each deal's linked product names."""
+    products: dict[int, set] = {}
+    for r in con.execute("SELECT l.from_id, o.name FROM link l JOIN object o ON o.id=l.to_id WHERE l.type='deal_product'"):
+        products.setdefault(r["from_id"], set()).add(r["name"])
+    return products
+
+
 def deals(con, goal: str = "won") -> list[dict]:
     """Every deal with its result for the goal and the dimensions it can be grouped by."""
     _goal(goal)
     read = read_ids(con)
+    buyer, counted = evidence(con)
     account_of = {r["from_id"]: r["to_id"] for r in con.execute("SELECT from_id, to_id FROM link WHERE type='deal_account'")}
     accounts = {r["id"]: json.loads(r["props"]) for r in con.execute("SELECT id, props FROM object WHERE type='account'")}
+    products = deal_products(con)
     calls_read = {
-        r["to_id"] for r in con.execute("SELECT from_id, to_id FROM link WHERE type='interaction_deal'") if r["from_id"] in read
+        r["to_id"] for r in con.execute("SELECT from_id, to_id FROM link WHERE type='interaction_deal'")
+        if r["from_id"] in read and r["from_id"] in buyer
     }
     fact_dims: dict[int, dict[str, set]] = {}
-    for r in con.execute("SELECT object_id, predicate, value FROM fact WHERE status != 'rejected'"):
+    for r in con.execute("SELECT object_id, predicate, value, source_record_id FROM fact WHERE status != 'rejected'"):
+        if r["source_record_id"] not in counted:
+            continue
         fact_dims.setdefault(r["object_id"], {}).setdefault(r["predicate"], set()).add(r["value"])
     out = []
-    for r in con.execute("SELECT id, name, props FROM object WHERE type='deal' ORDER BY id"):
+    for r in con.execute("SELECT id, key, name, props FROM object WHERE type='deal' ORDER BY id"):
         props = json.loads(r["props"])
         dims = {k: {str(v)} for k, v in props.items() if k not in DEAL_SKIP}
         if isinstance(props.get("amount"), (int, float)):
@@ -85,12 +120,28 @@ def deals(con, goal: str = "won") -> list[dict]:
                 dims.setdefault(k, {str(v)})
         if isinstance(account.get("employees"), (int, float)):
             dims.setdefault("company_size", {size_band(account["employees"])})
+        if r["id"] in products:
+            dims["product"] = products[r["id"]]
         dims.update(fact_dims.get(r["id"], {}))
         out.append({
-            "id": r["id"], "name": r["name"], "outcome": _result(props, goal),
+            "id": r["id"], "name": r["name"], "source": _label(r["key"].split(":", 1)[0], props.get("origin")), "origin": props.get("origin") or "",
+            "outcome": _result(props, goal),
             "close_date": props.get("close_date"), "calls_read": r["id"] in calls_read, "dims": dims,
         })
     return out
+
+
+IMPORTED_ORIGINS = ("outbound", "inbound")
+
+
+def _label(source: str, origin) -> str:
+    """The source a deal is counted under. An imported deal is told apart by its stored origin, never by its source
+    name: another tool's sequences are "<tool> (sequences)", so a CRM imported under the same name stays "<name>"."""
+    if origin == "outbound":
+        return f"{source} (sequences)"
+    if origin == "inbound":
+        return "inbound"
+    return "inbound (CRM)" if source == "inbound" else source
 
 
 def fisher_exact(a: int, b: int, c: int, d: int) -> float:
@@ -131,7 +182,30 @@ def _overall(all_deals: list[dict], goal: str) -> dict:
         "goal": goal, "positive": spec["positive"], "negative": spec["negative"],
         "won": won, "lost": lost, "open": sum(d["outcome"] == "open" for d in all_deals),
         "closed": won + lost, "win_rate": _rate(won, lost),
+        "counted_by_source": counted_by_source(all_deals),
     }
+
+
+def counted_by_source(all_deals: list[dict]) -> dict[str, int]:
+    """How many of the compared deals came from each source, such as hubspot, sellbird, instantly or inbound."""
+    out: dict[str, int] = {}
+    for deal in all_deals:
+        if deal["outcome"] in DECIDED:
+            out[deal["source"]] = out.get(deal["source"], 0) + 1
+    return dict(sorted(out.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def from_source(all_deals: list[dict], source: str | None, exclude_origins=()) -> list[dict]:
+    """Only the deals from one source, when one is named, and never those whose stored origin is excluded (outbound
+    or inbound, the origins of imported history). Imported history is never mixed in silently."""
+    if exclude_origins:
+        all_deals = [d for d in all_deals if d["origin"] not in set(exclude_origins)]
+    if not source:
+        return all_deals
+    known = sorted({d["source"] for d in all_deals})
+    if source not in known:
+        raise ValueError(f"No deal came from '{source}'. Sources: {', '.join(known) or 'none yet'}.")
+    return [d for d in all_deals if d["source"] == source]
 
 
 def describe(p: dict, positive: str = "won") -> str:
@@ -143,9 +217,11 @@ def describe(p: dict, positive: str = "won") -> str:
     )
 
 
-def win_loss(con, dimension: str | None = None, min_n: int = MIN_N, goal: str = "won") -> dict:
+def win_loss(con, dimension: str | None = None, min_n: int = MIN_N, goal: str = "won", source: str | None = None,
+             exclude_origins=()) -> dict:
     """Counts for a goal, overall or grouped by one dimension. 'won' counts deals where the goal happened."""
-    all_deals = deals(con, goal)
+    min_n = max(int(min_n), MIN_N)  # it can be raised, never lowered (AGENTS rule 7)
+    all_deals = from_source(deals(con, goal), source, exclude_origins)
     result = _overall(all_deals, goal)
     result["dimensions"] = sorted({k for d in all_deals for k in d["dims"]})
     if not dimension:
@@ -171,9 +247,10 @@ def win_loss(con, dimension: str | None = None, min_n: int = MIN_N, goal: str = 
     return result
 
 
-def patterns(con, min_n: int = MIN_N, goal: str = "won") -> dict:
+def patterns(con, min_n: int = MIN_N, goal: str = "won", source: str | None = None, exclude_origins=()) -> dict:
     """Every value that separates deals where the goal happened from deals where it did not."""
-    all_deals = deals(con, goal)
+    min_n = max(int(min_n), MIN_N)  # it can be raised, never lowered: a group under five gets no rate (AGENTS rule 7)
+    all_deals = from_source(deals(con, goal), source, exclude_origins)
     spec = GOALS[goal]
     result = _overall(all_deals, goal)
     result.update(tested=0, patterns=[], no_clear_difference=0, insufficient=[], one_sided=[], skipped=[])
@@ -239,14 +316,17 @@ def patterns(con, min_n: int = MIN_N, goal: str = "won") -> dict:
 def fact_tallies(con) -> dict[str, list[dict]]:
     """For each fact type: how many won, lost and open deals each value appears in, with the quotes."""
     by_id = {d["id"]: d for d in deals(con)}
+    counted = evidence(con)[1] | {r["id"] for r in con.execute("SELECT id FROM source_record WHERE kind='feedback'")}
     out: dict[str, dict[str, dict]] = {}
     seen = set()
     rows = con.execute(
-        "SELECT f.predicate, f.value, f.quote, f.object_id, s.source_id FROM fact f"
+        "SELECT f.predicate, f.value, f.quote, f.object_id, f.source_record_id, s.source_id, s.kind FROM fact f"
         " JOIN source_record s ON s.id = f.source_record_id WHERE f.status != 'rejected' ORDER BY f.id"
     )
     for r in rows:
-        deal = by_id.get(r["object_id"])
+        if r["source_record_id"] not in counted:
+            continue
+        deal = None if r["kind"] == "feedback" else by_id.get(r["object_id"])  # feedback never sits under a deal
         outcome = (deal["outcome"] or "open") if deal else "not a deal"
         tally = out.setdefault(r["predicate"], {}).setdefault(
             r["value"], {"value": r["value"], "won": 0, "lost": 0, "open": 0, "not a deal": 0, "quotes": []}

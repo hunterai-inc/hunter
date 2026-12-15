@@ -1,11 +1,12 @@
 # Getting help
 
-Hunter is early. It is built and tested, and no company has used it yet. There is no support
+Hunter is built and tested, and no company has used it yet. There is no support
 team and no paid support. Help comes through this repository.
 
 - **Setting up?** In Claude, say "Set up Hunter". To see it first on an invented company,
   say "Show me the Hunter demo". The install steps are in the
-  [README](README.md#quick-start).
+  [README](README.md#quick-start), and outreach's setup in
+  [docs/setup-outreach.md](docs/setup-outreach.md).
 - **Something not working?** Check [docs/troubleshooting.md](docs/troubleshooting.md) first,
   then search the [issues](https://github.com/hunterai-inc/hunter/issues).
 - **A number looks wrong?** Ask Claude to show the deals and quotes behind it.

@@ -1,0 +1,10 @@
+Email,First name,Last name,Company name,Company domain,Sequence,Current step,Template,Enrolled at,Replied,Enrollment status,Bounced,Unsubscribed,Meeting booked,Opens,Clicks,Contact owner
+ana@acre.example,Ana,Acre,Acre Dental,acre.example,Spring clinics,3,Intro,2026-07-01,No,Finished,No,No,No,2,0,Sam
+ben@brim.example,Ben,Brim,Brim Clinic,brim.example,Spring clinics,1,Intro,2026-07-01,Yes,Replied,No,No,No,1,1,Sam
+cy@cape.example,Cy,Cape,Cape Health,cape.example,Spring clinics,2,Intro,2026-07-01,Yes,Meeting Booked,No,No,Yes,3,0,Sam
+di@dell.example,Di,Dell,Dell Physio,dell.example,Spring clinics,1,Intro,2026-07-01,No,Bounced,Yes,No,No,0,0,Sam
+ed@east.example,Ed,East,East Vets,east.example,Spring clinics,2,Intro,2026-07-01,No,Unsubscribed,No,Yes,No,1,0,Sam
+fe@fall.example,Fe,Fall,Fall Dental,fall.example,Spring clinics,1,Intro,2026-07-01,No,Out of office,No,No,No,0,0,Sam
+go@outlook.com,Go,Gale,Gale Care,,Spring clinics,1,Intro,2026-07-01,No,In progress,No,No,No,0,0,Sam
+,Hu,Hart,Hart Labs,hart.example,Spring clinics,1,Intro,2026-07-01,No,In progress,No,No,No,0,0,Sam
+ix@isle2.example,Ix,Isle,Isle Two,isle2.example,Spring clinics,1,Intro,2026-07-01,No,Unenrolled manually,No,No,No,0,0,Sam

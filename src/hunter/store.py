@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import sqlite3
+import time
 import tomllib
 from datetime import datetime, timezone
 from importlib import resources
@@ -49,10 +51,12 @@ CREATE TRIGGER IF NOT EXISTS event_no_update BEFORE UPDATE ON event
   BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS event_no_delete BEFORE DELETE ON event
   BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;
+CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS link_from ON link(from_id);
 CREATE INDEX IF NOT EXISTS link_to ON link(to_id);
 CREATE INDEX IF NOT EXISTS fact_object ON fact(object_id);
 CREATE INDEX IF NOT EXISTS event_target ON event(type, json_extract(payload, '$.target'));
+CREATE INDEX IF NOT EXISTS event_type ON event(type);
 """
 
 
@@ -92,7 +96,80 @@ def connect(workspace: str | None = None) -> sqlite3.Connection:
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA foreign_keys=ON")
     con.executescript(SCHEMA)
+    finish_forget(con)
+    strip_imported_rows(con)
     return con
+
+
+STORED_WHOLE = ("SELECT 1 FROM source_record WHERE kind IN ('outbound', 'inbound') AND (json_type(payload, '$.row') "
+                "IS NOT NULL OR json_type(payload, '$.read.unread') IS NOT NULL) LIMIT 1")
+
+
+def strip_imported_rows(con: sqlite3.Connection) -> None:
+    """Imported outbound and inbound rows stored whole by an earlier version keep only what Hunter read.
+
+    Once per store: the cells of every column, and the values Hunter could not read, are removed, and the file is
+    rewritten so they are not left in it. If the file is busy, the next connect tries again.
+    """
+    try:
+        if con.in_transaction or not con.execute(STORED_WHOLE).fetchone():
+            return
+        secure = con.execute("PRAGMA secure_delete").fetchone()[0]
+        con.execute("PRAGMA secure_delete=ON")
+        try:
+            con.execute("UPDATE source_record SET payload=json_remove(payload, '$.row', '$.read.unread') WHERE kind IN "
+                        "('outbound', 'inbound')")
+            con.commit()
+            try_rewrite(con)
+        finally:
+            con.execute(f"PRAGMA secure_delete={int(secure)}")
+    except sqlite3.Error:
+        if con.in_transaction:
+            con.rollback()
+
+
+def rewrite_file(con: sqlite3.Connection) -> bool:
+    """Rewrite the file so deleted text is not left in its free pages or its log. True when the log was emptied."""
+    con.execute("VACUUM")
+    return con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+
+
+def try_rewrite(con: sqlite3.Connection) -> bool:
+    try:
+        return bool(rewrite_file(con))
+    except sqlite3.Error:
+        return False
+
+
+RETRY_SECONDS = 600
+
+
+def finish_forget(con: sqlite3.Connection) -> None:
+    """If the newest forget never finished clearing the file, try again, and log that it did as a new event.
+
+    At most once in ten minutes, and never for long: a passive checkpoint first, then the rewrite only when no
+    reader was in the way, each waiting at most 100 ms. A passive checkpoint never reports busy, so "no reader in
+    the way" is read from its counts: every frame in the log was copied back into the file.
+    """
+    last = con.execute("SELECT MAX(id) FROM event WHERE type='forget'").fetchone()[0]
+    if not last or con.execute("SELECT 1 FROM event WHERE type='forget_cleared' AND json_extract(payload, '$.forget_id')=?",
+                               (last,)).fetchone():
+        return
+    tried = con.execute("SELECT value FROM setting WHERE key='forget_retry_at'").fetchone()
+    if con.in_transaction or (tried and time.time() - float(tried["value"]) < RETRY_SECONDS):
+        return
+    con.execute("PRAGMA busy_timeout=100")
+    try:
+        con.execute("INSERT OR REPLACE INTO setting(key, value) VALUES ('forget_retry_at', ?)", (str(time.time()),))
+        con.commit()
+        busy, frames, copied = con.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+        if busy == 0 and frames == copied and try_rewrite(con):
+            log(con, "forget_cleared", "hunter", forget_id=last)
+            con.commit()
+    except sqlite3.Error:
+        con.rollback()
+    finally:
+        con.execute("PRAGMA busy_timeout=5000")
 
 
 def connect_readonly(workspace: str | None = None) -> sqlite3.Connection:
@@ -101,6 +178,12 @@ def connect_readonly(workspace: str | None = None) -> sqlite3.Connection:
     con = sqlite3.connect(f"{db_path(workspace).resolve().as_uri()}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
     return con
+
+
+def secret(con: sqlite3.Connection, name: str) -> str:
+    """A random secret kept in this workspace's database, made on first use. It never leaves the file."""
+    con.execute("INSERT OR IGNORE INTO setting(key, value) VALUES (?, ?)", (name, secrets.token_hex(32)))
+    return con.execute("SELECT value FROM setting WHERE key=?", (name,)).fetchone()["value"]
 
 
 def log(con: sqlite3.Connection, type_: str, actor: str, **payload) -> None:

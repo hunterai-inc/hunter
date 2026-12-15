@@ -41,7 +41,7 @@ async def test_the_trial_measures_are_counts_and_timings_with_no_name_address_or
     await replies.sort(con, replies.pending(con)[0]["conversation_id"], "interested", "tell me more about the evening cover")
     report.mark_fit(con, account, True)
     out = report.trial(con)
-    assert out["people_emailed"] == 1 and out["replied"] == 1 and out["positive_replies"] == 1
+    assert out["people_emailed"] == 1 and out["replied"] == 1 and out["interested"] == 1
     assert out["marked_real_fit"] == 1 and out["fit_share"] is None  # one company: no share
     assert out["reply_rate"] is None  # fewer than five people: no rate
     assert len(out["minutes_per_reply"]) == 1
@@ -74,3 +74,98 @@ async def test_the_fit_share_is_shown_only_for_five_or_more_marked_companies(con
     con.commit()
     out = report.trial(con)
     assert out["marked_real_fit"] == 4 and out["fit_share"] == 0.8
+
+
+async def test_an_opt_out_is_not_counted_as_a_reply(con):
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    gmail.inbox = [inbound("ana@lakeview.example", "Please remove me from your list.", provider_id="r9")]
+    await sender.cycle(gmail=gmail, now=NOW + timedelta(hours=1), sleep=no_sleep)
+    measured, trial = report.measures(con), report.trial(con)
+    assert (measured["contacted"], measured["replied"], measured["opted_out"], measured["interested"]) == (1, 0, 1, 0)
+    assert (trial["replied"], trial["opted_out"], trial["interested"]) == (0, 1, 0)
+    assert trial["reply_rate"] is None and trial["opt_out_rate"] is None  # one person: no rate
+
+
+async def test_an_opt_out_sorted_interested_is_not_counted_as_interested(con):
+    from conftest import first_sent, reply_event
+
+    await first_sent(con, "arm-x", "p1", "2026-11-02T15:00:00")
+    reply_event(con, "p1", kind="outreach_opt_out")
+    reply_event(con, "p1", sort="interested")
+    measured, trial = report.measures(con), report.trial(con)
+    assert (measured["opted_out"], measured["interested"]) == (1, 0)
+    assert (trial["opted_out"], trial["interested"]) == (1, 0)
+
+
+async def test_sends_by_another_tool_are_a_separate_line_and_never_added_to_hunter_s_own(con, tmp_path):
+    from hunter import platforms
+
+    await sendable(con)
+    gmail = StandInGmail()
+    await sender.cycle(gmail=gmail, now=NOW, sleep=no_sleep)
+    path = tmp_path / "results.csv"
+    path.write_text("email,campaign,status,sent_date\nzed@zinc.example,Spring,interested,2026-10-01\n"
+                    "yan@yew.example,Spring,sent,2026-10-01\n")
+    platforms.import_outbound(con, path, "generic")
+    out = report.measures(con)
+    assert out["contacted"] == 1 and out["replied"] == 0
+    assert out["sent_by_another_tool"]["by_tool"] == {"another tool": {"sent": 2, "replied": 1, "interested": 1,
+                                                                       "meetings": 0, "bounced": 0, "opted_out": 0}}
+    assert "never added" in out["sent_by_another_tool"]["note"]
+
+
+async def test_with_no_target_or_plan_the_next_step_makes_checks_then_a_plan_from_the_owner_s_site(con):
+    from conftest import connect, domain_checked
+
+    save_settings(con)
+    connect()
+    domain_checked(con)
+    out = await report.status(con)
+    assert "save_checks" in out["next"] and "save_target" not in out["next"]  # save_plan needs a check set first
+
+
+async def test_with_checks_but_no_plan_the_next_step_is_a_plan_from_the_owner_s_site_not_a_target_from_wins(con):
+    from conftest import CHECKS, connect, domain_checked
+
+    from hunter import checks
+
+    save_settings(con)
+    connect()
+    domain_checked(con)
+    checks.save_set(con, CHECKS, "A phone answering service for busy dental practices.", "test")
+    con.commit()
+    out = await report.status(con)
+    assert out["next"].startswith("Make a plan") and "outreach_read_own_site" in out["next"]
+    assert "save_plan" in out["next"] and "from the wins" not in out["next"]
+
+
+async def test_the_checklist_is_returned_until_gmail_is_connected_so_it_can_be_shown_after_saving(con):
+    from conftest import connect
+
+    save_settings(con)
+    out = await report.status(con)
+    assert out["checklist"]["items"] and "not legal advice" in out["checklist"]["note"]
+    connect()
+    assert (await report.status(con))["checklist"] is None
+
+
+async def test_a_login_item_that_points_at_another_python_reads_as_not_started_and_says_start_again(con, monkeypatch):
+    from hunter_outreach import login
+
+    from conftest import save_target
+
+    monkeypatch.setattr(login, "state", lambda home=None: "stale")
+    await sendable(con)
+    save_target(con)
+    out = await report.status(con)
+    assert out["setup"]["sender_started"] is False and out["setup"]["sender_stale"] is True
+    assert "Start the sender again" in out["next"] and "start_sender" in out["next"]
+
+
+async def test_the_gmail_step_names_the_consent_screen_choice_and_the_7_day_limit(con):
+    save_settings(con)
+    out = await report.status(con)
+    assert out["next"].startswith("Connect Gmail") and "Internal" in out["next"] and "7 days" in out["next"]
+    assert "docs/setup-outreach.md" in out["next"]

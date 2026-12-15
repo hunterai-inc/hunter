@@ -29,24 +29,27 @@ server tells Claude so each time it connects, and the analysis skill repeats it.
    Sellbird's knowledge file; and, through outreach, the emails you approved
 ```
 
-## The four layers
+## Four levels of storage
 
-Everything is kept in one SQLite file. It has four layers, and each one can be traced to the
-layer below it.
+Everything is kept in one SQLite file. It has four levels, and each one can be traced to the
+level below it. These are levels of storage, not the three layers of the README (the Revenue
+Ontology, Intelligence and Execution).
 
-| Layer | What it holds | The rule code enforces |
+| Level | What it holds | The rule code enforces |
 |---|---|---|
 | Source records | Your rows and files, as imported | Importing the same file twice changes nothing |
-| Objects and links | Accounts, contacts, deals, conversations | Every property names the record it came from |
+| Objects and links | Accounts, contacts, deals, products, conversations | Every property names the record it came from |
 | Facts | What buyers said | Refused unless the quote is in the source, word for word |
 | Event log | What was imported, read and decided | Append-only |
 
 **Source records.** Each imported row or file is stored as it arrived, with a hash of its
-content. On the next import, a row whose hash has not changed is skipped. A row that changed
+content. Rows of another tool's results and of inbound leads keep only the values Hunter reads,
+and the names of the other columns. On the next import, a row whose hash has not changed is skipped. A row that changed
 updates its object in place.
 
-**Objects and links.** There are four object types: account, contact, deal and interaction
-(a call, meeting, email or note). Five link types join them, such as "this deal is with this
+**Objects and links.** There are five object types: account, contact, deal, product and interaction
+(a call, meeting, email, note, Slack thread, product doc or piece of feedback). Each interaction
+has a kind: conversation, slack_thread, product_doc or feedback. Eight link types join them, such as "this deal is with this
 account" and "this conversation was about this deal". Each property on an object records
 which source record set it, so any value can be followed back to a row.
 
@@ -66,10 +69,15 @@ written are logged. Two database triggers stop any update or delete on that tabl
 4. Each deal and contact is matched to an account: by the CRM's own id first, then by
    website domain, then by the company name with endings such as "Inc" and "Ltd" removed.
    Two companies with one name and two different domains stay separate, and Hunter lists
-   them as possible duplicates. A free-mail address or a page on a shared host (a social
-   network, for example) is never used to identify a company.
+   them as possible duplicates. A free-mail address (Gmail, Outlook, Live, GMX, Yandex, QQ,
+   Proton and about a hundred other common providers, with their country domains) or a page on
+   a shared host (a social network, for example), or a subdomain of one, is never used to
+   identify a company. A row from another source does not rename a company; a name that is
+   only the domain is replaced by a real one.
 5. Conversation files are stored with their full text and linked to a deal or an account
    when their first lines say which.
+6. Slack threads, product docs and feedback become interactions of their own kind, linked only
+   to companies, contacts, deals and products Hunter already holds.
 
 The details, with every recognised column, are in
 [Connecting your data](connecting-your-data.md).
@@ -77,7 +85,7 @@ The details, with every recognised column, are in
 ## What happens when Claude reads a conversation
 
 1. Claude asks Hunter for the next unread conversation. Hunter returns the text, what the
-   conversation is about, the six fact types, and the values already in use.
+   conversation is about, the nine fact types, and the values already in use. Product docs are never handed out.
 2. Claude reads it and sends back a list of facts, each with a quote.
 3. Hunter checks each quote against the stored text. A fact whose quote is not there is
    refused, with the reason. The rest are saved.
@@ -151,18 +159,20 @@ src/hunter/
   ingest.py       CSV exports, connector records and conversation files; account matching
   facts.py        the quote check, the vocabulary, read and unread, human review
   analyze.py      counts, Fisher's exact test, the correction, the labels
+  predict.py      estimated chances: as-of features, the leakage guard, three tiers, the replay
   query.py        status and gaps, search, one object in full, read-only SQL
   report.py       the HTML and text report
   sellbird.py     reading Sellbird's database; the brief, its preview and its backup
   checks.py       check sets, quoted answers, the fit ranking, the send rule
   actions.py      previewed actions and the decision log
   sample.py       the invented company used by the demo and the benchmark
-  mcp_server.py   the twenty-one tools
+  mcp_server.py   the twenty-three tools
   cli.py          the hunter command, for developers
 skills/           six skills: onboard, read calls, analyze, Sellbird, the hunt, outreach
 outreach/         hunter-outreach (AGPL-3.0-only): finding, website reading, drafts, approval, the sender
+outreach/bench/checks/  the benchmark for check answers, run by hand
 bench/            the benchmark and its measured results
-bench/checks/     the benchmark for check answers
+bench/predict/    the benchmark for estimated chances
 tests/            one test file per module, plus one test per review finding
 ```
 
@@ -181,7 +191,7 @@ The same code ships two ways.
   in Claude Desktop by a real user.
 
 The skills are part of the Claude Code plugin only. The extension file carries the brain's
-server and its twenty-one tools. It has no outreach. To guide an agent that has no skills loaded, `hunter_status` ends with a
+server and its twenty-three tools. It has no outreach. To guide an agent that has no skills loaded, `hunter_status` ends with a
 plain sentence saying what to do next.
 
 ## The `hunter` command

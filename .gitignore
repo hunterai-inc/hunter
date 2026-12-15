@@ -4,3 +4,5 @@ __pycache__/
 .pytest_cache/
 .playwright-mcp/
 dist/
+bench/**/*.zip
+bench/**/bank*.csv

@@ -11,7 +11,7 @@ import json
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from hunter import actions
+from hunter import actions, platforms
 
 from . import sb, settings
 
@@ -43,7 +43,8 @@ def approvals(con) -> dict[str, dict]:
     ):
         p = json.loads(row["payload"])
         for item, mark in (p.get("result") or {}).get("approved", {}).items():
-            out[item] = {"fingerprint": mark, "from": p["inputs"]["from"], "preview_id": p["preview_id"]}
+            out[item] = {"fingerprint": mark, "from": p["inputs"]["from"], "preview_id": p["preview_id"],
+                         "include": p["inputs"].get("include") or []}
     return out
 
 
@@ -57,17 +58,55 @@ def _check(inputs: dict) -> list[dict]:
     return [found[i] for i in ids]
 
 
+def _check_split(con, inputs: dict) -> dict | None:
+    """Under a plan: the allocation and every email's arm are still what the preview showed. Returns the version."""
+    from . import plan
+
+    v = plan.current(con)
+    if not v and "allocation" not in inputs:
+        return None
+    if not v or "allocation" not in inputs:
+        raise ValueError("The plan changed after this batch was shown. Preview it again.")
+    still = plan.open_allocation(con, create=False)
+    if not still or still["allocation"] != inputs["allocation"]:
+        raise ValueError("The batch's split changed after it was shown. Preview it again.")
+    drafted, live = plan.drafted_arms(con), {a["id"] for a in plan.live(con, v)}
+    for shown in inputs["items"]:
+        arm = (drafted.get(f"outbox:{shown['id']}") or {}).get("arm")
+        if arm != shown.get("arm") or arm not in live:
+            raise ValueError("An email's arm changed after it was shown, or is no longer live. Preview the batch again.")
+    return v
+
+
+def _split(con, v: dict, inputs: dict, rows: list[dict]) -> list[dict]:
+    from . import plan
+
+    allocation = plan.open_allocation(con, create=False)
+    arm_of = {i["id"]: i["arm"] for i in inputs["items"]}
+    got = plan.counts(con, v)
+    return [{**a, "first_emails": sum(r["step"] == 1 and arm_of[r["id"]] == a["arm"] for r in rows),
+             "counts": {k: got[a["arm"]][k] for k in ("sent", "counted", "interested", "replied", "opted_out", "bounced")}}
+            for a in plan.split_view(con, v, allocation)]
+
+
 def _describe(con, target_id, inputs):
     if not inputs.get("items"):
         raise ValueError("There are no drafts to approve.")
     if inputs.get("from") != (settings.current(con) or {}).get("address"):
         raise ValueError("The sending address changed after this batch was shown. Preview it again.")
+    v = _check_split(con, inputs)
     rows = _check(inputs)
     people, firsts = len({r["prospect_id"] for r in rows}), sum(r["step"] == 1 for r in rows)
+    split = ""
+    if v:
+        split = " It also approves this split: " + "; ".join(
+            f"{a['name']}: paused, 0 slots" if a["status"] != "live" else
+            f"{a['name']}: {a['first_emails']} first emails ({a['slots']} planned, {a['share']:.0%})"
+            for a in _split(con, v, inputs, rows)) + "."
     return "outreach:batch", (
         f"This approves {len(rows)} emails to {people} people: {firsts} first emails and {len(rows) - firsts} "
-        f"follow-ups, exactly as shown. Hunter's sender sends each one from {inputs['from']}, no earlier than its "
-        "time and only in the recipient's working hours on weekdays, after its six send checks pass. A reply, "
+        f"follow-ups, exactly as shown.{split} Hunter's sender sends each one from {inputs['from']}, no earlier than "
+        "its time and only in the recipient's working hours on weekdays, after its six send checks pass. A reply, "
         "bounce or opt-out cancels that person's remaining follow-ups. Nothing else is sent."
     )
 
@@ -81,12 +120,88 @@ def _local(send_at: str, zone: ZoneInfo) -> str:
     return when.strftime("%a %d %b %Y, %H:%M %Z") + ", or the recipient's next working hours after it"
 
 
-def preview(con, item_ids=None) -> dict:
+def _plan_inputs(con, v: dict, rows: list[dict], inputs: dict) -> None:
+    """Bind the open allocation and each email's arm into the preview. Drafts on arms no longer live are refused."""
+    from . import plan
+
+    allocation = plan.open_allocation(con, create=False)
+    if not allocation:
+        raise ValueError("No batch is open under the plan. Draft from outreach_draft_context, which opens it.")
+    drafted, live = plan.drafted_arms(con), {a["id"] for a in plan.live(con, v)}
+    stale = [r for r in rows if (drafted.get(f"outbox:{r['id']}") or {}).get("arm") not in live]
+    if stale:
+        raise ValueError(f"{len({r['prospect_id'] for r in stale})} people's drafts are on arms that are no longer "
+                         "live, or were drafted without the plan. Draft them again (outreach_draft_context, then "
+                         "outreach_save_drafts).")
+    inputs["allocation"] = allocation["allocation"]
+    for item in inputs["items"]:
+        item["arm"] = drafted[f"outbox:{item['id']}"]["arm"]
+
+
+def _no_arms(con, rows: list[dict]) -> None:
+    """With no plan approved, a draft made on an arm is refused: the plan it was drafted under is gone."""
+    from . import plan
+
+    drafted = plan.drafted_arms(con)
+    stale = [r for r in rows if f"outbox:{r['id']}" in drafted]
+    if stale:
+        raise ValueError("These drafts cannot be approved:\n- " + "\n- ".join(
+            f"Email {r['id']} to {r['to_email']}: it was drafted under a plan that is no longer approved; draft it "
+            "again." for r in stale))
+
+
+def left_out(con, rows: list[dict], include=()) -> tuple[list[dict], list[dict]]:
+    """(drafts kept, people left out with the reason). Left out: an address any stop covers (sendcheck.stop_reason,
+    the one matcher), which no one can override; and someone who replied in another tool's results, unless the
+    owner named their address in include."""
+    from . import sendcheck
+
+    read = sendcheck.stops(con)
+    keep, left = [], {}
+    for r in rows:
+        email = str(r["to_email"]).strip().lower()
+        why = sendcheck.stop_reason(con, email, read)
+        h = None if why else sendcheck.replied_elsewhere(read, email, include)
+        if h:
+            why = sendcheck.replied_reason(h) + ". Name them in include to approve these emails anyway"
+        if why:
+            left.setdefault(email, why)
+        else:
+            keep.append(r)
+    return keep, [{"to": email, "reason": why} for email, why in left.items()]
+
+
+def contacted_canonical(con) -> dict[str, list[dict]]:
+    """platforms.contacted, keyed by the canonical address, so another tool's contact shows under any form of it."""
+    from . import sendcheck
+
+    out: dict[str, list[dict]] = {}
+    for email, touches in platforms.contacted(con).items():
+        out.setdefault(sendcheck.canonical(email), []).extend(touches)
+    return out
+
+
+def preview(con, item_ids=None, include=()) -> dict:
+    from . import plan
+
     s = settings.current(con)
     if not s:
         raise ValueError("Save the outreach settings first.")
-    rows = drafts(item_ids)
+    rows, left = left_out(con, drafts(item_ids), include)
+    if left and not rows:
+        raise ValueError("There are no drafts to approve. Left out:\n- " + "\n- ".join(f"{x['to']}: {x['reason']}" for x in left))
     inputs = {"items": [{"id": r["id"], "fingerprint": fingerprint(r)} for r in rows], "from": s["address"]}
+    from . import sendcheck
+
+    named = {sendcheck.canonical(e) for e in include or ()}
+    overridden = sorted(named & {sendcheck.canonical(r["to_email"]) for r in rows})
+    if overridden:  # bound to the preview: the sender lets an imported reply pass only for these addresses
+        inputs["include"] = overridden
+    v = plan.current(con)
+    if v and rows:
+        _plan_inputs(con, v, rows, inputs)
+    elif rows:
+        _no_arms(con, rows)
     shown = actions.preview(con, "approve_emails", 0, inputs)
     zone = ZoneInfo(s["timezone"])
     people = {p["id"]: p for p in sb.rows(
@@ -95,6 +210,8 @@ def preview(con, item_ids=None) -> dict:
     for row in con.execute("SELECT payload FROM event WHERE type='outreach_draft'"):
         payload = json.loads(row["payload"])
         reasons[payload["target"]] = payload
+    bound = {i["id"]: i.get("arm") for i in inputs["items"]}  # what is shown is what is bound
+    elsewhere = contacted_canonical(con)
     emails = []
     for r in rows:
         who, why = people.get(r["prospect_id"], {}), reasons.get(f"outbox:{r['id']}", {})
@@ -102,8 +219,12 @@ def preview(con, item_ids=None) -> dict:
                        "person": " ".join(filter(None, [who.get("first_name"), who.get("last_name")])) or None,
                        "company": who.get("company"), "subject": r["subject"], "body": r["body"],
                        "not_before": _local(r["send_at"], zone), "angle": why.get("angle"),
-                       "sources": why.get("sources", [])})
-    return {**shown, "emails": emails}
+                       "sources": why.get("sources", []), "arm": bound.get(r["id"]),
+                       "also_contacted": elsewhere.get(sendcheck.canonical(r["to_email"]), [])})
+    if v and rows:
+        emails.sort(key=lambda e: (e["arm"] or "", e["id"]))
+        return {**shown, "emails": emails, "left_out": left, "split": _split(con, v, inputs, rows), "caveat": plan.CAVEAT}
+    return {**shown, "emails": emails, "left_out": left}
 
 
 async def after_run(con, done: dict) -> dict:

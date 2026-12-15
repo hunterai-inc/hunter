@@ -81,3 +81,68 @@ def test_a_second_writer_waits_for_the_first_instead_of_failing(con):
     con.commit()
     thread.join()
     assert con.execute("SELECT COUNT(*) FROM event WHERE type='test'").fetchone()[0] == 2
+
+
+def test_a_reader_in_the_way_stops_the_forget_retry_before_the_rewrite(con, monkeypatch):
+    store.log(con, "forget", "hunter", channel="x")
+    con.commit()
+    calls = []
+    monkeypatch.setattr(store, "try_rewrite", lambda c: calls.append(1) or True)
+    reader = sqlite3.connect(store.db_path())
+    reader.execute("BEGIN")
+    reader.execute("SELECT COUNT(*) FROM event").fetchone()  # holds a snapshot the checkpoint cannot pass
+    store.finish_forget(con)
+    assert calls == []
+    reader.rollback()
+    reader.close()
+    con.execute("DELETE FROM setting WHERE key='forget_retry_at'")
+    con.commit()
+    store.finish_forget(con)
+    assert calls == [1]
+
+
+def test_events_by_type_are_found_through_an_index_and_the_log_stays_append_only(con):
+    store.connect().close()  # a second connect on the same file creates nothing twice
+    plans = {q: " ".join(r[3] for r in con.execute("EXPLAIN QUERY PLAN " + q)) for q in (
+        "SELECT MAX(id) FROM event WHERE type='forget'",
+        "SELECT payload FROM event WHERE type='sellbird_sync' ORDER BY id DESC LIMIT 1")}
+    for q, plan in plans.items():
+        assert "event_type" in plan and "TEMP B-TREE" not in plan, (q, plan)
+    store.log(con, "forget", "hunter")
+    con.commit()
+    with pytest.raises(sqlite3.DatabaseError):
+        con.execute("UPDATE event SET type='x'")
+    with pytest.raises(sqlite3.DatabaseError):
+        con.execute("DELETE FROM event")
+
+
+def test_an_imported_row_stored_whole_by_an_earlier_version_keeps_only_what_hunter_read(con):
+    """Audit I3: rows stored before the fix kept every cell; the next connect strips them."""
+    import json
+
+    old = {"layout": "generic", "row": {"email": "a@b.example", "Reply": "SECRET"},
+           "read": {"email": "a@b.example", "unread": [["status", "SECRET status"]]}}
+    con.execute("INSERT INTO source_record(source, kind, source_id, payload, imported_at, content_hash) VALUES "
+                "('generic', 'outbound', 'c:a@b.example:', ?, 'now', 'x')", (json.dumps(old),))
+    con.commit()
+    again = store.connect()
+    payload = json.loads(again.execute("SELECT payload FROM source_record").fetchone()[0])
+    again.close()
+    assert payload == {"layout": "generic", "read": {"email": "a@b.example"}}
+    path = store.db_path()
+    assert b"SECRET" not in b"".join(p.read_bytes() for p in (path, path.with_name("hunter.db-wal")) if p.exists())
+
+
+def test_no_test_can_reach_the_real_hunter_home(monkeypatch):
+    """conftest's guard: a test that loses HUNTER_HOME fails instead of writing to the owner's ~/.hunter."""
+    monkeypatch.delenv("HUNTER_HOME", raising=False)
+    with pytest.raises(pytest.fail.Exception, match="real ~/.hunter"):
+        store.home()
+
+
+def test_every_test_starts_with_a_private_hunter_home():
+    import os
+    from pathlib import Path
+
+    assert os.environ.get("HUNTER_HOME") and Path.home() / ".hunter" not in store.home().parents
+    assert store.home() != Path.home() / ".hunter"

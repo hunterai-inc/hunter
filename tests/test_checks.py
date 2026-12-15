@@ -63,7 +63,8 @@ def test_answers_with_quotes_on_the_page_are_kept(con, ready):
 
 @pytest.mark.parametrize("answer, reason", [
     ({**PHONE, "quote": "Book online any time you like."}, "quote not found on page"),
-    ({**PHONE, "url": "https://lakeview.example/nowhere"}, "quote not found on page"),
+    ({**PHONE, "url": "https://lakeview.example/nowhere"}, "page not saved for this company"),
+    ({**PHONE, "quote": "phone only"}, "quote too short (minimum 12 characters)"),
     ({**PHONE, "answer": "probably"}, "no usable answer"),
     ({"slug": "phone_only_booking", "answer": "unclear", "reason": "the booking page did not load"}, "the booking page did not load"),
 ])
@@ -118,14 +119,6 @@ def test_fit_comes_from_the_must_haves(must, fit):
     got = {"phone_only_booking": {"answer": must[0]}, "several_dentists": {"answer": must[1]}, "evening_hours": {"answer": "no"}}
     assert checks.fit(current, got) == fit
     assert checks.fit(current, None) == "not checked"
-
-
-def test_checking_status_is_noted_once_per_change(con):
-    assert checks.checking_status(con) == {"state": "running", "reason": ""}
-    checks.set_checking_status(con, "paused", "Claude is not signed in")
-    checks.set_checking_status(con, "paused", "Claude is not signed in")
-    assert con.execute("SELECT COUNT(*) FROM event WHERE type='checking_status'").fetchone()[0] == 1
-    assert checks.checking_status(con) == {"state": "paused", "reason": "Claude is not signed in"}
 
 
 def test_a_reference_names_a_metric_and_its_filters():
@@ -204,3 +197,27 @@ def test_answers_and_pages_come_from_the_company_s_current_website_only(con, lea
     got = checks.answers(con, lead, checks.active_set(con))
     assert got["phone_only_booking"]["answer"] == "no"
     assert [p["url"] for p in checks.lead_detail(con, lead)["pages"]] == ["https://lakeview-dental.example/"]
+
+
+def test_the_owner_s_own_words_are_kept_as_owner_records_one_per_text(con):
+    url = "https://fernhill.example/results"
+    page = checks.save_owner_text(con, "owner_page", "We cut payroll corrections by half.", url=url)
+    again = checks.save_owner_text(con, "owner_page", "We cut payroll corrections by half.", url=url)
+    changed = checks.save_owner_text(con, "owner_page", "We now cut corrections by two thirds.", url=url)
+    described = checks.save_owner_text(con, "owner_description", "We sell payroll checks to haulage firms.")
+    rows = {r["id"]: r for r in con.execute("SELECT id, kind, text FROM source_record WHERE source='owner'")}
+    assert page == again and changed != page and len(rows) == 3
+    assert rows[page]["text"] == "We cut payroll corrections by half."
+    assert rows[described]["kind"] == "owner_description"
+    assert checks.expire_pages(con, days=-1) == 0  # only prospects' pages are cleared
+    assert con.execute("SELECT text FROM source_record WHERE id=?", (page,)).fetchone()["text"]
+
+
+@pytest.mark.parametrize("kind, text, url, message", [
+    ("web_page", "Some words of ours.", "", "owner_page or owner_description"),
+    ("owner_description", "   ", "", "no text"),
+    ("owner_page", "Some words of ours.", "", "needs its url"),
+])
+def test_an_owner_record_needs_a_kind_text_and_for_a_page_its_url(con, kind, text, url, message):
+    with pytest.raises(ValueError, match=message):
+        checks.save_owner_text(con, kind, text, url=url)

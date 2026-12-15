@@ -31,9 +31,22 @@ A dimension is anything a deal can be grouped by:
 - every property on the deal's account, except its name, domain, employee count and
   revenue;
 - the account's size band, from its employee count: 1-10, 11-50, 51-200, 201-1000, 1001+;
+- the products the deal is for, from a product column (the dimension `product`);
 - every fact type, where a deal can hold several values at once.
 
 If a deal and its account both have a property with the same name, the deal's is used.
+
+## Which text counts
+
+Buyer evidence is conversations, Slack threads and feedback. That list is fixed in the code,
+not in `ontology.toml`, so a file you edit cannot change it.
+
+- Product docs never count. A fact that reaches one by any path is left out of every count.
+- A Slack thread counts against a deal only when its channel names that deal. A thread linked
+  only to a company is not in won-vs-lost patterns.
+- Feedback never reaches won-vs-lost patterns. It comes from customers, nearly all of them won
+  deals, so every feature request would look like it "wins more" by construction. Feedback facts
+  show on the company, and in the tallies under "not a deal".
 
 ## One comparison
 
@@ -73,7 +86,7 @@ The adjusted figure is returned as `q_value`.
 
 Results labelled `no clear difference` are counted and not listed. `hunter_find_patterns`
 returns how many there were. The threshold of five can be raised with its `min_deals`
-parameter.
+parameter, never lowered: a smaller number is read as five.
 
 `hunter_win_loss`, which counts by one dimension without testing, uses two labels: `counted`
 for a group with at least five decided deals, and `insufficient data` for a smaller group,
@@ -118,7 +131,7 @@ A result also lists what Hunter did not test.
 |---|---|
 | `insufficient` | Values with fewer than five decided deals. The 40 largest are listed |
 | `one_sided` | A field recorded for only one outcome, such as a lost reason, when at least three deals have it. It is tallied, not compared, because there is no other side |
-| `skipped` | A dimension not compared, with its reason: more than 30 distinct values, such as a free-text field, or a column that restates whether the deal was won or lost, such as "Closed Reason" |
+| `skipped` | A dimension not compared, with its reason: more than 30 distinct values, such as a free-text field, or a column that restates whether the deal was won or lost, such as "Closed Reason", or a probability, forecast, weighted or projected field worked out from the stage, or a date of entering closed won or closed lost, or a lifecycle field that a CRM moves to customer at a win |
 
 A value that every known deal has is not tested either, because there is nothing to compare
 it with.
@@ -141,3 +154,10 @@ it with.
 
 Hunter's output never uses words such as "proven" or "drives". Claude is told to give each
 pattern's counts and label in the same sentence, and to say plainly when nothing passed.
+
+## Patterns and estimated chances
+
+A pattern says which values separate won deals from lost ones, in counts. An estimated chance
+says what your history suggests for one open deal, with an interval, and is checked by replaying
+that history. They are different things: a value can be a strong pattern and still move an
+estimate very little, and neither says why. See [Estimated chances](prediction.md).

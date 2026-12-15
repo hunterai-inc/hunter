@@ -36,6 +36,11 @@ def current(con) -> dict | None:
 
 
 def _describe(con, target_id, inputs):
+    from . import plan  # here, not at the top: plan uses this module's helpers
+
+    if plan.current(con):
+        raise ValueError("A plan is approved, so the target is not used: change the plan instead "
+                         "(outreach_preview save_plan), or retire it (outreach_preview retire_plan).")
     t = validate(inputs)
     active = checks.active_set(con)
     fit = (f"Fit is judged by the {len(active['checks'])} active checks." if active
@@ -56,9 +61,9 @@ def _apply(con, target_id, inputs, actor):
 ACTIONS = {"save_target": (_describe, _apply)}
 
 
-def config(con) -> sb.SellbirdConfig:
-    """Sellbird's settings object, built in code from the target and the outreach settings. No file is read."""
-    t = current(con)
+def config(con, t: dict | None = None) -> sb.SellbirdConfig:
+    """Sellbird's settings object, built in code from the target (or a plan segment's) and the outreach settings."""
+    t = t or current(con)
     if not t:
         raise ValueError("Save a target first (outreach_preview with save_target).")
     s = settings.current(con) or {}

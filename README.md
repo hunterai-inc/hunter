@@ -9,7 +9,7 @@
 
 <p align="center">
 Hunter turns the business data you already have into a Revenue Ontology.
-It learns why you win, then finds and follows up with the companies most like your wins.
+It learns why you win, then finds companies like the ones you won, checks each one's fit, and follows up.
 It runs as tools inside Claude, and keeps your data on your computer.
 It is your company's revenue second brain.
 </p>
@@ -23,8 +23,10 @@ It is your company's revenue second brain.
   <a href="https://github.com/hunterai-inc/hunter/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/hunterai-inc/hunter?style=flat&logo=github&label=stars&color=333333"></a>
 </p>
 
-> Everything below is built and tested. No company has used Hunter yet, and no release is
-> published yet: the install steps work once the first release is out.
+> Everything below is built and tested on invented data. No company has used Hunter yet.
+> No release is published: Claude Code installs Hunter from this repository, and the Claude
+> Desktop file needs a release. Hunter keeps its files on your computer, and Claude, a hosted
+> model, reads the data Hunter gives it.
 > See [What Hunter will and will not claim](#what-hunter-will-and-will-not-claim).
 
 ## The report
@@ -45,12 +47,14 @@ Execution acts on it.
 
 | Layer | | What happens | More |
 |---|---|---|---|
-| Revenue Ontology | **Plug in what you have** | CSV exports, call and email transcripts, records from a connector you already added to Claude, or Sellbird on the same computer. Importing the same file twice changes nothing. | [Connecting your data](docs/connecting-your-data.md) |
-| Revenue Ontology | **Read the conversations** | Claude reads each call or thread and records what the buyer said: objections, buying reasons, pains, competitors, decision criteria and buyer roles. Hunter refuses any fact whose quote is not in the source, word for word. | [Facts and quotes](docs/facts-and-quotes.md) |
+| Revenue Ontology | **Plug in what you have** | CSV exports, call and email transcripts, the Slack channels you name (never direct messages), your product docs, customer feedback, records from a connector you already added to Claude, or Sellbird on the same computer. Importing the same file twice changes nothing. | [Connecting your data](docs/connecting-your-data.md) |
+| Revenue Ontology | **Read the conversations** | Claude reads each call, email thread, Slack thread and piece of feedback and records what the buyer said: objections, buying reasons, pains, competitors, decision criteria, buyer roles, buying signals and feature requests, and the seller's moves the buyer responded to. Hunter refuses any fact whose quote is not in the source, word for word. Your product docs are kept apart and never count as what a buyer said. | [Facts and quotes](docs/facts-and-quotes.md) |
 | Intelligence | **Count what separates won from lost** | Hunter compares closed deals with Fisher's exact test, corrects for the number of comparisons it made, and labels each pattern strong, preliminary, no clear difference or insufficient data. | [Patterns and statistics](docs/patterns-and-statistics.md) |
 | Intelligence | **Answer in chat** | "Why are we losing deals?" gets counts with their denominators and the quotes behind them. Three goals: who buys, who books a meeting, who replies. | [Tools](docs/tools.md) |
 | Intelligence | **Write the report** | One HTML page and a text file with the same numbers, saved on your computer. | [The report](docs/how-it-works.md#the-report) |
-| Execution | **Find and email new customers** | Hunter finds companies from a free map search, a paid provider you approve, or your own list. It checks each one's fit from its own website, drafts the emails with you, and sends only what you approved, from your own Gmail. | [Outreach](docs/outreach.md) |
+| Execution | **Find and email new customers** | Hunter finds companies from a free map search (OpenStreetMap), Wikidata, a paid provider you approve, or your own list. It checks each one's fit from its own website, drafts the emails with you, and sends only what you approved, from your own Gmail. | [Setting up outreach](docs/setup-outreach.md) · [Outreach](docs/outreach.md) |
+| Execution | **A GTM plan that adapts to your results** | Hunter keeps a written plan: who to look for, what to say, and how to split each batch between two or three ways of doing it. Once each person's reply window closes, the next split tilts towards what gets interested replies; every arm keeps at least 20% of a batch, and an arm with too many opt-outs or bounces pauses itself. You approve every change to the plan. At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm. | [Outreach](docs/outreach.md#the-gtm-plan) |
+| Execution | **Work beside the outbound tool you already use** | Hunter imports the results you export from Instantly, Smartlead, lemlist, Apollo or HubSpot sequences, and your inbound leads, and counts them in its patterns, apart from its own sends. The plan's split uses only Hunter's own sends. It can export an approved plan's leads and emails as a file for Instantly, Smartlead or lemlist; you upload it. Hunter sends nothing through those tools and never emails anyone it exported. The column names are Hunter's reading of each tool's files and are not confirmed against a real one yet; a column it does not know is reported, never guessed. | [Outreach](docs/outreach.md#using-another-tool-to-send) |
 | Execution | **Steer an existing Sellbird** | With a Sellbird you already run: Hunter drafts a short brief from the strong patterns. If you approve the exact text, it goes into the knowledge file Sellbird's agents read. | [Outreach](docs/outreach.md#connecting-an-existing-sellbird) |
 
 ```text
@@ -79,7 +83,7 @@ does the counting.
 |---|---|
 | Model API key | **None.** Hunter calls no model. |
 | CRM key | **None.** A connector you added to Claude pulls the records, and Claude passes them over. |
-| Network | The brain (`hunter-ai`) makes **no network calls** and holds no keys. The outreach package (`hunter-outreach`) reaches company websites, the search providers you approve, and Gmail. It keeps the Gmail permission in this computer's keychain. |
+| Network | The brain (`hunter-ai`) makes **no network calls** and holds no keys. The outreach package (`hunter-outreach`) reaches company websites (never your own network), the search providers you approve (OpenStreetMap and Wikidata among them), the email-checking providers whose keys you save, Google's sign-in and Gmail, DNS and rdap.org for the domain check, and, unless you turn it off, a small company's own mail server to check an address. [Privacy and data](docs/privacy-and-data.md#what-hunter-outreach-reaches-stores-and-keeps) lists each one. It keeps the Gmail permission in this computer's keychain. |
 | Your data | SQLite files in a folder on your computer. |
 | Price | Free and open source. You pay for your Claude plan and nothing for Hunter. A paid search or email-checking provider costs money only if you choose one and approve the spend. |
 
@@ -88,20 +92,21 @@ Claude itself is a hosted model, so what Claude reads through Hunter is part of 
 
 ## Quick start
 
-**Claude Desktop.** Open the `hunter.mcpb` file from this repository's
-[releases](https://github.com/hunterai-inc/hunter/releases). Claude installs it, and there
-is nothing else to set up. This works once the first release is out; none is published yet.
-
-**Claude Code.**
+**Claude Code.** This installs Hunter from this repository, with both the brain and outreach.
 
 ```text
 /plugin marketplace add hunterai-inc/hunter
 /plugin install hunter@hunter
 ```
 
-The Claude Code plugin needs [uv](https://docs.astral.sh/uv/) on the machine.
+The plugin needs two free tools on the computer: [uv](https://docs.astral.sh/uv/) for both
+parts, and git for outreach. Installing them once needs a terminal command; Claude Code can run
+it for you after you approve it. See [Before you start](docs/setup-outreach.md#before-you-start-uv-and-git).
 
-The Claude Desktop file holds the brain only. Outreach needs the Claude Code plugin.
+**Claude Desktop.** No release is published yet, so there is no `hunter.mcpb` file to open.
+When one is published, it will be on this repository's
+[releases](https://github.com/hunterai-inc/hunter/releases) page. The Claude Desktop file holds
+the brain only. Outreach needs the Claude Code plugin.
 
 ### See it on an invented company
 
@@ -115,6 +120,10 @@ Show me the Hunter demo.
 Set up outreach.
 ```
 
+Outreach needs your own Google sign-in client, a sending domain with the right records, and a
+postal address. [Setting up outreach](docs/setup-outreach.md) walks through each step, including
+Google's 7-day sign-in limit and how to avoid it.
+
 ### Plug in what you have
 
 ```text
@@ -125,6 +134,7 @@ Set up Hunter with the exports in the Sales exports folder on my Desktop.
 |---|---|---|
 | Export files (CSV) and call or email transcripts | Tell Claude where they are | Large exports. 20,000 deals imported in about 2 seconds and were analysed in under 1 second on a laptop; nothing larger has been measured. |
 | A connector you already added to Claude, such as HubSpot | Claude pulls the records and passes them to Hunter. The brain holds no keys. | Hundreds of records |
+| Slack, product docs and customer feedback | You name the Slack channels first. Then Claude imports the export, the docs folder or the feedback file, or passes records from your Slack or help desk connector | What buyers say outside calls and email, and what you sell. See [Slack](docs/connecting-your-data.md#slack) |
 | [Sellbird](https://github.com/ethanplusai/sellbird) on the same computer | Hunter reads Sellbird's database, read-only | Everything Sellbird has done |
 
 HubSpot and Salesforce column names are recognised. Other columns are kept and become
@@ -151,7 +161,7 @@ The brain's server needs no model and no key. It is packaged for Claude Code and
 no other MCP client has been tried. The Claude Code plugin starts a second server, for outreach,
 beside it. The Claude Desktop extension file holds the brain only.
 
-Claude talks to the brain through twenty-one tools.
+Claude talks to the brain through twenty-three tools.
 
 ### Start here
 
@@ -165,27 +175,34 @@ Claude talks to the brain through twenty-one tools.
 
 | Tool | What it does |
 |---|---|
-| `hunter_import` | Imports a CSV export, or a folder of exports and conversation files. Safe to repeat. |
-| `hunter_add_records` | Takes records Claude pulled from a connector, at most 200 per call. |
+| `hunter_import` | Imports a CSV export, a folder of exports and conversation files, a Slack export, product docs, a feedback file, another outbound tool's results or inbound leads. Safe to repeat. |
+| `hunter_add_records` | Takes records Claude pulled from a connector (a CRM, Slack, a help desk) or doc text it read, at most 200 per call. |
 | `hunter_connect_sellbird` | Reads Sellbird's companies, people, replies and signals. Read-only. |
 
 ### Read conversations
 
 | Tool | What it does |
 |---|---|
-| `hunter_next_conversation` | Hands Claude the next unread conversation, the fact types and the vocabulary already in use. |
-| `hunter_record_facts` | Stores what the buyer said. A fact whose quote is not in the text is refused. |
+| `hunter_next_conversation` | Hands Claude the next unread conversation, Slack thread or piece of feedback, the fact types and the vocabulary already in use. Never a product doc. |
+| `hunter_record_facts` | Stores what the buyer said. A fact whose quote is not in the text is refused, and in Slack a buyer fact must quote a buyer's own message. |
 | `hunter_review_fact` | Marks one fact confirmed or rejected when you say it is right or wrong. |
 
 ### Ask
 
 | Tool | What it does |
 |---|---|
-| `hunter_find_patterns` | Everything that separates deals where a goal happened from deals where it did not, with counts and a label. |
-| `hunter_win_loss` | Counts for a goal, overall or grouped by one dimension such as industry or objection. |
+| `hunter_find_patterns` | Everything that separates deals where a goal happened from deals where it did not, with counts, a label and how many deals came from each source. |
+| `hunter_win_loss` | Counts for a goal, overall or grouped by one dimension such as industry or objection, and how many deals came from each source. |
 | `hunter_search` | Finds accounts, contacts, deals or conversations by name or any property value. |
 | `hunter_get` | One object in full: each property with the record it came from, its links, and its facts with quotes. |
 | `hunter_sql` | One read-only SELECT, for questions the other tools do not cover. |
+
+### Estimate
+
+| Tool | What it does |
+|---|---|
+| `hunter_predict` | The estimated chance for each open deal or person emailed, from your own history, with its interval, tier and label. |
+| `hunter_backtest` | How those estimates would have done on your past deals, replayed month by month. |
 
 ### Hand over
 
@@ -206,18 +223,18 @@ Claude talks to the brain through twenty-one tools.
 
 ### Outreach tools
 
-The outreach server has seventeen more.
+The outreach server has nineteen more.
 
 | Tool | What it does |
 |---|---|
 | `outreach_status` | Where outreach stands: setup, drafts, waiting, sent, held with reasons, replies, opt-outs, bounces, and the next step. |
-| `outreach_preview` | Says what an outreach action will do and returns its preview id. |
+| `outreach_preview` | Says what an outreach action will do and returns its preview id. One action exports an approved plan as a file for another outbound tool. |
 | `outreach_run` | Runs a previewed outreach action, once, after your yes. |
 | `outreach_connect_gmail` | Opens Google's sign-in and keeps the Gmail permission in this computer's keychain. |
 | `outreach_check_domain` | Checks the sending domain's MX, SPF, DKIM and DMARC records, its age and blocklists, each with a plain fix. |
 | `outreach_save_key` | Keeps a paid provider's key in the keychain, read from a file holding only the key. |
-| `outreach_find_options` | The search sources, the saved target, and what your wins have in common. |
-| `outreach_import_list` | Uses your own list of companies instead of a search. |
+| `outreach_find_options` | What to plan from: the sources (Wikidata among the free ones), your wins, patterns, buyer quotes, your own pages and description, and the plan's rules. Looks up Wikidata industries by name. |
+| `outreach_import_list` | Uses your own list of companies instead of a search, under one of the plan's segments when a plan is approved. |
 | `outreach_next_company` | The next company to check, with the saved text of its own website and the fit checks. |
 | `outreach_find_person` | For a company that fits: finds the person to email on its site and grades the address. |
 | `outreach_draft_context` | What to write one company's three emails from. |
@@ -226,7 +243,9 @@ The outreach server has seventeen more.
 | `outreach_sort_reply` | Sorts one reply as interested, not now, no or out of office, with a quote. |
 | `outreach_pause` | Stops every send at once. |
 | `outreach_mark_fit` | Records your judgment of whether a contacted company was a real fit. |
-| `outreach_report` | Reply rates by angle, source and fit check, with Hunter's labels, and the trial's counts. |
+| `outreach_report` | Replied (opt-outs left out), opted out and interested, by angle, source, fit check and plan arm, with Hunter's labels, other tools' sends on their own line, and the trial's counts. |
+| `outreach_plan` | The approved plan and each arm's counts, chance of being best from these counts, label and guardrail state, the next split, and the caveat. |
+| `outreach_read_own_site` | Reads your own website and saves it, with your description of who you sell to, for the plan to quote. |
 
 Every parameter and return value: [Tools](docs/tools.md).
 
@@ -237,13 +256,15 @@ you approve it.
 
 1. You set up once: your sender name, your Gmail address, a postal address for the footer, a
    daily limit and sending hours. You sign in to Google in your browser, with your own Google
-   sign-in client. Hunter checks your sending domain and explains any fix.
-2. Hunter proposes a target from what your wins have in common, with the counts behind it. You edit it and approve it.
-3. Hunter finds companies, from a free source first or from your own list. A paid search shows its cost first.
+   sign-in client. Hunter checks your sending domain and explains any fix. Step by step:
+   [Setting up outreach](docs/setup-outreach.md).
+2. Hunter proposes a plan from your wins, or, with none yet, from your own website and a few sentences on who you sell to. Every pain and proof in it quotes its source word for word. You edit it and approve it.
+3. Hunter finds companies for each segment of the plan, from a free source first (OpenStreetMap, or Wikidata, which lists mostly larger, well-known companies) or from your own list. A paid search shows its cost first.
 4. Claude checks each company's fit from its own website, with a word-for-word quote for every answer.
 5. Hunter finds the person to email and grades the address. An address it is not sure of waits.
 6. Claude drafts three emails per company with you. You approve them in one preview that shows every recipient, text and time.
 7. A small background sender sends the approved emails at their times. It checks six things before every email. A reply, a bounce or an opt-out stops that person's follow-ups at once.
+8. As reply windows close (14 days after a person's last email), the counts tilt the next split towards the arm getting interested replies. Every change to the plan itself is shown to you first. At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm.
 
 Say "pause outreach" and every send stops. Details: [Outreach](docs/outreach.md).
 
@@ -285,6 +306,7 @@ your chat with Claude, like anything else you show it: see
 - **Every pattern has a label.** Strong, preliminary, or no clear difference. Hunter tests
   many comparisons at once and corrects for that.
 - **A pattern is not a cause.** Hunter says what differs, not why.
+- **Estimated chances, never "will close".** Every estimate carries its interval, tier and label, and is checked by replaying your own history.
 - **No fact without a quote.** A model cannot add a claim that the source does not contain.
 - **Not measured is not zero.** The report lists what is missing: unread conversations,
   unlinked files, skipped rows.
@@ -302,7 +324,7 @@ Everything lives in one folder, outside any repository.
 Inside it, each workspace is a folder with one SQLite file, `hunter.db`. Your data is in the
 workspace `default`. The demo's invented company is in the workspace `demo`, apart from
 yours. Reports go in the workspace's `reports` folder, and backups of Sellbird's knowledge
-file in `sellbird-backups`. Outreach keeps its records in the workspace's `outreach` folder. To remove everything Hunter holds, delete the folder.
+file in `sellbird-backups`. Outreach keeps its records in the workspace's `outreach` folder. To remove everything Hunter holds, delete the folder. Outside it, Hunter may have written export files to a folder you named and, on a Mac, the sender's login item; Privacy and data says how to remove each.
 
 More: [Privacy and data](docs/privacy-and-data.md#where-your-files-live).
 
@@ -328,15 +350,38 @@ This measures the counting and statistics only. It does not measure how well an 
 conversations. Full output and caveats: [bench/RESULTS.md](bench/RESULTS.md) and
 [Benchmark](docs/benchmark.md).
 
+`bench/predict/` grades the estimated chances. On invented deals with no signal, the runs
+labelled `backtested` (false alarms), of 20 at each size, were 0 at 15, 0 at 30, 0 at 60, 1 at
+120, 0 at 300 and 0 at 600 decided deals. On invented deals with a planted signal, at 600 decided
+deals, 20 of 20 runs were labelled `backtested`, and the mean gap between Hunter's estimate and
+the true chance was 0.0508. 2,000 invented decided deals ran through `hunter_backtest` in 4.2
+seconds.
+
+On the whole UCI Bank Marketing file (CC BY 4.0; credit in
+[bench/predict/README.md](bench/predict/README.md)), 45,211 bank telemarketing calls from 2008 to
+2010, of which the 24-month replay scored 17,495, the tier used was T2, the model, with a Brier
+skill of 0.2623 against the overall rate (90% interval 0.2514 to 0.2733). The success rate in that
+file drifts over time, so part of this skill may come from the overall rate being badly
+calibrated: the base-rate tier's eight calibration rows (equal estimates share a row) estimated
+0.05 to 0.109 against observed rates from 0.096 to 0.52. Its verdict was "better than your
+overall rate". Neither is a real B2B pipeline: bank calls are not B2B email, and the invented
+deals are invented.
+
+**With fewer deals, expect less.** With the same planted signal, the runs labelled `backtested`
+were 0 of 20 at 15 decided deals (all insufficient data), 0 of 20 at 30, 1 of 20 at 60 and 0 of
+20 at 120, against 20 of 20 at 300. On samples of the bank file, they were 1 of 20 at 100 calls,
+1 of 20 at 200 and 11 of 20 at 400. And with no signal at all, 1 of 20 runs at 120 decided deals
+was labelled `backtested`: a false alarm. Below about 300 decided deals, expect your overall
+rate, or "not clearly better than your overall rate". Full output:
+[bench/predict/RESULTS.md](bench/predict/RESULTS.md).
+
 ## Not built yet
 
 - Writing anything back to a CRM.
-- A GTM plan that adapts to your results: learning that changes the next batch.
 - Drafted answers to replies, booking meetings, and mailboxes other than Gmail. See
   [Roadmap](docs/roadmap.md).
-- Predictions checked against your own history.
-- Slack, product docs and customer feedback as sources.
-- Working with outbound tools other than Sellbird.
+- Reading other outbound tools' results through their APIs, or sending through those tools.
+  Their CSV exports are imported, and approved plans exported as files, today.
 - Shared team workspaces.
 - Matching one deal across two sources. A deal that is in both your CRM and Sellbird is
   counted twice, so load one or the other for the same deals.
@@ -345,8 +390,9 @@ Known limits: Hunter compares deals as if each were independent, and does not un
 fields that move together. In Sellbird, a deal you mark lost for someone who never replied
 is not counted as a loss, because Sellbird also uses that stage for bounces and opt-outs.
 
-The Claude Desktop extension file is built and its server starts from the unpacked file.
-It has not yet been installed in Claude Desktop by a real user.
+The Claude Desktop extension file can be built from a checkout, and its server started from
+the unpacked file. No release holds it yet, and it has not been installed in Claude Desktop by
+anyone.
 
 The full list, including what has never been tried: [Roadmap](docs/roadmap.md).
 
@@ -354,12 +400,14 @@ The full list, including what has never been tried: [Roadmap](docs/roadmap.md).
 
 | Guide | What's in it |
 |---|---|
-| [How Hunter works](docs/how-it-works.md) | Who does what, the four data layers, the report, the demo, and what is in the repository |
-| [Connecting your data](docs/connecting-your-data.md) | Export files, transcripts and connector records; every column name Hunter recognises |
-| [Facts and quotes](docs/facts-and-quotes.md) | The six fact types, the quote check, the vocabulary, and correcting a fact |
+| [How Hunter works](docs/how-it-works.md) | Who does what, the four levels of storage, the report, the demo, and what is in the repository |
+| [Connecting your data](docs/connecting-your-data.md) | Export files, transcripts, Slack, product docs, feedback and connector records; every column name Hunter recognises |
+| [Facts and quotes](docs/facts-and-quotes.md) | The nine fact types, the quote check, the Slack rule, and correcting a fact |
 | [Patterns and statistics](docs/patterns-and-statistics.md) | What is compared, the test, the four labels, and how to read a result |
+| [Estimated chances](docs/prediction.md) | What the estimates answer, the three tiers, the guard, the replay, and how to read a label |
+| [Setting up outreach](docs/setup-outreach.md) | uv and git, the Google sign-in client and its 7-day limit, the sending domain, the postal address and the daily ramp |
 | [Outreach](docs/outreach.md) | Finding, fit checks, drafts, approval, the sender and its six checks, Gmail, and connecting an existing Sellbird |
-| [Tools](docs/tools.md) | All thirty-eight tools, with parameters and return values |
+| [Tools](docs/tools.md) | All forty-two tools, with parameters and return values |
 | [Privacy and data](docs/privacy-and-data.md) | Where files live, what Hunter reads and writes, and what leaves your computer |
 | [Benchmark](docs/benchmark.md) | How the pattern finder is graded, the measured results, and what they do not show |
 | [Troubleshooting](docs/troubleshooting.md) · [Known issues](docs/known-issues.md) · [Roadmap](docs/roadmap.md) | Fixing common problems, what is known to be wrong, and what is built, untried and not built |
@@ -396,7 +444,10 @@ the email you approved.
 | Package | Folder | License | Network and keys |
 |---|---|---|---|
 | `hunter-ai`, the brain | `src/hunter` | Apache-2.0 | None |
-| `hunter-outreach` | `outreach/` | AGPL-3.0-only, because it is built on Sellbird's AGPL-3.0 code | Company websites, approved search providers, Gmail; the Gmail permission is kept in the keychain |
+| `hunter-outreach` | `outreach/` | AGPL-3.0-only, because it is built on Sellbird's AGPL-3.0-only code | Company websites, approved search providers, email-checking providers with saved keys, Google's sign-in and Gmail, DNS, rdap.org and, unless turned off, a company's mail server; the Gmail permission is kept in the keychain |
 
-A bundle containing both packages is AGPL-3.0 as a whole. See [outreach/NOTICE](outreach/NOTICE).
+A bundle containing both packages is AGPL-3.0-only as a whole. See [outreach/NOTICE](outreach/NOTICE).
+Outreach's free map search uses OpenStreetMap data, © OpenStreetMap contributors, available
+under the Open Database License (ODbL). Data sources and their licences:
+[What Hunter reuses](docs/open-source-reuse.md#data-sources).
 For the brain, see [LICENSE](LICENSE) and [NOTICE](NOTICE).

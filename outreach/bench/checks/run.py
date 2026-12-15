@@ -1,7 +1,9 @@
 """Run the check benchmark against the real Claude Code CLI, the way the connector asks it.
 
 Run by hand, not in CI: it needs Claude Code signed in and uses your plan's usage.
-    uv run --project outreach python bench/checks/run.py
+    uv run --project outreach python outreach/bench/checks/run.py
+
+It reaches Sellbird's Claude Code runtime through hunter_outreach.sb, as every outreach module reaches Sellbird.
 """
 
 from __future__ import annotations
@@ -13,10 +15,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import judge  # noqa: E402  (the fixed prompt this benchmark grades)
 import sites  # noqa: E402
 
 from hunter.facts import quote_problem  # noqa: E402
-from hunter_outreach import judge  # noqa: E402
+from hunter_outreach import sb  # noqa: E402
 
 CHECKS = [
     {"slug": "phone_only_booking", "question": "Is booking done by phone only, with no online booking?", "role": "must"},
@@ -65,16 +68,14 @@ def score(truth: dict, answers: list[dict] | None, pages: list[dict], evidence: 
 def ask(prompt: str):
     """The model's reply as parsed JSON, or "failed" when the CLI could not be run or did not reply with JSON."""
     try:
-        from sellbird import claude_runtime
-        from sellbird.brain import Brain
-
+        claude_runtime, extract_json = sb.claude_cli()
         command = claude_runtime.build_command(claude_runtime.check_cli())
         with claude_runtime.isolated_cwd() as cwd:
             done = subprocess.run(command, input=prompt + JSON_ONLY, capture_output=True, text=True, cwd=cwd,
                                   env=claude_runtime.runtime_env(cwd), timeout=120)
         if done.returncode:
             return "failed"
-        return Brain._extract_json(json.loads(done.stdout).get("result", ""))
+        return extract_json(json.loads(done.stdout).get("result", ""))
     except Exception:  # one bad reply must not end the run
         return "failed"
 

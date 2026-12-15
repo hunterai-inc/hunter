@@ -132,3 +132,81 @@ def test_a_conversation_whose_facts_were_all_refused_goes_to_the_back(world):
 
 def test_a_quote_padded_with_spaces_is_still_too_short():
     assert facts.quote_problem("ab" + " " * 40, "ab cd") is not None
+
+
+SIGNAL = "We need this live before our peak season starts in March."
+REQUEST = "Could the planner send each driver a text when the route changes?"
+STRATEGY = "Rep: I can run a two-week pilot on your busiest depot first."
+
+
+@pytest.fixture
+def said(world, tmp_path):
+    """A second call on the Acme deal with a buying signal, a feature request and a seller's move."""
+    from hunter import ingest
+
+    (tmp_path / "calls" / "c.md").write_text(f"deal: Acme expansion\n\nBuyer: {SIGNAL}\nBuyer: {REQUEST}\n{STRATEGY}\nBuyer: Yes, that works.\n")
+    ingest.import_conversations(world, tmp_path / "calls")
+    return world
+
+
+def test_the_ontology_has_nine_fact_types_and_four_interaction_kinds():
+    from hunter import store
+
+    onto = store.ontology()
+    assert list(onto["facts"]) == ["objection", "buying_reason", "pain", "competitor", "decision_criterion", "buyer_role",
+                                   "buying_signal", "feature_request", "strategy"]
+    assert set(onto["interaction_kinds"]) == {"conversation", "slack_thread", "feedback", "product_doc"}
+    assert "product" in onto["objects"]
+    assert {"deal_product", "interaction_product", "interaction_contact"} <= set(onto["links"])
+
+
+@pytest.mark.parametrize("kind, quote", [("buying_signal", SIGNAL), ("feature_request", REQUEST), ("strategy", STRATEGY)])
+def test_each_new_fact_type_is_stored_with_a_true_quote_and_refused_with_a_changed_one(said, kind, quote):
+    call = interaction(said, "c.md")
+    changed = quote.rstrip(".") + " right away."
+    result = facts.record(said, call, [{"type": kind, "value": "some value", "quote": quote},
+                                       {"type": kind, "value": "other value", "quote": changed}])
+    assert result["saved"] == [{"type": kind, "value": "some value"}]
+    assert [r["reason"] for r in result["refused"]] == ["The quote does not appear word for word in the conversation."]
+
+
+def test_a_conversation_is_stored_with_the_kind_conversation(world):
+    import json
+
+    props = json.loads(world.execute("SELECT props FROM object WHERE id=?", (interaction(world, "a.md"),)).fetchone()["props"])
+    assert props["kind"] == "conversation" and props["type"] == "call"
+
+
+@pytest.fixture
+def people(world):
+    """Three contacts: one at the Acme deal's account, one at an account no conversation is about, one with an imported role."""
+    from hunter import ingest
+
+    ingest.import_rows(world, "contact", [{"email": "jo@acme.example", "name": "Jo Acme"},
+                                          {"email": "ray@cedar.example", "name": "Ray Cedar"},
+                                          {"email": "kai@acme.example", "name": "Kai Acme", "role": "Champion"}], "hubspot")
+    return world
+
+
+def test_a_buyer_role_with_a_linked_contact_sets_that_contact_s_role(people):
+    import json
+
+    call = interaction(people, "a.md")
+    out = facts.record(people, call, [{"type": "buyer_role", "value": "economic buyer", "quote": COMPLEX, "contact": "Jo@Acme.example"}])
+    assert out["role_set"] == ["jo@acme.example"]
+    row = people.execute("SELECT props, prop_source FROM object WHERE key='jo@acme.example'").fetchone()
+    source = people.execute("SELECT kind, source_id FROM source_record WHERE id=?", (json.loads(row["prop_source"])["role"],)).fetchone()
+    assert json.loads(row["props"])["role"] == "economic buyer" and tuple(source) == ("interaction", "calls/a.md")
+
+
+def test_a_buyer_role_for_an_unlinked_or_imported_contact_is_stored_without_setting_the_role(people):
+    import json
+
+    out = facts.record(people, interaction(people, "a.md"), [
+        {"type": "buyer_role", "value": "economic buyer", "quote": COMPLEX, "contact": "ray@cedar.example"},
+        {"type": "buyer_role", "value": "blocker", "quote": "We want quotes out the same day.", "contact": "kai@acme.example"}])
+    assert len(out["saved"]) == 2 and "role_set" not in out
+    assert [r["contact"] for r in out["role_not_set"]] == ["ray@cedar.example", "kai@acme.example"]
+    assert "not linked" in out["role_not_set"][0]["reason"] and "import" in out["role_not_set"][1]["reason"]
+    roles = {r["key"]: json.loads(r["props"]).get("role") for r in people.execute("SELECT key, props FROM object WHERE type='contact'")}
+    assert roles == {"jo@acme.example": None, "ray@cedar.example": None, "kai@acme.example": "Champion"}

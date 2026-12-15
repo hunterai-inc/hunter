@@ -8,6 +8,7 @@ Sellbird connector, reads the pages and hands answers back.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -99,6 +100,28 @@ def save_page(con, account_id: int, url: str, text: str, fetched_at: str | None 
     return page_id
 
 
+OWNER_KINDS = ("owner_page", "owner_description")
+
+
+def save_owner_text(con, kind: str, text: str, url: str = "") -> int:
+    """Store the owner's own words, a page of their own site or the description they gave in chat. Does not commit.
+
+    Each distinct text is a record of its own, so a quote checked against it can be checked again after
+    the owner's site changes. Owner records are never cleared with prospects' pages (`expire_pages`).
+    """
+    if kind not in OWNER_KINDS:
+        raise ValueError("The kind of an owner record is owner_page or owner_description.")
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("There is no text to save.")
+    if kind == "owner_page" and not url:
+        raise ValueError("A page of the owner's site needs its url.")
+    digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+    key = f"{url if kind == 'owner_page' else 'description'}#{digest}"
+    record, _ = ingest.put_source(con, "owner", kind, key, {"url": url} if url else {}, text, now())
+    return record
+
+
 def pages(con, account_id: int) -> list[dict]:
     rows = con.execute(
         "SELECT id, source_id, text, source_ts FROM source_record WHERE source='web' AND kind='web_page'"
@@ -121,8 +144,7 @@ def expire_pages(con, days: int = PAGE_DAYS) -> int:
 # --- leads ---------------------------------------------------------------------------
 
 # Hosts where many businesses keep a page. A page there is not a website of the company's own.
-SHARED_HOSTS = {h for host in ("sites.google.com", "facebook.com", "instagram.com", "linktr.ee", "yelp.com")
-                for h in (host, f"www.{host}")}
+SHARED_HOSTS = {h for host in ingest.SHARED_HOSTS for h in (host, f"www.{host}")}  # one list, kept in ingest
 NO_SITE = "there is no website of its own to check"
 
 
@@ -131,7 +153,7 @@ def own_site(domain: str | None) -> bool:
     host = ingest.norm_domain(domain)
     if not host:
         return False
-    return not any(host == shared or host.endswith("." + shared) for shared in SHARED_HOSTS | ingest.SHARED_HOSTS)
+    return not ingest.shared_host(host)
 
 
 def company_domain(con, company_id: str) -> str:
@@ -245,6 +267,20 @@ def _answer(got: dict | None, slug: str) -> str:
     return ((got or {}).get(slug) or {}).get("answer") or "unclear"
 
 
+QUOTE_NOT_FOUND = "quote not found on page"
+QUOTE_TOO_SHORT = f"quote too short (minimum {facts.MIN_QUOTE} characters)"
+PAGE_NOT_SAVED = "page not saved for this company"
+
+
+def _refusal(problem: str) -> str:
+    """facts.record_check's refusal as one of a few fixed reasons, so the agent fixes the right thing."""
+    if problem.startswith("The quote must be at least"):
+        return QUOTE_TOO_SHORT
+    if problem.startswith("That page was not saved"):
+        return PAGE_NOT_SAVED
+    return QUOTE_NOT_FOUND
+
+
 def record_answers(con, account_id: int, answers: list[dict], actor: str) -> dict[str, dict]:
     """Store one full reading of a company against the active check set, and commit.
 
@@ -269,10 +305,11 @@ def record_answers(con, account_id: int, answers: list[dict], actor: str) -> dic
             reason = "no usable answer"
         elif answer == "unclear":
             reason = " ".join(str(item.get("reason") or "not enough on the website").split())[:200]
-        elif _url_key(url) not in by_url or facts.record_check(con, account_id, slug, answer, quote, by_url[_url_key(url)]["page_id"], actor):
-            reason = "quote not found on page"
+        elif _url_key(url) not in by_url:
+            reason = PAGE_NOT_SAVED
         else:
-            reason = None
+            problem = facts.record_check(con, account_id, slug, answer, quote, by_url[_url_key(url)]["page_id"], actor)
+            reason = _refusal(problem) if problem else None
         if reason:
             log(con, "check_unclear", actor, target=target, check_set=current["id"], slug=slug, reason=reason)
             out[slug] = {"answer": "unclear", "reason": reason}
@@ -343,18 +380,6 @@ def ref(metric: str, **filters) -> str:
     return metric + ("?" + urlencode(sorted(clean.items())) if clean else "")
 
 
-def checking_status(con) -> dict:
-    row = con.execute("SELECT payload FROM event WHERE type='checking_status' ORDER BY id DESC LIMIT 1").fetchone()
-    return json.loads(row["payload"]) if row else {"state": "running", "reason": ""}
-
-
-def set_checking_status(con, state: str, reason: str = "") -> None:
-    """Note whether background checking is running or paused, once per change, and commit."""
-    if checking_status(con) == {"state": state, "reason": reason}:
-        return
-    log(con, "checking_status", "hunter", state=state, reason=reason)
-    con.commit()
-
 # --- the gate and the ranking --------------------------------------------------------
 
 QUOTE_SHOWN = 100
@@ -365,7 +390,7 @@ def _short(reason: str) -> str:
 
 
 def showing_sample(con) -> bool:
-    return bool(con.execute("SELECT 1 FROM source_record WHERE source='sample' LIMIT 1").fetchone())
+    return ingest.is_demo(con)
 
 
 def gate(con, company_id: str) -> tuple[str, str]:
@@ -620,12 +645,13 @@ def lead_detail(con, account_id: int) -> dict:
 
 
 def pattern_candidates(con) -> list[dict]:
-    """Winning patterns about what buyers said, which a website might show: ideas for new checks."""
+    """Winning patterns about what buyers said, which a website might show: ideas for new checks. Learned from the
+    CRM's and Hunter's own deals only, never from imported outbound or inbound history."""
     current = active_set(con) or {"checks": []}
     used = {f"{(c.get('pattern') or {}).get('dimension')}={(c.get('pattern') or {}).get('value')}" for c in current["checks"]}
     kinds = set(ontology()["facts"])
     keep = ("dimension", "value", "won", "n", "win_rate", "rest_win_rate", "label")
     return [
-        {k: p[k] for k in keep} for p in analyze.patterns(con, goal="won")["patterns"]
+        {k: p[k] for k in keep} for p in analyze.patterns(con, goal="won", exclude_origins=analyze.IMPORTED_ORIGINS)["patterns"]
         if p["dimension"] in kinds and p["direction"] == "wins more" and f"{p['dimension']}={p['value']}" not in used
     ]

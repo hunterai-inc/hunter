@@ -19,16 +19,50 @@ Where an item says it is for the security review, that review has not been done 
 
 ## Importing
 
+- **A Slack author with no email in either route is "person N".** No buyer fact can come from
+  their messages. The import result counts buyer-side messages, so a zero shows at once. Cold
+  email: no.
+- **"person N" numbers restart when a later import carries only part of a thread.** New unknown
+  authors are numbered after the highest number already stored, so one person can get two
+  numbers in one thread. Cold email: no.
+- **Slack's export layout is not a published format.** Hunter reads the layout it was tested on
+  and lists any day file it cannot read under `not_imported`. Cold email: no.
+- **A feedback row with no id whose text is edited comes in as a new row.** The result counts new
+  rows, so a jump is visible. Cold email: no.
+- **A contacts CSV with both a text-like column (Comments, Description) and a Title or Subject
+  column is read as feedback.** Import it with `kind` set to `contact`. Cold email: no.
 - **When two different deal exports are imported, "rows skipped on import" counts only the
   later file's skipped rows.** The number in the report's data gaps can be too low. Cold
   email: no. The number is only shown.
 
+- **Other tools' column and status names are unconfirmed.** None has been checked against a real
+  export. An unknown column or status is reported with its count, never guessed, so the first real
+  file may show columns under `unknown` until the layout is corrected. Cold email: no.
+- **Some auto-replies get through.** Tools differ on whether an auto-reply counts as a reply.
+  Hunter drops the ones a status names; a reply count alone cannot show one. Cold email: no.
+- **LinkedIn and call steps cannot be told from email steps.** No known column names a step's
+  channel, so such rows count as sends. A channel column is reported as unknown. Cold email: no.
+- **An inbound lead that is also a CRM deal is two deals.** The import says how many companies
+  this may affect; Hunter does not merge them. Cold email: no.
+
+
 ## Outreach
 
+- **Wikidata lists mostly larger, well-known companies.** Small firms are often missing, and a change to how Wikidata records industries or staff numbers would shrink results without an error. Cold email: no. Your own list and the other providers stay available.
+- **At the volumes outreach runs at, the GTM plan cannot rank plans or angles.** At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm. Cold email: no.
 - **The Claude Desktop extension file is the brain only.** Outreach needs the Claude Code
   plugin. Cold email: no. Without the outreach server, nothing is sent.
 - **Starting the sender at login works on macOS only.** On other systems the owner would have to
   start the sender another way. Cold email: no. A sender that is not running sends nothing.
+- **After the plugin is updated, the sender's login item can point at the old copy.** The login
+  item runs the Python inside the plugin's own folder. If an update moves that folder, the sender
+  stops until it is started again. `outreach_status` reads the login item and says to start the
+  sender again when its Python is gone or is not the one the server runs on; it does not watch
+  for this between check-ins. Cold email: no. A sender that is not running sends nothing; after
+  six days without an inbox read, sending pauses itself.
+- **A Google sign-in client left in "Testing" stops working after 7 days.** This is Google's
+  documented behaviour for an External client in Testing. Cold email: no. Every email waits until
+  you sign in again. See [Setting up outreach](setup-outreach.md#the-7-day-limit-and-why-it-matters).
 - **Sellbird's discovery reads a `.env` file found above its installed folder, if one exists
   there.** That is Sellbird's own behaviour, and Hunter does not change it. A stray file could
   supply a key you did not mean to use. Cold email: no. It affects finding companies, not sending.
@@ -56,18 +90,62 @@ Where an item says it is for the security review, that review has not been done 
   Cold email: that address could be written to again if it is found again later. Add it to your
   do-not-contact list in the outreach settings.
 
+- **A company's published address reaches whoever reads it.** When no named person's address can
+  be confirmed, Hunter emails the general address the company publishes on its own site
+  (`hello@`, `contact@`, `info@`). Someone else may read it first, and a published address can be
+  stale. Cold email: yes, to the company's own published inbox; a bounce cancels the follow-ups.
+- **A name with no Latin letters gives no guessed address.** Names are folded to plain letters
+  before an address is guessed (Ünlü becomes Unlu), but a name written only in, say, Cyrillic or
+  Chinese has none left, so Hunter guesses nothing for that person and falls back to the company's
+  published address. Cold email: no.
+- **Exported emails leave Hunter's checks.** Once another tool sends them, its own rules apply. A
+  person who opts out there is protected in Hunter only after you import that tool's results. The
+  do-not-contact file and the preview's words narrow this; they do not close it. Cold email: yes,
+  through the other tool.
+
+
 ## Politeness when reading websites
 
 - **Hunter does not obey a robots.txt `Crawl-delay`.** It leaves one second between its own
   requests to a site, which can be shorter than a delay the site asks for. Cold email: no.
 
+## Estimated chances
+
+- **Fields with no date are taken as known from the day a deal opened.** A CRM field filled in
+  during a deal, on open deals too, passes every guard rule, and makes the replay look better
+  than live estimates, because past months are scored with today's final values. Each result
+  lists the undated fields it used. Cold email: no.
+- **The amount is the value at close.** Hunter keeps one amount per deal, so a decided deal's
+  amount band is its final amount, not what it was while the deal was open. Cold email: no.
+- **For segment rates, a decided deal's fact types are taken as of its close, and an open deal's
+  as of today.** Long, lost deals hold more facts, so a fact type can look worse than it is. The
+  model's training rows at several ages reduce this, and the replay measures it. Cold email: no.
+- **A segment rate's interval is a little too narrow**, because it treats the fitted pull toward
+  the overall rate as exact. Cold email: no.
+- **`backtested` can happen by chance.** The label needs the lower end of a 90% interval above 0,
+  a one-sided 95% bound, so about 1 in 20 histories with no real signal could still be labelled
+  `backtested`. The label is worked out again each day, so it can change from one day to the
+  next. Cold email: no.
+- **Queued follow-ups are not visible to estimates.** A person emailed is counted as no 14 days
+  after their last sent email, even while a follow-up waits in the queue. Cold email: no.
+- **The calibration table counts predictions, not deals.** A deal scored in several months can
+  appear in more than one of its rows. Cold email: no.
+- **The guard's name rule leaves out some ordinary fields.** Any field whose name says outcome,
+  won, lost, closed, closedwon, closedlost, probability, forecast, weighted, projected or lifecycle is excluded, so a name such as
+  `forecasting_tool_used` is left out of patterns and estimates too. For estimates, so is a field
+  with a value such as customer, churned or won, even when it describes something else.
+  Excluding is the safe side for a leakage guard, and each one is listed with its reason. Cold
+  email: no.
+- **Reply estimates need volume.** Until 20 people emailed from Hunter have a decided answer,
+  `hunter_predict` with kind `prospect` says "Not enough data". Cold email: no.
+
 ## The benchmark
 
-- **The check benchmark (`bench/checks`) scores a quote as matching when it overlaps the true
-  quote in either direction.** A quote that is much longer or shorter than the true one can
+- **The check benchmark (`outreach/bench/checks`) scores a quote as matching when it overlaps the
+  true quote in either direction.** A quote that is much longer or shorter than the true one can
   still score as right, so the measured numbers can read a little high. Cold email: no. That
-  benchmark grades the same prompt the fit check uses, and it never decides a
-  send.
+  benchmark grades a fixed prompt (`judge.py`, beside it), not the reading Claude does in chat
+  with the skill, and it never decides a send.
 
 ## The preview id
 
@@ -84,8 +162,8 @@ Where an item says it is for the security review, that review has not been done 
 
 - **Some paths have thin or missing tests.** The gaps are: waiting for the writer, recording a
   check, the failure and expiry of previews, ranking cases, a declined suggestion run through
-  to success, released references that compare 0 with 0, thin tool tests, the paused and
-  budget paths of checking, and some unused imports. Cold email: no. These are untested
+  to success, released references that compare 0 with 0, thin tool tests, and some unused
+  imports. Cold email: no. These are untested
   paths, not known failures.
 - **A test setup line can point tests at a real Sellbird, but only when `SELLBIRD_HOME` is
   already set.** The test configuration sets `SELLBIRD_HOME` only when it is not already set.

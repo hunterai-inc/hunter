@@ -210,7 +210,7 @@ def brief_text(con) -> str:
     """What Hunter has learned, as a Markdown section. Empty when nothing is strong enough to say."""
     body: list[str] = []
     for goal, title in GOAL_TITLES:
-        result = analyze.patterns(con, goal=goal)
+        result = analyze.patterns(con, goal=goal, exclude_origins=analyze.IMPORTED_ORIGINS)  # never imported history
         strong = [p for p in result["patterns"] if p["label"] == "strong"][:6]
         if strong:
             body += [f"### {title}", "", *[f"- {analyze.describe(p, result['positive'])}" for p in strong], ""]

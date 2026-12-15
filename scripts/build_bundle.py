@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TOP_LEVEL = ["manifest.json", "server.py", "pyproject.toml", "uv.lock", "LICENSE", "NOTICE", "README.md"]
+TOP_LEVEL = ["manifest.json", "server.py", "pyproject.toml", "uv.lock", ".python-version", "LICENSE", "NOTICE", "README.md"]
 
 
 def build(out: str | Path | None = None) -> Path:
