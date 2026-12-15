@@ -90,4 +90,4 @@ def test_each_page_is_registered_in_a_script_the_page_loads():
         assert page in registered, f"no loaded script registers PAGES.{page}"
 
 
-EXPECTED_PAGES = ("home", "outbound", "sequences", "accounts", "people", "opportunities")
+EXPECTED_PAGES = ("home", "outbound", "sequences", "accounts", "people", "opportunities", "setup")
