@@ -158,3 +158,15 @@ def test_a_column_that_restates_the_outcome_is_named_as_skipped_and_others_stay(
     found = analyze.patterns(con, goal="won")
     assert {"dimension": "closed_reason", "reason": "it restates whether the deal was won or lost"} in found["skipped"]
     assert not {"funding_stage", "reason_for_evaluating"} & {s["dimension"] for s in found["skipped"]}
+
+
+def test_a_probability_column_is_not_listed_as_a_pattern(con):
+    rows = [{"_id": f"D{i}", "name": f"D{i}", "stage": "Closed Won" if i % 2 else "Closed Lost",
+             "deal_probability": "100" if i % 2 else "0", "weighted_amount": "w1" if i % 2 else "w0",
+             "forecast_category": "commit" if i % 2 else "omitted", "industry": "alpha" if i < 10 else "beta"}
+            for i in range(20)]
+    ingest.import_rows(con, "deal", rows, "t")
+    result = analyze.patterns(con)
+    assert not {p["dimension"] for p in result["patterns"]} & {"deal_probability", "weighted_amount", "forecast_category"}
+    skipped = {s["dimension"] for s in result["skipped"]}
+    assert {"deal_probability", "weighted_amount", "forecast_category"} <= skipped

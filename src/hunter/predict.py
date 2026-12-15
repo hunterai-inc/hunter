@@ -370,6 +370,7 @@ class Unit:
     decided_at: str | None
     outcome: int | None
     features: list[Feature] = field(default_factory=list)
+    open_now: bool | None = None  # still open in today's record; None means "open as of the as-of day"
 
 
 def _days(earlier: str, later: str) -> int:
@@ -447,13 +448,16 @@ def deal_units(con, as_of: str) -> tuple[list[Unit], dict]:
     for d in deals:
         d["props"] = json.loads(d["props"])
     numeric = _numeric_fields([{k: v for k, v in d["props"].items() if k not in STRUCTURAL} for d in deals])
-    out, info = [], {"left_out_no_close_date": 0, "created_after_as_of": 0, "close_date_after_today": 0}
+    out, info = [], {"left_out_no_close_date": 0, "created_after_as_of": 0, "close_date_after_today": 0, "undated": 0}
     for d in deals:
         props = d["props"]
         result = props.get("outcome") or "open"
         if result not in ("won", "lost", "open"):
             continue  # a Sellbird person who never replied is not a deal
         start, closed = props.get("create_date"), props.get("close_date")
+        if not start:
+            info["undated"] += 1
+            continue  # with no create date there is no telling whether it existed as of the day
         if start and start > as_of:
             info["created_after_as_of"] += 1
             continue
@@ -498,7 +502,7 @@ def deal_units(con, as_of: str) -> tuple[list[Unit], dict]:
                     features.append(Feature(kind, "present", day, "conversation_date", "fact"))
                 elif record in read_records:
                     features.append(Feature(kind, "absent", day, "conversation_date", "fact"))
-        out.append(Unit(str(d["id"]), d["name"] or str(d["id"]), start, decided_at, outcome, features))
+        out.append(Unit(str(d["id"]), d["name"] or str(d["id"]), start, decided_at, outcome, features, result == "open"))
     return out, info
 
 
@@ -510,7 +514,10 @@ def guard(units: list[Unit], kind: str = "deal") -> tuple[list[dict], list[str]]
     """
     yes, no = WORDS[kind]
     decided = [u for u in units if u.outcome is not None]
-    still_open = [u for u in units if u.outcome is None]
+    # rule 2 looks at today's record: a deal decided after the as-of day looks open then but already carries
+    # its close-time fields
+    still_open = [u for u in units if (u.outcome is None if u.open_now is None else u.open_now)]
+    closed_now = [u for u in units if u not in still_open]
     names: dict[str, Feature] = {}
     for u in units:
         for f in u.features:
@@ -532,11 +539,12 @@ def guard(units: list[Unit], kind: str = "deal") -> tuple[list[dict], list[str]]
             continue
         if f.known_at is not None:
             continue
-        having = [u for u in decided if any(g.name == name for g in u.features)]
-        if still_open and len(having) >= MIN_SEGMENT and not any(any(g.name == name for g in u.features) for u in still_open):
-            excluded.append({"dimension": name, "rule": 2, "reason": f"it is filled in on {len(having)} decided {kind}s "
+        closed_with = [u for u in closed_now if any(g.name == name for g in u.features)]
+        if still_open and len(closed_with) >= MIN_SEGMENT and not any(any(g.name == name for g in u.features) for u in still_open):
+            excluded.append({"dimension": name, "rule": 2, "reason": f"it is filled in on {len(closed_with)} decided {kind}s "
                                                                      f"and on no open {kind}, so it is likely recorded at the end"})
             continue
+        having = [u for u in decided if any(g.name == name for g in u.features)]
         sides = {u.outcome for u in having}
         if len(having) >= 3 and len(sides) == 1:
             side = yes if sides.pop() == 1 else no
@@ -545,7 +553,7 @@ def guard(units: list[Unit], kind: str = "deal") -> tuple[list[dict], list[str]]
     return excluded, notes
 
 
-FIRST_WAIT, LAST_WAIT = 21, 14  # days without a reply, after the first and after the last email, before a no
+LAST_WAIT = 14  # days without a reply after the last email sent before a no
 OUTREACH = ("outreach_sent", "outreach_reply", "outreach_opt_out", "outreach_bounce", "reply_sorted", "outreach_draft",
             "person_found")
 
@@ -579,13 +587,13 @@ def fit_at(con, account_id: int, at: str) -> str | None:
 
 def prospect_units(con, as_of: str) -> tuple[list[Unit], dict]:
     """Each person emailed from Hunter, as of a day. Yes is a reply sorted interested; no is a reply sorted
-    not now or no, an opt-out, or no reply by the later of 21 days after the first email and 14 after the last.
+    not now or no, an opt-out, or no reply 14 days after the last email sent.
     A bounced address was never reached and is left out."""
     cut = next_day(as_of)
     people: dict[str, dict] = {}
     sorts: dict[str, str] = {}
     for r in con.execute(f"SELECT id, ts, type, payload FROM event WHERE type IN ({','.join('?' * len(OUTREACH))})"
-                         " AND ts < ? ORDER BY id", (*OUTREACH, cut)):
+                         " AND ts < ? ORDER BY ts, id", (*OUTREACH, cut)):
         payload = json.loads(r["payload"])
         if r["type"] == "reply_sorted":
             sorts[payload["conversation"]] = payload["sort"]
@@ -594,7 +602,7 @@ def prospect_units(con, as_of: str) -> tuple[list[Unit], dict]:
         pid = str(payload.get("prospect") or (target.split(":", 1)[1] if target.startswith("prospect:") else ""))
         if not pid:
             continue
-        p = people.setdefault(pid, {"sends": [], "replies": [], "opt_outs": [], "bounced": False, "draft": None, "found": None})
+        p = people.setdefault(pid, {"sends": [], "replies": [], "opt_outs": [], "bounced": False, "drafts": [], "founds": []})
         if r["type"] == "outreach_sent":
             p["sends"].append((r["id"], r["ts"]))
         elif r["type"] == "outreach_reply":
@@ -603,12 +611,11 @@ def prospect_units(con, as_of: str) -> tuple[list[Unit], dict]:
             p["opt_outs"].append(r["ts"])
         elif r["type"] == "outreach_bounce":
             p["bounced"] = True
-        elif r["type"] == "outreach_draft" and int(payload.get("step") or 0) == 1 and not p["sends"]:
-            p["draft"] = payload
-        elif r["type"] == "person_found" and not p["sends"]:
-            p["found"] = {**payload, "account": target.split(":", 1)[1] if target.startswith("account:") else None}
+        elif r["type"] == "outreach_draft" and int(payload.get("step") or 0) == 1:
+            p["drafts"].append((r["ts"], payload))
+        elif r["type"] == "person_found":
+            p["founds"].append((r["ts"], {**payload, "account": target.split(":", 1)[1] if target.startswith("account:") else None}))
     accounts = {r["id"]: json.loads(r["props"]) for r in con.execute("SELECT id, props FROM object WHERE type='account'")}
-    deals = {r["key"]: (r["name"], json.loads(r["props"])) for r in con.execute("SELECT key, name, props FROM object WHERE type='deal'")}
     info = {"bounced": 0, "waiting": 0, "out_of_office": 0, "not_sorted": 0, "found_in_thread": 0}
     out = []
     for pid, p in sorted(people.items()):
@@ -618,7 +625,7 @@ def prospect_units(con, as_of: str) -> tuple[list[Unit], dict]:
             info["bounced"] += 1
             continue
         first, last = p["sends"][0][1], p["sends"][-1][1]
-        decisive = [(ts, 0) for ts in p["opt_outs"]]
+        decisive = []
         pending = []
         for ts, conversation in p["replies"]:
             sort = sorts.get(conversation) if conversation else None
@@ -629,22 +636,29 @@ def prospect_units(con, as_of: str) -> tuple[list[Unit], dict]:
             else:
                 pending.append("found_in_thread" if not conversation else "out_of_office" if sort == "out of office" else "not_sorted")
         outcome = decided_at = None
-        if decisive:
+        if p["opt_outs"]:  # an opt-out anywhere in the window is a no, whatever came before it
+            outcome, decided_at = 0, min(p["opt_outs"])[:10]
+        elif decisive:
             ts, outcome = min(decisive)
             decided_at = ts[:10]
         elif pending:
-            for kind in pending:
+            for kind in set(pending):
                 info[kind] += 1
         else:
-            no_by = max(_add_days(first[:10], FIRST_WAIT), _add_days(last[:10], LAST_WAIT))
+            no_by = _add_days(last[:10], LAST_WAIT)
             if no_by <= as_of:
                 outcome, decided_at = 0, no_by
             else:
                 info["waiting"] += 1
-        found, draft = p["found"] or {}, p["draft"] or {}
+        # only what was logged, by time, before the first email counts
+        before = [x for ts, x in p["founds"] if ts <= first]
+        found = before[-1] if before else {}
+        before = [x for ts, x in p["drafts"] if ts <= first]
+        draft = before[-1] if before else {}
         account_id = found.get("account") or draft.get("account")
         account = accounts.get(int(account_id), {}) if str(account_id or "").isdigit() else {}
-        name, person = deals.get(f"sellbird:{pid}", (None, {}))
+        # The brain holds no person record for a prospect (outreach logs people only as events), so
+        # seniority and department are not features.
         features = []
         for key in ("industry",):
             if account.get(key):
@@ -653,9 +667,6 @@ def prospect_units(con, as_of: str) -> tuple[list[Unit], dict]:
                                                 if isinstance(account.get("employees"), (int, float)) else None)
         if size:
             features.append(Feature("company_size", str(size), None, "record_snapshot"))
-        for key in ("seniority", "department"):
-            if person.get(key):
-                features.append(Feature(key, str(person[key]), None, "record_snapshot"))
         if draft.get("angle"):
             features.append(Feature("angle", str(draft["angle"]), None, "event_time"))
         if found.get("source"):
@@ -663,7 +674,7 @@ def prospect_units(con, as_of: str) -> tuple[list[Unit], dict]:
         fit = fit_at(con, int(account_id), first) if str(account_id or "").isdigit() else None
         if fit:
             features.append(Feature("fit", fit, None, "event_time"))
-        out.append(Unit(pid, name or f"prospect {pid}", first[:10], decided_at, outcome, features))
+        out.append(Unit(pid, f"prospect {pid}", first[:10], decided_at, outcome, features))
     return out, info
 
 

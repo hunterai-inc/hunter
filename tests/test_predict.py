@@ -317,11 +317,15 @@ def test_prospects_are_decided_by_the_reply_rules(outreach):
     assert units["p-yes"].start == "2026-01-05"
 
 
-def test_the_later_of_the_two_waits_decides_a_no(con):
-    sent(con, "p-1", "2026-01-01", "2026-01-15")  # 21 days after the first is 01-22; 14 after the last is 01-29
+def test_a_no_comes_14_days_after_the_last_email_sent(con):
+    sent(con, "p-1", "2026-01-01", "2026-01-15")
     con.commit()
     assert predict.prospect_units(con, "2026-01-28")[0][0].outcome is None
     assert predict.prospect_units(con, "2026-01-29")[0][0].decided_at == "2026-01-29"
+    sent(con, "p-2", "2026-01-01")
+    con.commit()
+    two = {u.id: u for u in predict.prospect_units(con, "2026-01-15")[0]}
+    assert (two["p-2"].outcome, two["p-2"].decided_at) == (0, "2026-01-15")  # one email: 14 days, not 21
 
 
 def test_a_reply_sorted_after_the_as_of_day_is_still_open_then(outreach):
@@ -731,3 +735,68 @@ def test_ids_may_carry_spaces(con):
     open_id = next(u.id for u in predict.deal_units(con, AS_OF)[0] if u.outcome is None)
     result = predict.predict(con, "deal", ids=[f" {open_id} "], as_of=AS_OF)
     assert [e["id"] for e in result["estimates"]] == [open_id]
+
+
+# --- fix round 1 ---------------------------------------------------------------------------------
+
+
+def test_rule_two_looks_at_the_deals_open_today_not_those_open_as_of(con):
+    rows = [deal(i, "Closed Won" if i % 2 else "Closed Lost", "2025-01-10", "2025-03-01", final_value=str(100 + i)) for i in range(8)]
+    rows.append(deal(20, "Proposal", "2025-01-10"))
+    add_deals(con, rows)
+    excluded, _ = predict.guard(predict.deal_units(con, "2025-02-01")[0])
+    assert {e["dimension"]: e["rule"] for e in excluded}["final_value"] == 2
+
+
+def test_a_probability_field_is_excluded_whatever_its_values(con):
+    rows = [deal(i, "Closed Won" if i % 2 else "Closed Lost", "2025-01-10", "2025-03-01",
+                 deal_probability="100" if i % 2 else "0") for i in range(12)]
+    rows += [deal(20, "Proposal", "2025-02-01", deal_probability="40"), deal(21, "Proposal", "2025-02-01", deal_probability="60")]
+    add_deals(con, rows)
+    excluded, _ = predict.guard(predict.deal_units(con, "2025-06-01")[0])
+    assert {e["dimension"]: e["rule"] for e in excluded}["deal_probability"] == 1
+
+
+def test_deals_without_a_create_date_are_counted(con):
+    add_deals(con, [deal(0, "Proposal", ""), deal(1, "Proposal", "2025-01-10")])
+    found, info = predict.deal_units(con, "2025-06-01")
+    assert info["undated"] == 1 and [u.name for u in found] == ["Deal 1"]
+
+
+def test_an_opt_out_after_an_interested_reply_is_a_no(con):
+    sent(con, "p-1", "2026-01-05")
+    replied(con, "p-1", "2026-01-06", "c1", "interested")
+    replied(con, "p-1", "2026-01-08", "c2", kind="outreach_opt_out")
+    con.commit()
+    unit = predict.prospect_units(con, "2026-02-01")[0][0]
+    assert (unit.outcome, unit.decided_at) == (0, "2026-01-08")
+
+
+def test_the_counters_count_each_prospect_once(con):
+    sent(con, "p-1", "2026-01-05")
+    replied(con, "p-1", "2026-01-06", "c1", "out of office")
+    replied(con, "p-1", "2026-01-07", "c2", "out of office")
+    con.commit()
+    assert predict.prospect_units(con, "2026-02-01")[1]["out_of_office"] == 1
+
+
+def test_a_prospect_carries_no_person_fields(outreach):
+    names = {f.name for u in predict.prospect_units(outreach, "2026-03-31")[0] for f in u.features}
+    assert not names & {"seniority", "department"}
+
+
+def test_a_draft_or_person_found_logged_after_the_first_send_is_ignored(con):
+    event(con, "2026-01-06T09:00:00Z", "outreach_draft", target="outbox:9", account=1, prospect="p-1", step=1, angle="late angle", sources=[])
+    event(con, "2026-01-06T09:00:00Z", "person_found", target="account:1", prospect="p-1", source="late", sendable=True)
+    sent(con, "p-1", "2026-01-05")  # logged later than the draft, but its time is earlier
+    con.commit()
+    names = {f.name for f in predict.prospect_units(con, "2026-02-01")[0][0].features}
+    assert not names & {"angle", "source"}
+
+
+def test_a_bounce_after_the_as_of_day_is_not_counted(con):
+    sent(con, "p-1", "2026-01-05")
+    event(con, "2026-02-10T09:00:00Z", "outreach_bounce", target="prospect:p-1", cancelled=1)
+    con.commit()
+    found, info = predict.prospect_units(con, "2026-02-01")
+    assert [u.id for u in found] == ["p-1"] and info["bounced"] == 0

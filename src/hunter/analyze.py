@@ -17,7 +17,7 @@ from .store import ontology
 
 MIN_N = 5
 MAX_VALUES = 30
-OUTCOME_LIKE = re.compile(r"(^|_)(outcome|won|lost|closed?)(_|$)")  # a column that restates the result is not a pattern
+OUTCOME_LIKE = re.compile(r"(^|_)(outcome|won|lost|closed?|probab\w*|forecast\w*|weighted)(_|$)")  # a column that restates the result is not a pattern
 DEAL_SKIP = {"name", "stage", "outcome", "amount", "close_date", "create_date", "replied", "meeting"}
 ACCOUNT_SKIP = {"name", "domain", "employees", "revenue"}
 # goal -> the deal property that decides it, and how to say each side.
