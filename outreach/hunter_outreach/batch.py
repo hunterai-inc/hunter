@@ -181,7 +181,7 @@ def preview(con, item_ids=None) -> dict:
                        "sources": why.get("sources", []), "arm": bound.get(r["id"])})
     if v and rows:
         emails.sort(key=lambda e: (e["arm"] or "", e["id"]))
-        return {**shown, "emails": emails, "split": _split(con, v, inputs, rows)}
+        return {**shown, "emails": emails, "split": _split(con, v, inputs, rows), "caveat": plan.CAVEAT}
     return {**shown, "emails": emails}
 
 

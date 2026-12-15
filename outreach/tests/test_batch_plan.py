@@ -122,3 +122,18 @@ async def test_a_company_drafted_but_left_out_of_an_approved_batch_goes_in_the_n
     arm = drafts.context(con, account)["arm"]  # asking again opens the next batch
     shown = batch.preview(con)
     assert sorted(e["id"] for e in shown["emails"]) == sorted(ids) and {e["arm"] for e in shown["emails"]} == {arm["id"]}
+
+
+async def test_a_batch_preview_that_shows_per_arm_counts_carries_the_caveat(con):
+    await approved_plan(con)
+    await drafted_under_plan(con, n=1)
+    shown = batch.preview(con)
+    assert shown["split"][0]["counts"] and shown["caveat"] == plan.CAVEAT
+
+
+async def test_a_batch_preview_with_no_plan_has_no_split_and_no_caveat(con):
+    from conftest import drafted
+
+    await drafted(con)
+    shown = batch.preview(con)
+    assert "split" not in shown and "caveat" not in shown
