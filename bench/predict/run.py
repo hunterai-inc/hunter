@@ -25,11 +25,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import data  # noqa: E402
 import synthetic  # noqa: E402
 
 from hunter import predict, store  # noqa: E402
 
 SIZES = (15, 30, 60, 120, 300, 600)
+BANK_SIZES = (100, 200, 400, 1000)
 TIMED = 2000
 
 
@@ -112,10 +114,34 @@ def part_one(seeds: int, sizes: tuple[int, ...] = SIZES, timed: bool = True) -> 
     return out
 
 
+def part_two(seeds: int) -> dict:
+    rows = data.bank_rows(data.fetch_bank())
+    every = data.bank_units(rows)
+    out: dict = {"dataset": "UCI Bank Marketing (bank-full.csv), duration dropped", "rows": len(every), "sizes": {}}
+    for size in BANK_SIZES:
+        runs = []
+        for seed in range(seeds):
+            picked = sorted(random.Random(seed).sample(range(len(every)), size))
+            found = [every[i] for i in picked]
+            bt, _, tier, label = judged(found, "prospect", found[-1].start, set())
+            runs.append({"tier": tier, "label": label, "gap": None, "skill": bt["tiers"].get(tier, {}).get("skill")})
+        out["sizes"][str(size)] = summarise(runs)
+    started = time.perf_counter()
+    bt, _, tier, label = judged(every, "prospect", every[-1].start, set())
+    out["whole_file"] = {"tier_used": tier, "label": label, "origins": len(bt["origins"]), "resolved": bt["resolved"],
+                         "seconds": round(time.perf_counter() - started, 1),
+                         "tiers": {t: {k: e.get(k) for k in ("brier", "brier_interval", "log_loss", "log_loss_interval",
+                                                             "skill", "skill_interval", "verdict", "calibration")}
+                                   for t, e in bt["tiers"].items()}}
+    return out
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--quick", action="store_true", help="part 1 only, with no download")
     parser.add_argument("--seeds", type=int, default=20)
     args = parser.parse_args()
     result = {"part_one_synthetic": part_one(args.seeds)}
+    if not args.quick:
+        result["part_two_bank_marketing"] = part_two(args.seeds)
     print(json.dumps(result, indent=2))

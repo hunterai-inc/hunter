@@ -18,5 +18,5 @@ def test_the_brain_imports_no_network_module():
 
 
 def test_only_the_prediction_bench_s_data_file_downloads():
-    assert importers("bench") <= {"bench/predict/data.py"}
+    assert importers("bench") == {"bench/predict/data.py"}
     assert importers("scripts") == set()
