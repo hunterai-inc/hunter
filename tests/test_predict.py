@@ -978,3 +978,16 @@ def test_a_product_doc_never_reaches_units_or_the_fit(con, tmp_path):
     con.execute("INSERT INTO link(type, from_id, to_id) VALUES ('interaction_deal', ?, ?)", (doc["id"], deal))
     con.execute("UPDATE object SET props=json_set(props, '$.date', '2020-01-01') WHERE id=?", (doc["id"],))
     assert shape() == before
+
+
+def test_a_check_answer_counts_only_from_a_web_page(con):
+    con.execute("INSERT INTO object(type, key, name, props, prop_source, updated_at)"
+                " VALUES ('account', 'a:1', 'A', '{}', '{}', '')")
+    acct = con.execute("SELECT id FROM object WHERE key='a:1'").fetchone()["id"]
+    for i, kind in enumerate(("slack_thread", "web_page")):
+        src = con.execute("INSERT INTO source_record(source, kind, source_id, payload, text, imported_at, content_hash)"
+                          " VALUES ('t', ?, ?, '{}', 'x', '', ?)", (kind, f"s{i}", f"h{i}")).lastrowid
+        con.execute("INSERT INTO fact(object_id, predicate, value, status, source_record_id, quote, created_at, created_by)"
+                    " VALUES (?, 'check:q', ?, 'extracted', ?, 'x', '2020-01-01', 'sql')", (acct, kind, src))
+    row = con.execute(predict.CHECK_ANSWER_SQL, (acct, "check:q", "2030-01-01")).fetchone()
+    assert row["value"] == "web_page"

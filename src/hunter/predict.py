@@ -433,7 +433,7 @@ def deal_units(con, as_of: str) -> tuple[list[Unit], dict]:
     account_of = {r["from_id"]: r["to_id"] for r in con.execute("SELECT from_id, to_id FROM link WHERE type='deal_account'")}
     accounts = {r["id"]: json.loads(r["props"]) for r in con.execute("SELECT id, props FROM object WHERE type='account'")}
     read = read_ids(con)
-    buyer, seller = analyze.evidence(con)  # seller text (product docs) is never a conversation or a fact here
+    buyer, counted = analyze.evidence(con)  # only buyer evidence is a conversation or a fact here
     conversations: dict[int, list[tuple[int, str]]] = {}  # deal -> (source record, date) of each dated conversation
     read_records: set[int] = set()
     for r in con.execute(
@@ -447,7 +447,7 @@ def deal_units(con, as_of: str) -> tuple[list[Unit], dict]:
                 read_records.add(record)
     said: dict[tuple[int, int], set[str]] = {}  # (deal, source record) -> fact types found there
     for r in con.execute("SELECT object_id, predicate, source_record_id FROM fact WHERE status != 'rejected'"):
-        if r["predicate"] in fact_types and r["source_record_id"] not in seller:
+        if r["predicate"] in fact_types and r["source_record_id"] in counted:
             said.setdefault((r["object_id"], r["source_record_id"]), set()).add(r["predicate"])
     deals = [dict(r) for r in con.execute("SELECT id, key, name, props FROM object WHERE type='deal' ORDER BY id")]
     for d in deals:
@@ -574,6 +574,13 @@ OUTREACH = ("outreach_sent", "outreach_reply", "outreach_opt_out", "outreach_bou
             "person_found")
 
 
+# A check's answer comes only from a web page, never from any other kind of source record.
+CHECK_ANSWER_SQL = (
+    "SELECT value FROM fact WHERE object_id=? AND predicate=? AND status != 'rejected' AND created_at < ?"
+    " AND source_record_id IN (SELECT id FROM source_record WHERE kind='web_page')"
+    " ORDER BY status = 'confirmed' DESC, id DESC LIMIT 1")
+
+
 def fit_at(con, account_id: int, at: str) -> str | None:
     """A company's fit as it stood at a time: the check set approved before it and the answers stored before it.
 
@@ -593,9 +600,7 @@ def fit_at(con, account_id: int, at: str) -> str | None:
         return "not checked"
     got = {}
     for check in current["checks"]:
-        answer = con.execute(
-            "SELECT value FROM fact WHERE object_id=? AND predicate=? AND status != 'rejected' AND created_at < ?"
-            " ORDER BY status = 'confirmed' DESC, id DESC LIMIT 1", (account_id, f"check:{check['slug']}", at)).fetchone()
+        answer = con.execute(CHECK_ANSWER_SQL, (account_id, f"check:{check['slug']}", at)).fetchone()
         if answer:
             got[check["slug"]] = {"answer": answer["value"]}
     return checks.fit(current, got)

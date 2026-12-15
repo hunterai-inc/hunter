@@ -210,3 +210,74 @@ def test_seller_text_never_changes_patterns_win_loss_or_tallies(con, tmp_path):
     assert snapshot() == before
     assert query.status(con)["gaps"]["conversations_not_read"] == unread_before
     assert not any(r["key"].startswith("product_doc:") for r in facts.unread(con))
+
+
+# --- fix round 1: the fence is an allow-list ---------------------------------------------
+
+def _shot(con):
+    import json
+
+    dims = analyze.win_loss(con)["dimensions"]
+    return json.dumps({"deals": analyze.deals(con), "patterns": analyze.patterns(con), "tallies": analyze.fact_tallies(con),
+                       "win_loss": {d: analyze.win_loss(con, d or None) for d in ["", *dims]}}, sort_keys=True, default=sorted)
+
+
+def _fact(con, obj, src, quote="Honestly, the implementation looks complex"):
+    con.execute("INSERT INTO fact(object_id, predicate, value, status, source_record_id, quote, created_at, created_by)"
+                " VALUES (?, 'objection', 'complexity', 'extracted', ?, ?, '', 'sql')", (obj, src, quote))
+
+
+def _won(con):
+    return con.execute("SELECT id FROM object WHERE type='deal' AND json_extract(props, '$.outcome')='won'").fetchone()["id"]
+
+
+def _extra_interaction(con, kind, key, deal):
+    """An interaction of a kind, with its own source record, linked to a deal by hand."""
+    src = con.execute("INSERT INTO source_record(source, kind, source_id, payload, text, imported_at, content_hash)"
+                      " VALUES ('t', ?, ?, '{}', 'some words', '', ?)", (kind, key, key)).lastrowid
+    obj = con.execute("INSERT INTO object(type, key, name, props, prop_source, updated_at)"
+                      " VALUES ('interaction', ?, ?, ?, ?, '')",
+                      (key, key, '{"kind": "%s"}' % kind, '{"file": %d}' % src)).lastrowid
+    con.execute("INSERT INTO link(type, from_id, to_id) VALUES ('interaction_deal', ?, ?)", (obj, deal))
+    return obj, src
+
+
+def test_a_product_doc_read_event_never_marks_a_deal_s_calls_as_read(forty):
+    from pathlib import Path
+
+    before = [d["calls_read"] for d in analyze.deals(forty)]
+    ingest.import_product_docs(forty, Path(__file__).parent / "fixtures" / "product_docs", "Route Planner")
+    doc = forty.execute("SELECT id FROM object WHERE key LIKE 'product_doc:%' ORDER BY id").fetchone()["id"]
+    forty.execute("INSERT INTO link(type, from_id, to_id) VALUES ('interaction_deal', ?, ?)", (doc, _won(forty)))
+    from hunter import store
+    store.log(forty, "interaction_read", "t", interaction_id=doc, saved=0, refused=0)
+    assert [d["calls_read"] for d in analyze.deals(forty)] == before
+    assert not any(d["calls_read"] for d in analyze.deals(forty))
+
+
+def test_an_interaction_stored_before_kinds_existed_is_buyer_evidence(world):
+    interaction = world.execute("SELECT id, prop_source FROM object WHERE key='files:calls/a.md'").fetchone()
+    world.execute("UPDATE object SET props=json_remove(props, '$.kind') WHERE id=?", (interaction["id"],))
+    assert "kind" not in world.execute("SELECT props FROM object WHERE id=?", (interaction["id"],)).fetchone()["props"]
+    facts.record(world, interaction["id"], [{"type": "objection", "value": "complexity", "quote": COMPLEX}])
+    buyer, sources = analyze.evidence(world)
+    assert interaction["id"] in buyer
+    assert analyze.fact_tallies(world)["objection"][0]["won"] == 1
+
+
+def test_a_fact_on_an_orphaned_source_record_is_not_counted(world):
+    before = _shot(world)
+    src = world.execute("INSERT INTO source_record(source, kind, source_id, payload, text, imported_at, content_hash)"
+                        " VALUES ('slack', 'slack_thread', 'C9/1', '{}', 'x', '', 'h')").lastrowid
+    _fact(world, _won(world), src)
+    assert _shot(world) == before
+
+
+def test_feedback_is_buyer_evidence_but_stays_out_of_won_versus_lost(world):
+    before = _shot(world)
+    obj, src = _extra_interaction(world, "feedback", "feedback:1", _won(world))
+    _fact(world, _won(world), src)
+    from hunter import store
+    store.log(world, "interaction_read", "t", interaction_id=obj, saved=1, refused=0)
+    assert _shot(world) == before
+    assert "feedback" in analyze.BUYER_EVIDENCE and obj not in analyze.evidence(world)[0]

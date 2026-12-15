@@ -30,6 +30,8 @@ DECIDED = ("won", "lost")
 # The interaction kinds whose facts count as buyer evidence. Fixed here, not read from ontology.toml,
 # so a user's own ontology file cannot move product docs across.
 BUYER_EVIDENCE = frozenset({"conversation", "slack_thread", "feedback"})
+# Feedback is buyer evidence, but it is not about a deal's result, so it never reaches won-versus-lost (spec section 9).
+WON_LOSS_EVIDENCE = BUYER_EVIDENCE - {"feedback"}
 
 
 def _goal(goal: str) -> dict:
@@ -65,24 +67,25 @@ def amount_band(amount: float) -> str:
 
 
 def evidence(con) -> tuple[set[int], set[int]]:
-    """(interactions that are buyer evidence, source records that are not).
+    """(interactions, source records) whose facts count in win/loss, patterns and tallies.
 
-    A fact whose source record is seller text is never counted, however it got there.
+    An allow-list: a source record counts only when an interaction of a WON_LOSS_EVIDENCE kind stands behind it,
+    or it is a web page (a check's answer). Seller text, an orphaned record and feedback are all out, however
+    a fact got attached. Feedback is buyer evidence (BUYER_EVIDENCE) but is never counted against a deal's result.
     """
-    buyer, seller = set(), {r["id"] for r in con.execute("SELECT id FROM source_record WHERE kind='product_doc'")}
+    interactions, sources = set(), {r["id"] for r in con.execute("SELECT id FROM source_record WHERE kind='web_page'")}
     for r in con.execute("SELECT * FROM object WHERE type='interaction'"):
-        if kind_of(r) in BUYER_EVIDENCE:
-            buyer.add(r["id"])
-        else:
-            seller.add(json.loads(r["prop_source"]).get("file"))
-    return buyer, seller
+        if kind_of(r) in WON_LOSS_EVIDENCE:
+            interactions.add(r["id"])
+            sources.add(json.loads(r["prop_source"]).get("file"))
+    return interactions, sources
 
 
 def deals(con, goal: str = "won") -> list[dict]:
     """Every deal with its result for the goal and the dimensions it can be grouped by."""
     _goal(goal)
     read = read_ids(con)
-    buyer, seller = evidence(con)
+    buyer, counted = evidence(con)
     account_of = {r["from_id"]: r["to_id"] for r in con.execute("SELECT from_id, to_id FROM link WHERE type='deal_account'")}
     accounts = {r["id"]: json.loads(r["props"]) for r in con.execute("SELECT id, props FROM object WHERE type='account'")}
     products: dict[int, set] = {}
@@ -94,7 +97,7 @@ def deals(con, goal: str = "won") -> list[dict]:
     }
     fact_dims: dict[int, dict[str, set]] = {}
     for r in con.execute("SELECT object_id, predicate, value, source_record_id FROM fact WHERE status != 'rejected'"):
-        if r["source_record_id"] in seller:
+        if r["source_record_id"] not in counted:
             continue
         fact_dims.setdefault(r["object_id"], {}).setdefault(r["predicate"], set()).add(r["value"])
     out = []
@@ -265,7 +268,7 @@ def patterns(con, min_n: int = MIN_N, goal: str = "won") -> dict:
 def fact_tallies(con) -> dict[str, list[dict]]:
     """For each fact type: how many won, lost and open deals each value appears in, with the quotes."""
     by_id = {d["id"]: d for d in deals(con)}
-    seller = evidence(con)[1]
+    counted = evidence(con)[1]
     out: dict[str, dict[str, dict]] = {}
     seen = set()
     rows = con.execute(
@@ -273,7 +276,7 @@ def fact_tallies(con) -> dict[str, list[dict]]:
         " JOIN source_record s ON s.id = f.source_record_id WHERE f.status != 'rejected' ORDER BY f.id"
     )
     for r in rows:
-        if r["source_record_id"] in seller:
+        if r["source_record_id"] not in counted:
             continue
         deal = by_id.get(r["object_id"])
         outcome = (deal["outcome"] or "open") if deal else "not a deal"
