@@ -80,6 +80,40 @@ def test_free_mail_contacts_do_not_create_accounts(con, tmp_path):
     assert objects(con, "account") == []
 
 
+FREE = ["live.com", "msn.com", "ymail.com", "googlemail.com", "gmx.de", "gmx.net", "web.de", "yandex.ru", "mail.ru",
+        "qq.com", "163.com", "proton.me", "protonmail.com", "pm.me", "hey.com", "fastmail.com", "zoho.com", "me.com",
+        "mac.com", "yahoo.co.uk", "hotmail.fr", "outlook.de", "icloud.com", "aol.com", "mail.com", "naver.com"]
+
+
+@pytest.mark.parametrize("domain", FREE)
+def test_a_contact_at_any_common_free_mail_domain_makes_no_company(con, tmp_path, domain):
+    """Audit I6: contacts at live.com and googlemail.com were all one company."""
+    ingest.import_csv(con, write_csv(tmp_path / "contacts.csv", [{"Email": f"sam@{domain}", "First Name": "Sam"},
+                                                                 {"Email": f"kim@{domain}", "First Name": "Kim"}]))
+    assert objects(con, "account") == [] and ingest.norm_domain(domain) == "" and ingest.free_mail(domain)
+
+
+@pytest.mark.parametrize("value", ["sites.google.com", "m.facebook.com", "https://uk.linkedin.com/company/x",
+                                   "mail.yahoo.com", "GMAIL.COM."])
+def test_a_page_on_a_shared_host_or_its_subdomain_is_no_company(value):
+    assert ingest.norm_domain(value) == ""
+
+
+@pytest.mark.parametrize("value", ["acme.example?x=1", "acme.example:8080", "https://www.acme.example:443/p?q=1#top",
+                                   "user@acme.example", "ACME.example.", "acme.example#about"])
+def test_a_domain_loses_its_port_query_and_fragment(value):
+    """Audit minor 7."""
+    assert ingest.norm_domain(value) == "acme.example"
+
+
+def test_checks_and_ingest_share_one_list_of_shared_hosts():
+    from hunter import checks
+
+    for host in ("live.com", "sites.google.com", "m.facebook.com", "linktr.ee"):
+        assert not checks.own_site(host), host
+    assert checks.own_site("acme.example")
+
+
 def test_unrecognised_csv_stops_with_an_instruction(con, tmp_path):
     with pytest.raises(ValueError, match="kind set to"):
         ingest.import_csv(con, write_csv(tmp_path / "mystery.csv", [{"foo": "1", "bar": "2"}]))
@@ -310,3 +344,60 @@ def test_owner_created_date_rep_and_value_alone_never_make_a_file_deals(headers,
 def test_a_lead_export_with_a_rating_and_description_is_not_feedback_and_weak_words_do_not_make_it_deals():
     assert ingest.detect_kind(["First Name", "Last Name", "Company", "Rating", "Description", "Owner"]) == "account"
     assert ingest.detect_kind(["Subject", "Description", "Owner", "Created at"]) == "feedback"
+
+
+# --- fix-brain: conversation files with the same folder and file name (audit I9), size, hidden folders --------
+
+
+def test_two_files_with_the_same_folder_and_file_name_stay_apart_and_a_second_import_changes_nothing(con, tmp_path):
+    for top, said in (("x", "Buyer: ALPHA text."), ("y", "Buyer: BETA text.")):
+        (tmp_path / "calls" / top / "calls").mkdir(parents=True)
+        (tmp_path / "calls" / top / "calls" / "notes.md").write_text(said + "\n")
+    (tmp_path / "calls" / "one.md").write_text("Buyer: ONE.\n")
+    first = ingest.import_conversations(con, tmp_path / "calls")
+    texts = sorted(r["text"] for r in con.execute("SELECT text FROM source_record WHERE kind='interaction'"))
+    assert first["new_or_changed"] == 3 and len(texts) == 3 and any("ALPHA" in t for t in texts) and any("BETA" in t for t in texts)
+    assert ingest.import_conversations(con, tmp_path / "calls")["new_or_changed"] == 0
+    ids = {r["source_id"] for r in con.execute("SELECT source_id FROM source_record WHERE kind='interaction'")}
+    assert "calls/one.md" in ids  # a file without a clash keeps the id earlier versions gave it
+
+
+def test_a_conversation_file_over_two_megabytes_is_listed_not_read(con, tmp_path):
+    calls = tmp_path / "calls"
+    calls.mkdir()
+    (calls / "huge.txt").write_text("Buyer: " + "x" * (2 * 1024 * 1024 + 10))
+    (calls / "ok.md").write_text("Buyer: fine.\n")
+    out = ingest.import_path(con, calls)
+    assert out["conversations"]["files"] == 1 and {"file": "huge.txt", "reason": ingest.TOO_BIG_CONVERSATION} in out["not_imported"]
+
+
+def test_conversation_files_in_hidden_folders_are_not_read(con, tmp_path):
+    calls = tmp_path / "calls"
+    (calls / ".obsidian").mkdir(parents=True)
+    (calls / ".obsidian" / "workspace.md").write_text("Buyer: HIDDEN.\n")
+    (calls / "a.md").write_text("Buyer: seen.\n")
+    assert ingest.import_path(con, calls)["conversations"]["files"] == 1
+    assert "HIDDEN" not in " ".join(r["text"] or "" for r in con.execute("SELECT text FROM source_record"))
+
+
+def test_a_later_row_from_another_source_does_not_rename_an_account(con):
+    """Audit minor 6: an inbound lead typing acme renamed the CRM's Acme Corporation."""
+    from hunter import platforms
+
+    ingest.import_rows(con, "account", [{"_id": "a1", "name": "Acme Corporation", "domain": "acme.example"}], "hubspot")
+    ingest.resolve_account(con, 1, "inbound", "acme", "acme.example")
+    assert [r["name"] for r in con.execute("SELECT name FROM object WHERE type='account'")] == ["Acme Corporation"]
+    ingest.import_rows(con, "account", [{"_id": "a1", "name": "Acme Corp", "domain": "acme.example"}], "hubspot")
+    assert [r["name"] for r in con.execute("SELECT name FROM object WHERE type='account'")] == ["Acme Corp"]  # its own CRM may
+
+
+def test_an_account_named_only_by_its_domain_takes_a_real_name_later(con):
+    ingest.import_rows(con, "contact", [{"email": "kim@birch.example", "name": "Kim"}], "hubspot")
+    ingest.resolve_account(con, 1, "inbound", "Birch Labs", "birch.example")
+    assert [r["name"] for r in con.execute("SELECT name FROM object WHERE type='account'")] == ["Birch Labs"]
+
+
+def test_a_csv_cell_longer_than_python_s_default_limit_imports(con, tmp_path):
+    """Audit minor 10: a cell over 131,072 characters stopped a folder import part-way."""
+    path = write_csv(tmp_path / "deals.csv", [{"Deal Name": "Long", "Deal Stage": "Closed Won", "Notes": "x" * 200_000}])
+    assert ingest.import_csv(con, path)["new_or_changed"] == 1

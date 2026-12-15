@@ -144,8 +144,7 @@ def expire_pages(con, days: int = PAGE_DAYS) -> int:
 # --- leads ---------------------------------------------------------------------------
 
 # Hosts where many businesses keep a page. A page there is not a website of the company's own.
-SHARED_HOSTS = {h for host in ("sites.google.com", "facebook.com", "instagram.com", "linktr.ee", "yelp.com")
-                for h in (host, f"www.{host}")}
+SHARED_HOSTS = {h for host in ingest.SHARED_HOSTS for h in (host, f"www.{host}")}  # one list, kept in ingest
 NO_SITE = "there is no website of its own to check"
 
 
@@ -154,7 +153,7 @@ def own_site(domain: str | None) -> bool:
     host = ingest.norm_domain(domain)
     if not host:
         return False
-    return not any(host == shared or host.endswith("." + shared) for shared in SHARED_HOSTS | ingest.SHARED_HOSTS)
+    return not ingest.shared_host(host)
 
 
 def company_domain(con, company_id: str) -> str:

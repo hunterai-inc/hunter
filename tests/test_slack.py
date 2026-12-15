@@ -861,3 +861,18 @@ def test_an_unlinked_thread_keeps_its_facts_where_reading_put_them(crm):
     assert where == facts._about(crm, thread) != thread
     ingest.import_records(crm, "slack_message", [{**record, "text": "We would sign this month if the price holds, truly."}], "slack")
     assert crm.execute("SELECT object_id FROM fact").fetchone()["object_id"] == facts._about(crm, thread) == where
+
+
+def test_a_user_id_inside_a_link_and_a_non_ascii_address_never_reach_the_file(crm):
+    """Audit I5: a profile link carried the user id, and josé@ was not matched as an address."""
+    approve(crm, NAMED)
+    ingest.import_records(crm, "slack_message", [msg(
+        "Profile https://x.slack.com/team/U0TEAM001 and W0ABC12345 here, write to josé@corp.example or "
+        "Zoë.Ünal@straße.example. Keep UNDERSTANDING and WEBINARS as words.", 5000, "dana@northwind.example")], "slack")
+    texts = {r["source_id"]: r["text"] for r in thread_rows(crm)}
+    text = texts["C01/day/2026-01-05"]
+    assert "https://x.slack.com/team/someone and someone here, write to corp.example or straße.example." in text, text
+    assert "UNDERSTANDING and WEBINARS" in text
+    data = db_bytes()
+    for gone in ("U0TEAM001", "W0ABC12345", "josé", "Zoë.Ünal"):
+        assert gone.encode() not in data, gone

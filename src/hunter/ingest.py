@@ -22,6 +22,9 @@ from pathlib import Path
 from . import store
 from .store import log, now, secret
 
+# A CSV cell may be longer than Python's default 131,072 characters, such as a long note: read it rather than stop.
+csv.field_size_limit(max(csv.field_size_limit(), 32 * 1024 * 1024))
+
 # Column names seen in HubSpot, Salesforce and hand-made exports -> Hunter's property names.
 SYNONYMS = {
     "deal": {
@@ -86,12 +89,47 @@ CRM_SIGNALS = {"first name", "firstname", "last name", "lastname", "account name
                "annual revenue", "lead source", "lead status"}
 DATE_FORMATS = ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%m/%d/%Y", "%d/%m/%Y", "%m/%d/%y", "%b %d, %Y")
 COMPANY_SUFFIX = re.compile(r"\b(inc|llc|ltd|limited|corp|corporation|co|gmbh|plc|sa|bv|pty)\b\.?", re.I)
-FREE_MAIL = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "proton.me", "aol.com"}
-# Hosts many companies share. A page on one of them does not identify a company.
+# Free-mail domains: an address at one says nothing about the person's company. A subdomain counts too.
+FREE_MAIL = {
+    "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "passport.com",
+    "icloud.com", "me.com", "mac.com", "aol.com", "aim.com", "mail.com", "email.com", "usa.com",
+    "yahoo.com", "ymail.com", "rocketmail.com", "proton.me", "protonmail.com", "protonmail.ch", "pm.me",
+    "tutanota.com", "tutanota.de", "tuta.io", "hey.com", "fastmail.com", "fastmail.fm", "zoho.com", "zohomail.com",
+    "hushmail.com", "mailbox.org", "posteo.de", "posteo.net", "gmx.com", "gmx.net", "gmx.de", "gmx.at", "gmx.ch",
+    "web.de", "t-online.de", "freenet.de", "yandex.com", "yandex.ru", "ya.ru", "mail.ru", "bk.ru", "inbox.ru",
+    "list.ru", "rambler.ru", "qq.com", "foxmail.com", "163.com", "126.com", "yeah.net", "sina.com", "sohu.com",
+    "aliyun.com", "naver.com", "hanmail.net", "daum.net", "rediffmail.com", "seznam.cz", "wp.pl", "o2.pl",
+    "interia.pl", "onet.pl", "laposte.net", "orange.fr", "wanadoo.fr", "free.fr", "sfr.fr", "libero.it",
+    "virgilio.it", "tiscali.it", "btinternet.com", "sky.com", "comcast.net", "verizon.net", "att.net",
+    "sbcglobal.net", "bellsouth.net", "cox.net", "charter.net", "earthlink.net", "rogers.com", "shaw.ca",
+    "bigpond.com", "optusnet.com.au", "uol.com.br", "bol.com.br", "terra.com.br",
+    # the same providers under a country's domain
+    *(f"{name}.{tld}" for name in ("yahoo", "hotmail", "outlook", "live")
+      for tld in ("co.uk", "fr", "de", "it", "es", "ca", "nl", "be", "ie", "se", "dk", "no", "com.au", "co.in",
+                  "co.jp", "com.br", "com.mx", "com.ar", "co.za", "co.nz", "at", "ch", "pl", "pt", "gr", "in", "jp")),
+}
+# Hosts many companies share, free mail included: a page or an address on one does not identify a company. A
+# subdomain counts too, so sites.google.com and m.facebook.com are shared. checks.own_site reads this list too.
 SHARED_HOSTS = FREE_MAIL | {
     "facebook.com", "linkedin.com", "instagram.com", "twitter.com", "x.com", "youtube.com", "tiktok.com",
-    "linktr.ee", "yelp.com", "google.com",
+    "linktr.ee", "yelp.com", "google.com", "sites.google.com",
 }
+
+
+def _on(host: str, hosts: set[str]) -> bool:
+    """Whether a host is one of these or a subdomain of one."""
+    parts = host.split(".")
+    return any(".".join(parts[i:]) in hosts for i in range(len(parts) - 1))
+
+
+def free_mail(domain: str | None) -> bool:
+    """Whether an address at this domain is free mail, so it names no company."""
+    return _on(str(domain or "").strip().lower().rstrip("."), FREE_MAIL)
+
+
+def shared_host(host: str | None) -> bool:
+    """Whether a host is one many companies share, or a subdomain of one."""
+    return _on(str(host or "").strip().lower().rstrip("."), SHARED_HOSTS)
 INTERNAL = {"account_name", "account_domain", "account_id", "contact_email", "product"}
 DEMO_ON = (
     "The demo is on, and its company is invented. Turn the demo off (hunter_demo with action stop) "
@@ -104,12 +142,14 @@ def slug(text: str) -> str:
 
 
 def norm_domain(value: str | None) -> str:
+    """A company's domain from a website, a URL or an address: no scheme, path, query, port or www, and empty for
+    a shared host or free mail, or a subdomain of one."""
     if not value:
         return ""
-    value = re.sub(r"^[a-z]+://", "", str(value).strip().lower())
-    value = value.split("/")[0].split("@")[-1]
+    value = re.sub(r"^[a-z][a-z0-9+.-]*://", "", str(value).strip().lower())
+    value = re.split(r"[/?#]", value)[0].split("@")[-1].split(":")[0].rstrip(".")
     value = re.sub(r"^www\.", "", value) if "." in value else ""
-    return "" if value in SHARED_HOSTS else value
+    return "" if shared_host(value) else value
 
 
 def norm_name(value: str | None) -> str:
@@ -340,9 +380,8 @@ def resolve_account(con, src_id, source, name=None, domain=None, ref=None, props
     domain, name_key = norm_domain(domain), norm_name(name)
     if not (domain or name_key or ref):
         return None
-    found = None
-    for alias in (f"id:{source}:{ref}" if ref else None, f"d:{domain}" if domain else None):
-        found = found or (find_alias(con, "account", alias) if alias else None)
+    found = find_alias(con, "account", f"id:{source}:{ref}") if ref else None
+    found = found or (find_alias(con, "account", f"d:{domain}") if domain else None)
     if not found and name_key:
         candidate = find_alias(con, "account", f"n:{name_key}")
         if candidate:
@@ -355,8 +394,13 @@ def resolve_account(con, src_id, source, name=None, domain=None, ref=None, props
     if domain:
         values["domain"] = domain
     if found:
-        row = con.execute("SELECT key, name FROM object WHERE id=?", (found,)).fetchone()
-        upsert_object(con, "account", row["key"], name or row["name"], values, src_id)
+        row = con.execute("SELECT key, name, props FROM object WHERE id=?", (found,)).fetchone()
+        # a name is changed by a source that already holds the account, or when it is only a domain: a lead typing "acme" never
+        # renames the CRM's Acme Corporation
+        placeholder = not row["name"] or row["name"] in (row["key"], json.loads(row["props"]).get("domain"), domain)
+        own = con.execute("SELECT 1 FROM alias WHERE type='account' AND object_id=? AND substr(alias, 1, ?)=? LIMIT 1",
+                          (found, len(f"id:{source}:"), f"id:{source}:")).fetchone()  # this source already holds it
+        upsert_object(con, "account", row["key"], (name or row["name"]) if own or placeholder else row["name"], values, src_id)
         if domain and row["key"].startswith("name:"):
             if con.execute("SELECT 1 FROM object WHERE type='account' AND key=?", (domain,)).fetchone():
                 log(con, "possible_duplicate", "hunter", name=name or row["name"], domains=[domain])
@@ -430,7 +474,7 @@ def import_rows(con: sqlite3.Connection, kind: str, rows: list[dict], source: st
                 continue
             name = row.get("name") or " ".join(filter(None, [row.get("first_name"), row.get("last_name")])) or email
             contact = upsert_object(con, "contact", email, name, props, src_id)
-            if not account and email.split("@")[1] not in FREE_MAIL:
+            if not account and not free_mail(email.split("@")[1]):
                 account = resolve_account(con, src_id, source, None, email.split("@")[1])
             if account:
                 add_link(con, "contact_account", contact, account, src_id)
@@ -595,6 +639,19 @@ def add_interaction(con, source: str, source_id: str, name: str, text: str, meta
     return {"changed": changed, "deal": bool(deal), "linked": bool(deal or account), "ambiguous": ambiguous}
 
 
+TOO_BIG_CONVERSATION = "Over 2 MB, so it was not read. Split it, or keep the part with the conversation."
+
+
+def file_ids(files: list[Path], root: Path) -> dict[Path, str]:
+    """Each file's id: its folder's name and its own, as earlier versions gave it, or, when two files would share
+    that id, its path inside the imported folder, so neither overwrites the other on every import."""
+    short = {f: f"{f.parent.name}/{f.name}" for f in files}
+    counts: dict[str, int] = {}
+    for one in short.values():
+        counts[one] = counts.get(one, 0) + 1
+    return {f: short[f] if counts[short[f]] == 1 else f.relative_to(root).as_posix() for f in files}
+
+
 def import_conversations(con, folder: str | Path, source: str = "files") -> dict:
     """Import .md and .txt files as interactions.
 
@@ -603,24 +660,35 @@ def import_conversations(con, folder: str | Path, source: str = "files") -> dict
         account: acme.example
         date: 2026-10-12
         type: call
-    A file is known by its folder and name, so two files called notes.md in different folders stay apart.
-    A link that resolves outside the folder is not read, and is listed under not_imported.
+    A file is known by its folder and name, so two files called notes.md in different folders stay apart; two
+    with the same folder and file name deeper down are known by their path inside the imported folder. A link that
+    resolves outside the folder, or a file over 2 MB, is not read, and is listed under not_imported. Hidden
+    folders, such as .git or .obsidian, are not read.
     """
     counts = {"files": 0, "new_or_changed": 0, "linked_to_deal": 0, "unlinked": 0, "ambiguous_deal": 0}
     not_imported = []
     root = Path(folder).resolve()
+    found = []
     for path in sorted(Path(folder).rglob("*")):
         if path.suffix.lower() not in (".md", ".txt"):
+            continue
+        if any(part.startswith(".") for part in path.relative_to(folder).parts):  # .git, .obsidian, hidden files
             continue
         if not path.resolve().is_relative_to(root):  # a link out of the chosen folder is never followed
             not_imported.append({"file": path.name, "reason": LINK_OUT})
             continue
         if not path.is_file():
             continue
+        if path.stat().st_size > MAX_DOC_BYTES:
+            not_imported.append({"file": path.name, "reason": TOO_BIG_CONVERSATION})
+            continue
+        found.append(path)
+    ids = file_ids(found, Path(folder))
+    for path in found:
         counts["files"] += 1
         text = path.read_text(encoding="utf-8-sig", errors="replace")
         meta = header_lines(text, HEADER_KEYS)
-        added = add_interaction(con, source, f"{path.parent.name}/{path.name}", path.stem, text, meta)
+        added = add_interaction(con, source, ids[path], path.stem, text, meta)
         counts["new_or_changed"] += int(added["changed"])
         counts["linked_to_deal"] += int(added["deal"])
         counts["unlinked"] += int(not added["linked"])
@@ -761,11 +829,12 @@ def import_product_docs(con, path: str | Path, product: str | None = None, sourc
     if any(not (meta.get("product") or (product or "").strip()) for _, _, meta in docs):
         raise ValueError(NAME_THE_PRODUCT)
     counts = {"files": len(docs), "new_or_changed": 0, "by_product": {}}
+    ids = file_ids([file for file, _, _ in docs], path.parent if path.is_file() or path.is_symlink() else path)
     with all_or_nothing(con):
         for file, text, meta in docs:
             name = " ".join((meta.get("product") or product).split())
             counts["new_or_changed"] += add_product_doc(
-                con, source, f"{file.parent.name}/{file.name}", meta.get("title") or file.stem, text, name, meta.get("date"))
+                con, source, ids[file], meta.get("title") or file.stem, text, name, meta.get("date"))
             counts["by_product"][name] = counts["by_product"].get(name, 0) + 1
         log(con, "import", "hunter", source=source, kind="product_doc", files=counts["files"],
             new_or_changed=counts["new_or_changed"], not_imported=len(not_imported))
@@ -985,7 +1054,10 @@ LINE_BREAKS = re.compile(r"\r\n|[\r\n\v\f\x85\u2028\u2029]")
 MENTION = re.compile(r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>")
 MAILTO = re.compile(r"<mailto:([^>|]*)(?:\|[^>]*)?>")
 CHANNEL_REF = re.compile(r"<#[CG][A-Z0-9]+\|([^>]*)>")
-EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+)")
+# any characters but spaces, brackets and quotes before the @, so an address with a non-ASCII letter is matched too
+EMAIL = re.compile(r"[^\s<>@()\[\]{}\"',;:|]+@((?:[\w-]+\.)+[\w-]+)")
+# a Slack user id outside a mention, such as in a profile link: U or W, then capitals and digits with at least one digit
+BARE_USER_ID = re.compile(r"(?<![A-Za-z0-9])[UW](?=[A-Z0-9]*[0-9])[A-Z0-9]{8,}(?![A-Za-z0-9])")
 
 
 def _truthy(value) -> bool:
@@ -1068,12 +1140,14 @@ def _plain_text(text: str, labels: dict) -> str:
     """A message's text with no Slack user id or email address left in it.
 
     A mention becomes the mentioned author's label in this thread, or "@someone"; an email address, in a
-    mailto link or bare, becomes its domain; a channel reference becomes "#name".
+    mailto link or bare, with any letters, becomes its domain; a channel reference becomes "#name"; and a user id
+    anywhere else, such as in a profile link, becomes the label or "someone".
     """
     text = MENTION.sub(lambda m: f"@{labels.get(m.group(1), 'someone')}", text)
     text = MAILTO.sub(lambda m: m.group(1).rpartition("@")[2].lower() or "an address", text)
     text = CHANNEL_REF.sub(lambda m: f"#{m.group(1)}", text)
-    return EMAIL.sub(lambda m: m.group(1).lower(), text)
+    text = EMAIL.sub(lambda m: m.group(1).lower(), text)
+    return BARE_USER_ID.sub(lambda m: labels.get(m.group(), "someone"), text)
 
 
 def _thread_text(messages: list[dict]) -> str:
