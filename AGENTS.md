@@ -15,6 +15,7 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
   hunt and outreach.
 - `manifest.json`, `server.py` and `scripts/build_bundle.py` make the Claude Desktop extension file.
 - `bench/run.py` measures the pattern finder against planted patterns.
+- `bench/predict/` measures estimated chances on invented deals with known chances and, by hand, on one public dataset.
 - `tests/` has one file per module. Run `uv run pytest -q`.
 
 ## Rules that must hold
@@ -51,7 +52,7 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
 
 Run `uv run pytest -q`, and `uv run --project outreach pytest -q outreach/tests` if you touched
 `outreach/`. If you touched `analyze` or `sample`, also run
-`uv run python bench/run.py --seeds 20` and report the numbers as printed.
+`uv run python bench/run.py --seeds 20` and report the numbers as printed. If you touched `predict`, run `uv run python bench/predict/run.py --quick` and report the numbers as printed.
 
 ## Working on this repository
 
@@ -68,6 +69,7 @@ uv run pytest -q                         # the whole suite, a few seconds, no ne
 uv run pytest -q tests/test_facts.py     # one module
 uv run --project outreach pytest -q outreach/tests   # the outreach suite
 uv run python bench/run.py --seeds 20    # only after touching analyze or sample
+uv run python bench/predict/run.py --quick   # only after touching predict; no download
 uv run python scripts/build_bundle.py    # writes dist/hunter.mcpb
 claude plugin validate .                 # the plugin and marketplace manifests
 ```
