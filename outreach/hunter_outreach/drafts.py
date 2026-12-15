@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from hunter import analyze, checks, facts, ingest
 from hunter.store import log
 
-from . import sb, settings
+from . import owner, sb, settings
 
 STEPS = (1, 2, 3)
 DAYS_AFTER_FIRST = {1: 0, 2: 3, 3: 7}
@@ -30,6 +30,9 @@ RULES = (
     "The three emails together cite at least one site quote, and at least one buyer quote when there are any. "
     "Step 1 gives the angle, why this company, in up to 120 characters.",
 )
+PLAN_RULE = ("Under a plan, step 1's angle is the arm's angle name, exactly, and the emails cite the arm's pain or proof "
+             "as a source: {kind: buyer, fact_id, quote} for a fact, or {kind: owner_page or owner_description, "
+             "source_id, quote} for the owner's own words.")
 
 
 def _won_facts(con, limit: int | None = None, fact_id: int | None = None) -> list[dict]:
@@ -86,16 +89,49 @@ def _ready(con, account_id: int) -> tuple[dict, dict, dict]:
     return s, detail, person
 
 
-def context(con, account_id: int) -> dict:
+def _arm_out(arm: dict) -> dict:
+    return {"id": arm["arm"], "plan_version": arm["plan_version"], "segment": arm["segment"]["name"],
+            "angle": arm["angle"]["name"], "pain": arm["angle"]["pain"], "proof": arm["angle"]["proof"]}
+
+
+def context(con, account_id: int, *, now: datetime | None = None) -> dict:
+    from . import plan  # here, not at the top: plan reads this module's constants
+
     s, detail, person = _ready(con, account_id)
+    arm = plan.assign(con, account_id, now=now)  # None without a plan; refused when the company must wait
     angles = [{k: p[k] for k in ("dimension", "value", "won", "n", "label")}
               for p in analyze.patterns(con, goal="won")["patterns"] if p["direction"] == "wins more"][:5]
-    return {
+    out = {
         "account_id": account_id, "company": detail["name"], "person": person,
         "fit": [{k: c.get(k) for k in ("question", "answer", "quote")} for c in detail["checks"]],
         "pages": detail["pages"], "note": detail["note"], "buyer_quotes": buyer_quotes(con), "won_patterns": angles,
         "offer": (checks.active_set(con) or {}).get("offer", ""), "rules": RULES, "footer_added": footer(s),
     }
+    if arm:
+        out.update(arm=_arm_out(arm), offer=plan.current(con)["offer"], rules=(*RULES, PLAN_RULE))
+    return out
+
+
+def _arm(con, account_id: int) -> dict | None:
+    """The live arm this company was given by its draft context, or None without a plan. Refused when it has none."""
+    from . import plan
+
+    v = plan.current(con)
+    if not v:
+        return None
+    mine = plan.assignments(con).get(account_id)
+    live = {a["id"]: a for a in plan.live(con, v)}
+    if not mine or mine["arm"] not in live:
+        raise ValueError("Ask for this company's draft context first (outreach_draft_context): it gives the company "
+                         "its arm under the plan.")
+    return _arm_out(plan._arm_view(v, live[mine["arm"]], mine["allocation"]))
+
+
+def _cites(source: dict, evidence: dict) -> bool:
+    """True when a draft's source is the arm's pain or proof evidence."""
+    if evidence["kind"] == "fact":
+        return source.get("kind") == "buyer" and str(source.get("fact_id")) == str(evidence["fact_id"])
+    return source.get("kind") == evidence["kind"] and str(source.get("source_id")) == str(evidence["source_id"])
 
 
 def _source_problem(con, account_id: int, domain: str, source: dict) -> str | None:
@@ -115,17 +151,26 @@ def _source_problem(con, account_id: int, domain: str, source: dict) -> str | No
         if not found:
             return f"Fact {source.get('fact_id')} is not a quote from a deal you won."
         return facts.quote_problem(quote, found[0]["quote"], "buyer quote")
-    return "Each source is kind site (url, quote) or kind buyer (fact_id, quote)"
+    if kind in ("owner_page", "owner_description"):
+        text = owner.text(con, source.get("source_id"), kind)
+        if text is None:
+            return f"There is no saved {kind.replace('_', ' ')} with id {source.get('source_id')}."
+        return facts.quote_problem(quote, text, "owner's own words")
+    return ("Each source is kind site (url, quote), buyer (fact_id, quote), or owner_page or owner_description "
+            "(source_id, quote)")
 
 
-def _problems(con, account_id: int, s: dict, detail: dict, person: dict, by_step: dict) -> list[str]:
+def _problems(con, account_id: int, s: dict, detail: dict, person: dict, by_step: dict,
+              arm: dict | None = None) -> list[str]:
     lead = next(l for l in checks.leads(con) if l["account_id"] == account_id)
     domain = ingest.norm_domain(lead["domain"])
     names = tuple(n for n in (detail["name"], person["first_name"], person["last_name"]) if n)
-    problems, kinds = [], set()
+    problems, kinds, cited = [], set(), []
     angle = " ".join(str(by_step[1].get("angle", "")).split())
     if not 1 <= len(angle) <= MAX_ANGLE:
         problems.append(f"Step 1 needs an angle of 1 to {MAX_ANGLE} characters.")
+    if arm and angle != arm["angle"]:
+        problems.append(f"Step 1's angle must be this company's arm's angle: {arm['angle']}")
     for step in STEPS:
         e = by_step[step]
         subject, body = " ".join(str(e.get("subject", "")).split()), str(e.get("body", "")).strip()
@@ -140,10 +185,13 @@ def _problems(con, account_id: int, s: dict, detail: dict, person: dict, by_step
                 problems.append(f"Step {step}: {problem}")
             else:
                 kinds.add(source["kind"])
+                cited.append(source)
     if "site" not in kinds:
         problems.append("Cite at least one quote from this company's own site.")
     if buyer_quotes(con) and "buyer" not in kinds:
         problems.append("Cite at least one buyer quote from the brain.")
+    if arm and not any(_cites(c, arm[part]["evidence"]) for c in cited for part in ("pain", "proof")):
+        problems.append("Cite the arm's pain or proof, with its quote, in at least one email.")
     return problems
 
 
@@ -152,7 +200,8 @@ async def save(con, account_id: int, emails: list[dict], *, now: datetime | None
     by_step = {int(e.get("step") or 0): e for e in (emails or []) if isinstance(e, dict)}
     if len(emails or []) != len(STEPS) or sorted(by_step) != list(STEPS):
         raise ValueError("Give exactly three emails, with steps 1, 2 and 3.")
-    problems = _problems(con, account_id, s, detail, person, by_step)
+    arm = _arm(con, account_id)
+    problems = _problems(con, account_id, s, detail, person, by_step, arm)
     if problems:
         return {"saved": False, "problems": problems}
     existing = sb.rows("SELECT id, status FROM outbox WHERE prospect_id=? AND campaign_id LIKE 'hunter:%'",
@@ -177,7 +226,8 @@ async def save(con, account_id: int, emails: list[dict], *, now: datetime | None
         if not item:
             raise ValueError("This draft was already saved. Show the batch with outreach_preview approve_emails.")
         log(con, "outreach_draft", "agent", target=f"outbox:{item}", account=account_id, prospect=person["id"],
-            step=step, angle=angle, sources=e.get("sources") or [])
+            step=step, angle=angle, sources=e.get("sources") or [],
+            **({"arm": arm["id"], "plan_version": arm["plan_version"]} if arm else {}))
         items.append({"id": item, "step": step, "send_from": send_at})
     con.commit()
     return {"saved": True, "items": items,

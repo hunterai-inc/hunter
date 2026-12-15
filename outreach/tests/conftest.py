@@ -638,3 +638,27 @@ async def approved_on(con, arm, person, step=1):
         plan_version="1.1", angle="", sources=[])
     con.commit()
     return item
+
+
+def arm_emails(url, arm):
+    """emails() for a company under a plan: step 1 carries the arm's angle and cites the arm's pain."""
+    out = emails(url)
+    evidence = dict(arm["pain"]["evidence"])
+    if evidence["kind"] == "fact":
+        evidence = {"kind": "buyer", "fact_id": evidence["fact_id"], "quote": evidence["quote"]}
+    out[0]["angle"] = arm["angle"]
+    out[0]["sources"] = [*out[0]["sources"], evidence]
+    return out
+
+
+async def planned_company(con, name="Haulier One Ltd", domain="haulier1.example", email="ana@haulier1.example"):
+    """Under the approved plan: a company found under its segment, fitting, with a sendable person. (account, url)."""
+    from hunter_outreach import plan, settings
+
+    if not settings.current(con):
+        save_settings(con)
+    company, account = await add_company(con, name=name, domain=domain)
+    found_under(con, plan.current(con)["segments"][0]["id"], company)
+    url = fit_company(con, account, domain=domain)
+    await add_person(con, company, account, email=email)
+    return account, url
