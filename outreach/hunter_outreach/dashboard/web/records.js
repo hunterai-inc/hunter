@@ -1,12 +1,17 @@
 // Accounts, People and Opportunities: the records, ranked and filtered. Nothing on these pages changes anything.
 'use strict';
 
-const ACCOUNT_COLUMNS = [
+function evidenceCell(r, total) {
+  if (!total) return 'No need signals saved';
+  return r.need ? fmt.num(r.need.evidenced_count) + ' of ' + fmt.num(total) + ' signals' : '—';
+}
+
+const accountColumns = total => [
   { label: 'Company', render: r => r.name || '—' },
   { label: 'Domain', render: r => h('span', { class: 'mono', text: r.domain || '—' }) },
   { label: 'Fit', render: r => fitTag(r.fit) },
   { label: 'Need', render: r => tierTag(r.need) },
-  { label: 'Evidence', render: r => (r.need ? fmt.num(r.need.evidenced_count) + ' signals' : '—'), num: true },
+  { label: 'Evidence', render: r => evidenceCell(r, total), num: true },
   { label: 'State', render: r => r.state || '—' },
   { label: 'Last checked', render: r => fmt.day(r.last_checked) },
 ];
@@ -25,6 +30,11 @@ PAGES.accounts = async function (parts) {
   if (parts.length && /^[0-9]+$/.test(parts[0])) return accountView(Number(parts[0]));
   const d = await api('/api/accounts' + query({ fit: STATE.fit, tier: STATE.tier, q: STATE.q, offset: STATE.offset }));
   setWorkspace(d.workspace);
+  let signals = 0;
+  if (d.need_set) {
+    try { const s = await api('/api/setup'); signals = ((s.needs || {}).signals || []).length; } catch (err) { signals = 0; }
+  }
+  const everyone = Object.values(d.counts || {}).reduce((a, b) => a + b, 0);
   const fit = h('select', { 'aria-label': 'Fit', value: STATE.fit },
     h('option', { value: '', text: 'Every fit' }),
     d.fits.map(f => h('option', { value: f, text: f + ' (' + fmt.num(d.counts[f]) + ')' })));
@@ -40,14 +50,15 @@ PAGES.accounts = async function (parts) {
   const filtered = STATE.q || STATE.fit || STATE.tier;
   return h('div', { class: 'page-body' },
     h('div', { class: 'toolbar' }, h('div', { class: 'filters toolbar' }, fit, tier), searching, h('span', { class: 'grow' }),
-      h('span', { class: 'muted', text: fmt.num(d.total) + (filtered ? ' match' : ' companies') }), pager(d)),
+      h('span', { class: 'muted', text: filtered ? fmt.num(d.total) + ' of ' + fmt.num(everyone) + ' match' : fmt.num(d.total) + ' companies' }), pager(d)),
     d.need_set ? null : h('p', { class: 'note', text: 'No need signals are saved yet, so every company reads “Not checked enough”. Add them under Setup.' }),
-    table(ACCOUNT_COLUMNS, d.leads, {
+    table(accountColumns(signals), d.leads, {
       empty: filtered ? 'No company matches these filters.' : 'No companies yet. Ask Claude to find companies for the plan.',
       onRow: r => { window.location.hash = '#accounts/' + r.account_id; },
     }));
 };
 
+const STATE_WORDS = { evidenced: 'seen', not_found: 'not seen', met: 'may already be met', not_checked: 'not checked' };
 const STATE_TONES = { evidenced: 'good', met: 'warn', not_found: '', not_checked: '' };
 
 function needsView(findings) {
@@ -56,7 +67,7 @@ function needsView(findings) {
   return table([
     { label: 'Signal', render: f => f.question || f.slug },
     { label: 'Kind', render: f => (f.polarity === 'met' ? 'already met' : 'need, ' + fmt.num(f.points) + ' points') },
-    { label: 'Found', render: f => tag(fmt.words(f.state), STATE_TONES[f.state] || '') },
+    { label: 'Found', render: f => tag(STATE_WORDS[f.state] || fmt.words(f.state), STATE_TONES[f.state] || '') },
     { label: 'Evidence', render: f => {
       if (f.quote) return quote(f.quote, f.url);
       if (f.state === 'not_found' && f.pages_read) {
