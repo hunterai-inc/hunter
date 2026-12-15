@@ -425,7 +425,7 @@ Returns what the action will do and a `preview_id`. Show the sentence, and for `
 | `retire_plan` | none. Outreach goes back to one target. |
 | `find_companies` | `provider`, `count`, `max_spend`; with a plan approved, `segment`, `count`, `max_spend` |
 | `approve_emails` | `item_ids`; empty for every draft waiting. With a plan, it also binds the split: each arm's share and slots. `include`: addresses to approve although they replied in another tool's results. People another tool's results stopped, or Hunter exported, are left out with the reason (`left_out`); each email shows `also_contacted`. |
-| `export_campaign` | `plan_id`, `layout` (`instantly`, `smartlead`, `lemlist` or `generic`), `folder` (optional), `include` (optional). Shows every lead and email, `left_out` with reasons and the `files`. The run writes the CSV, a sequence file and a do-not-contact file, cancels those drafts, and returns `written`, `files`, `leads`, `drafts_cancelled` and `next`, or `written` false with the `error` when nothing was exported. |
+| `export_campaign` | `plan_id`, `layout` (`instantly`, `smartlead`, `lemlist` or `generic`), `folder` (optional), `include` (optional). Shows every lead and email, `left_out` with reasons and the `files`. The run writes the CSV, a sequence file and a do-not-contact file, cancels those drafts, and returns `written`, `files`, `leads`, `drafts_cancelled`, `do_not_contact_quoted` (the do-not-contact values a spreadsheet could run as a formula, written with a `'` in front; say so when it is not empty) and `next`, or `written` false with the `error` when nothing was exported. |
 | `resume_outreach`, `start_sender` | none |
 
 ### `outreach_run`

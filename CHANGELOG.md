@@ -143,6 +143,7 @@ still change behaviour.
   `inbound (CRM)`), and never use an imported send's first date as a feature.
 - `hunter_find_patterns` and `hunter_win_loss` tell the agent how to name a source in `source`, with
   the example `instantly (sequences)`.
+- The tool reference documents `do_not_contact_quoted` in what `export_campaign` returns.
 - A Slack message's text keeps no Slack user id or email address: a mention becomes the author's
   speaker label in the thread or "@someone", an address becomes its domain, and a channel reference
   becomes `#name`.

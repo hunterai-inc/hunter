@@ -529,3 +529,12 @@ async def test_a_reply_imported_under_another_form_of_the_address_leaves_the_lea
     assert leads == [] and left[0]["reason"].startswith("they replied in another tool's results")
     leads, left = export.select(con, plan.current(con), include=["ANA+x@haulier1.example"])
     assert [l["email"] for l in leads] == ["ana@haulier1.example"] and left == []
+
+
+async def test_every_field_the_run_returns_is_documented_in_the_tool_reference(con, tmp_path):
+    await approved_plan(con)
+    await planned_draft(con)
+    out = await run_export(con, export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))}))
+    docs = Path(__file__).resolve().parents[2] / "docs" / "tools.md"
+    row = next(line for line in docs.read_text().splitlines() if line.startswith("| `export_campaign` |"))
+    assert [k for k in out if f"`{k}`" not in row] == []
