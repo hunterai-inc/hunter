@@ -1495,8 +1495,48 @@ def import_slack_export(con, path: str | Path) -> dict:
 
 # --- forgetting a source -------------------------------------------------------------------
 
-FORGET_KINDS = {"slack_thread": "Slack threads", "feedback": "feedback records", "product_doc": "product docs"}
+FORGET_KINDS = {"slack_thread": "Slack threads", "feedback": "feedback records", "product_doc": "product docs",
+                "outbound": "outbound rows", "inbound": "inbound leads"}
+IMPORTED_KINDS = ("outbound", "inbound")  # rows that build deals, people and companies, not interactions
 IN_LIST = "(SELECT value FROM json_each(?))"
+KEEPS_STOPS = " The opt-outs and bounces it showed stay on the do-not-contact list, so Hunter never emails those addresses."
+
+
+def copies_elsewhere(con) -> dict:
+    """Files Hunter wrote earlier that may quote what is forgotten, and that forgetting does not change.
+
+    The win/loss reports in the workspace's reports folder, and Sellbird's knowledge file wherever a brief was
+    applied and not removed since, with the backups Hunter kept of it. Empty when none exist.
+    """
+    out: dict = {}
+    reports = store.workspace_dir() / "reports"
+    if reports.is_dir() and any(reports.glob("win-loss-*")):
+        out["reports"] = str(reports)
+    written: dict[str, bool] = {}
+    for r in con.execute("SELECT type, payload FROM event WHERE type IN ('sellbird_brief_written', 'sellbird_brief_removed') "
+                         "ORDER BY id"):
+        written[json.loads(r["payload"]).get("file", "")] = r["type"] == "sellbird_brief_written"
+    files = sorted(f for f, on in written.items() if f and on)
+    if files:
+        out["sellbird_knowledge"] = files
+    backups = store.workspace_dir() / "sellbird-backups"
+    if backups.is_dir() and any(backups.iterdir()):
+        out["sellbird_backups"] = str(backups)
+    return out
+
+
+def copies_sentence(copies: dict) -> str:
+    if not copies:
+        return ""
+    places = []
+    if "reports" in copies:
+        places.append(f"the win/loss reports in {copies['reports']}")
+    if "sellbird_knowledge" in copies:
+        places.append(f"Sellbird's knowledge file ({', '.join(copies['sellbird_knowledge'])})")
+    if "sellbird_backups" in copies:
+        places.append(f"the backups of it in {copies['sellbird_backups']}")
+    return (f" Quotes already written into {_listed(places)} are not changed: write the report again, and preview "
+            "the Sellbird brief again or remove it, to drop them.")
 
 
 def _plural(n: int, noun: str) -> str:
@@ -1517,7 +1557,8 @@ def forget_target(con, inputs: dict) -> dict:
     else:
         source, kind = str(inputs.get("source") or "").strip(), str(inputs.get("kind") or "").strip()
         if kind not in FORGET_KINDS:
-            raise ValueError("Give a Slack channel, or a source with kind slack_thread, feedback or product_doc.")
+            raise ValueError("Give a Slack channel, or a source with kind slack_thread, feedback, product_doc, "
+                             "outbound or inbound.")
         ids = [r["id"] for r in con.execute("SELECT id FROM source_record WHERE source=? AND kind=?", (source, kind))]
         if not ids:
             raise ValueError(f"Hunter holds no {FORGET_KINDS[kind]} from {source}.")
@@ -1542,10 +1583,54 @@ def forget_sentence(con, inputs: dict) -> tuple[str, str]:
     else:
         target = f"source:{t['source']}:{t['kind']}"
         sentence = f"Hunter will delete {_plural(len(t['ids']), FORGET_KINDS[t['kind']])} from {t['source']} {quoted}"
+        if t["kind"] in IMPORTED_KINDS:
+            sentence += ", with the deals built from them and any person or company known only from them"
         if t["channels"]:
             sentence += f", and take {_listed(['#' + c for c in t['channels']])} off the channel list"
-        sentence += "."
+        sentence += "." + (KEEPS_STOPS if t["kind"] == "outbound" else "")
+    sentence += copies_sentence(copies_elsewhere(con))
     return target, sentence + " This cannot be undone. The log keeps one line saying it happened, with these counts."
+
+
+def _forget_built(con, ids: set[int]) -> dict:
+    """Delete what imported outbound or inbound rows built: each deal whose every property came from them, and each
+    person or company left with no link and no property from anywhere else. A property they set on a person or
+    company that stays is cleared, except a company's domain, which is also its key. Facts a conversation gave
+    about a deleted deal go back to that conversation."""
+    gone = {"deals": 0, "contacts": 0, "accounts": 0}
+    for row in con.execute("SELECT id, prop_source FROM object WHERE type='deal'").fetchall():
+        sources = set(json.loads(row["prop_source"]).values())
+        if sources and sources <= ids:
+            for fact in con.execute("SELECT id, source_record_id FROM fact WHERE object_id=?", (row["id"],)).fetchall():
+                home = con.execute("SELECT id FROM object WHERE type='interaction' AND json_extract(prop_source, '$.file')=?",
+                                   (fact["source_record_id"],)).fetchone()
+                if home and fact["source_record_id"] not in ids:
+                    con.execute("UPDATE OR IGNORE fact SET object_id=? WHERE id=?", (home["id"], fact["id"]))
+                con.execute("DELETE FROM fact WHERE id=? AND object_id=?", (fact["id"], row["id"]))
+            con.execute("DELETE FROM link WHERE from_id=? OR to_id=?", (row["id"], row["id"]))
+            con.execute("DELETE FROM alias WHERE object_id=?", (row["id"],))
+            con.execute("DELETE FROM object WHERE id=?", (row["id"],))
+            gone["deals"] += 1
+    con.execute(f"DELETE FROM link WHERE source_record_id IN {IN_LIST}", (json.dumps(sorted(ids)),))
+    for type_, plural in (("contact", "contacts"), ("account", "accounts")):
+        for row in con.execute("SELECT id, props, prop_source FROM object WHERE type=?", (type_,)).fetchall():
+            props, sources = json.loads(row["props"]), json.loads(row["prop_source"])
+            mine = [k for k, src in sources.items() if src in ids]
+            if not mine:
+                continue
+            linked = con.execute("SELECT 1 FROM link WHERE from_id=? OR to_id=? LIMIT 1", (row["id"], row["id"])).fetchone()
+            if not linked and all(sources.get(k) in ids for k in props):
+                con.execute("DELETE FROM alias WHERE object_id=?", (row["id"],))
+                con.execute("DELETE FROM fact WHERE object_id=?", (row["id"],))
+                con.execute("DELETE FROM object WHERE id=?", (row["id"],))
+                gone[plural] += 1
+                continue
+            for k in mine:
+                if not (type_ == "account" and k == "domain"):
+                    props.pop(k, None), sources.pop(k, None)
+            con.execute("UPDATE object SET props=?, prop_source=?, updated_at=? WHERE id=?",
+                        (json.dumps(props), json.dumps(sources), now(), row["id"]))
+    return gone
 
 
 def forget(con, inputs: dict) -> dict:
@@ -1567,6 +1652,8 @@ def forget(con, inputs: dict) -> dict:
                 clear_props(con, "contact", row["key"], ["role"])
                 roles += 1
         counts = {"records": len(t["ids"]), "interactions": len(interactions), "roles_cleared": roles}
+        if t.get("kind") in IMPORTED_KINDS:
+            counts.update(_forget_built(con, set(t["ids"])))
         counts["facts"] = con.execute(f"DELETE FROM fact WHERE source_record_id IN {IN_LIST}", (ids,)).rowcount
         con.execute(f"DELETE FROM link WHERE source_record_id IN {IN_LIST} OR from_id IN {IN_LIST} OR to_id IN {IN_LIST}",
                     (ids, json.dumps(interactions), json.dumps(interactions)))
@@ -1585,6 +1672,10 @@ def forget(con, inputs: dict) -> dict:
     finally:
         con.execute(f"PRAGMA secure_delete={int(secure)}")
     result = {**what, **counts, "file_rewritten": done}
+    copies = copies_elsewhere(con)
+    if copies:
+        result["not_changed"] = copies
+        result["note_on_copies"] = copies_sentence(copies).strip()
     if not done:
         result["note"] = ("The data is deleted. Hunter could not finish clearing it from the file yet; "
                           "it will try again next time it opens.")

@@ -313,7 +313,7 @@ def hunter_preview_action(action: str, target_id: int = 0, inputs: dict | None =
     candidate; a set has 3 to 8 checks and at least one must), release_lead, cancel_lead, recheck_lead (target_id: the company), accept_check_change and
     decline_check_change (target_id: the suggestion), set_slack_channels (inputs: channels, each a name with an
     optional account, deal and since; team_domains, the owner's own email domains) and forget_source (inputs:
-    channel, or source and kind). Show will_happen to the person before running it."""
+    channel, or source and kind: slack_thread, feedback, product_doc, outbound or inbound). Show will_happen to the person before running it."""
     with closing(store.connect()) as con:
         return actions.preview(con, action, target_id, inputs)
 

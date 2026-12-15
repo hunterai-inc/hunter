@@ -367,8 +367,8 @@ the CRM's, so its companies match.
 ### Columns
 
 **Every vendor column name here is UNVERIFIED.** It is Hunter's reading of each tool's export,
-not checked against a real file yet. A column Hunter does not know is never guessed: it stays in
-the stored row as it was, and the result lists it under `unknown`. Opens, clicks and reply text
+not checked against a real file yet. A column Hunter does not know is never guessed: only its
+name is stored, never its cells, and the result lists it under `unknown`. Opens, clicks and reply text
 are listed under `ignored`, each with its reason, and never stored. A column is taken for reply text
 when its name, with camelCase split, says reply with text, body, message or content, such as
 `replyText` or `Reply Body`, or says last reply. Industry, employees, country and job title

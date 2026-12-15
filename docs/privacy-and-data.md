@@ -178,21 +178,35 @@ Reading a thread or a ticket sends its text into the chat, like any conversation
 
 ## Forgetting a source
 
-Ask Claude to forget a Slack channel, or a source and kind (`slack_thread`, `feedback` or
-`product_doc`). Claude previews `forget_source`, which counts what will go, and runs it after
-your yes. It deletes the records, the conversations built from them, their links, every fact
-quoting them and any role they set. It logs one line with the counts, and rewrites the database
-file so the deleted text is not left in it. If clearing the file fails, Hunter says so and tries
-again the next time it opens. A channel is also taken off the approved list.
+Ask Claude to forget a Slack channel, or a source and kind (`slack_thread`, `feedback`,
+`product_doc`, `outbound` or `inbound`). Claude previews `forget_source`, which counts what will
+go, and runs it after your yes. It deletes the records, the conversations built from them, their
+links, every fact quoting them and any role they set. For another tool's outbound rows (the
+source is the tool, such as `instantly`) or inbound leads (the source is `inbound`), it also
+deletes the deals built from them and any person or company known only from them, and clears
+what they set on a person or company that stays. An opt-out or bounce they showed stays on the
+do-not-contact list, so Hunter never emails that address. It logs one line with the counts, and
+rewrites the database file so the deleted text is not left in it. If clearing the file fails,
+Hunter says so and tries again the next time it opens. A channel is also taken off the approved
+list.
 
-Copies outside Hunter, such as a backup or the export zip itself, are yours to delete.
+Forgetting does not change files Hunter wrote earlier. A quote may still be in the win/loss
+reports in the workspace's `reports/` folder (or a folder you wrote a report to), in Sellbird's
+knowledge file (`skills/product_knowledge.md` in Sellbird's folder) if you applied the brief, and
+in its copies in `sellbird-backups/`. The preview and the result name each of these that exists.
+Write the report again and preview the brief again, or remove it, to drop the quote; delete old
+reports and backups yourself. Copies outside Hunter, such as the export zip itself, are yours to
+delete too.
 
 ## Other tools' exports and inbound leads
 
 An export from another outbound tool, or a file of inbound leads, stays where you keep it; Hunter
-does not copy the file. Its rows are stored in `hunter.db`, as read, under the same rules as every
-other import, with the tool they came from. Opens and clicks are not read, and reply text, under
-any column name that says so, such as `replyText` or `Last Reply`, is never stored.
+does not copy the file. Its rows are stored in `hunter.db` as Hunter read them, with the tool they
+came from: only the values Hunter reads (the address, name, company, campaign, step, send date
+and the reply, meeting and stop results), and only the names of the other columns, never their
+cells. So a reply, a message, a phone number or a free-text answer is never stored, whatever its
+column is called. Opens and clicks are not read. A value Hunter could not read is reported in the
+import's result and not stored.
 
 An unsubscribe or opt-out found in an import puts that address on do-not-contact for good, logged
 once with the tool's name. Hunter's own emails to it are cancelled, and at the next send cycle it

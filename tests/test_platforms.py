@@ -632,7 +632,7 @@ def test_reply_text_opens_and_clicks_are_never_stored(con, tmp_path):
     platforms.import_outbound(con, path, "generic")
     stored = " ".join(r[0] for r in con.execute("SELECT payload FROM source_record"))
     assert "SECRETREPLY" not in stored and "7771" not in stored and "8881" not in stored
-    assert "met at a fair" in stored  # an unknown column may stay
+    assert "met at a fair" not in stored and '"notes"' in stored  # an unknown column keeps its name, never its values
     assert platforms.import_outbound(con, path, "generic")["new_or_changed"] == 0
 
 
@@ -907,3 +907,65 @@ def test_estimated_chances_label_each_source_as_patterns_do_and_never_use_the_fi
     sources = {f.value for u in units for f in u.features if f.name == "source"}
     assert sources == {d["source"] for d in analyze.deals(con)} == {"inbound", "inbound (CRM)", "instantly (sequences)"}
     assert not any(f.name == "first_sent" for u in units for f in u.features)
+
+
+# --- fix-brain: what an import stores, stops in any status wording, and a re-read inbound outcome ----------
+
+
+def test_an_outbound_import_stores_only_what_hunter_reads_and_the_names_of_other_columns(con, tmp_path):
+    """Audit I3: Reply, Response, Last Message and Phone were stored word for word as unknown columns."""
+    path = write_csv(tmp_path / "g.csv", [{
+        "email": "ana@aspen.example", "campaign": "c", "status": "Interested", "Reply": "SECRET-ONE",
+        "Response": "SECRET-TWO", "Last Message": "SECRET-THREE", "Phone": "+1 555 0100", "replied": "Call me maybe"}])
+    out = platforms.import_outbound(con, path, "generic")
+    stored = " ".join(r[0] for r in con.execute("SELECT payload FROM source_record"))
+    assert not any(secret in stored for secret in ("SECRET", "555 0100", "Call me maybe")), stored
+    payload = json.loads(con.execute("SELECT payload FROM source_record").fetchone()[0])
+    assert payload["unknown_columns"] == ["Reply", "Response", "Last Message", "Phone"]
+    assert out["columns"]["unknown"] == ["Reply", "Response", "Last Message", "Phone"]
+    assert platforms.history(con)[0]["replied"]
+
+
+def test_an_inbound_import_stores_no_phone_or_free_text_answer(con, tmp_path):
+    path = write_csv(tmp_path / "leads.csv", [{"date": "2026-09-01", "email": "ana@aspen.example", "company": "Aspen",
+                                               "phone": "+1 555 0100", "How can we help?": "SECRET we need help",
+                                               "outcome": "Pending SECRET review"}])
+    out = platforms.import_inbound(con, path)
+    stored = " ".join(r[0] for r in con.execute("SELECT payload FROM source_record"))
+    assert "555 0100" not in stored and "SECRET" not in stored, stored
+    assert json.loads(con.execute("SELECT payload FROM source_record").fetchone()[0])["unknown_columns"] == [
+        "phone", "How can we help?"]
+    assert out["unreadable"] == {"outcome": {"Pending SECRET review": 1}}  # still reported in the result, never stored
+
+
+@pytest.mark.parametrize("status, stop", [
+    *[(s, "bounced") for s in ("Hard Bounce", "Soft bounce", "HARD_BOUNCED", "Undeliverable", "Invalid email",
+                               "Email invalid", "Delivery failed")],
+    *[(s, "unsubscribed") for s in ("Spam complaint", "Complained", "Marked as spam", "Blocked", "Do Not Email",
+                                    "do-not-contact", "DNC", "Unsubscribed (manual)", "Opt-out", "OPTED_OUT", "optout",
+                                    "Opt out requested", "Suppressed", "Blacklisted", "Abuse report", "Unsub")],
+])
+def test_a_status_that_reads_as_any_kind_of_stop_is_a_stop(con, tmp_path, status, stop):
+    """From the outreach audit (I3): statuses outside the short list were only reported, never stops."""
+    row = read(status=status)
+    assert row[stop] and not row["replied"] and not row["unreadable"]
+    path = write_csv(tmp_path / "g.csv", [{"email": "ana@aspen.example", "campaign": "c", "status": status}])
+    platforms.import_outbound(con, path, "generic")
+    assert platforms.blocked(con)["ana@aspen.example"]["reason"] == ("opted_out" if stop == "unsubscribed" else "bounced")
+
+
+@pytest.mark.parametrize("status", ["Pending Review", "Waiting", "Lead"])
+def test_a_status_that_says_nothing_of_a_stop_stays_unreadable(status):
+    row = read(status=status)
+    assert row["unreadable"] and not row["bounced"] and not row["unsubscribed"]
+
+
+def test_a_re_imported_lead_whose_outcome_is_now_unreadable_loses_its_old_outcome(con, tmp_path):
+    """Audit I8: a lead imported as won stayed won when next month's file said Pending review."""
+    first = {"date": "2026-09-01", "email": "ana@aspen.example", "company": "Aspen", "outcome": "Closed won",
+             "meeting": "yes"}
+    platforms.import_inbound(con, write_csv(tmp_path / "a.csv", [first]))
+    assert deals(con, "inbound")["inbound:ana@aspen.example:2026-09-01"]["outcome"] == "won"
+    platforms.import_inbound(con, write_csv(tmp_path / "b.csv", [{**first, "outcome": "Pending review", "meeting": ""}]))
+    got = deals(con, "inbound")["inbound:ana@aspen.example:2026-09-01"]
+    assert "outcome" not in got and "meeting" not in got
