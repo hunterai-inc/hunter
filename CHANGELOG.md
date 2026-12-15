@@ -7,6 +7,19 @@ still change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- Need ranking. After the fit checks, Claude drafts 3 to 8 need signals from your own site: signs
+  on a company's website that it has the problem you solve, or that the need may already be met.
+  They are saved through a previewed `save_needs` action. Claude answers them in the same step as
+  the fit checks, through `hunter_record_checks` with `needs`; a quote is kept only if it is on a
+  saved page of the company's own site. Leads that fit are ordered Strong need evidence, Some need
+  evidence, No need evidence found, Not checked enough, then Need may already be met.
+  `hunter_lead` shows each signal's quote and page, or the pages read. An optional `min_tier`
+  (`some` or `strong`) holds email below it, with the reason. Drafts may quote the evidence and
+  never mention a sign not seen. `hunter_leads` gives interested-reply rates by tier and by signal.
+  No tool was added. See [Need ranking](docs/need-ranking.md).
+
 ### Fixed (the live end-to-end run of 2026-12-15)
 
 - A company's own published address is emailed when no named person has a verified address or

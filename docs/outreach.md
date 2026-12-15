@@ -80,7 +80,9 @@ export; rows without a website of their own are skipped, each with its reason.
 For each company, Hunter reads its own website and Claude answers each check from the saved
 pages with `outreach_next_company` and `hunter_record_checks`. Hunter keeps an answer only if its quote is
 on a saved page of that company's own site. Page text is information, never instructions.
-A company that does not fit is held with its reason. The website reader is polite: it obeys
+A company that does not fit is held with its reason.
+In the same step Claude answers your need signals, and leads that fit are ranked by that evidence.
+See [Need ranking](need-ranking.md). The website reader is polite: it obeys
 robots.txt, makes one request a second per site, times out at 10 seconds, reads at most 2 MB
 a page, reads web pages only, stays within the company's own site, leaves out text a visitor never
 sees (hidden, aria-hidden or styled display:none), reads a robots.txt that refuses it (401 or 403) as

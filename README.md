@@ -53,6 +53,7 @@ Execution acts on it.
 | Intelligence | **Answer in chat** | "Why are we losing deals?" gets counts with their denominators and the quotes behind them. Three goals: who buys, who books a meeting, who replies. | [Tools](docs/tools.md) |
 | Intelligence | **Write the report** | One HTML page and a text file with the same numbers, saved on your computer. | [The report](docs/how-it-works.md#the-report) |
 | Execution | **Find and email new customers** | Hunter finds companies from a free map search (OpenStreetMap), Wikidata, a paid provider you approve, or your own list. It checks each one's fit from its own website, drafts the emails with you, and sends only what you approved, from your own Gmail. | [Setting up outreach](docs/setup-outreach.md) · [Outreach](docs/outreach.md) |
+| Execution | **Rank leads by need evidence** | Among companies that fit, Hunter puts first the ones whose own website shows signs of the problem you solve, such as "leave a message" or a job ad for the role you replace. Every sign comes with its quote and page. It is a ranking, not a prediction: Hunter shows how each tier replies to your own emails. | [Need ranking](docs/need-ranking.md) |
 | Execution | **A GTM plan that adapts to your results** | Hunter keeps a written plan: who to look for, what to say, and how to split each batch between two or three ways of doing it. Once each person's reply window closes, the next split tilts towards what gets interested replies; every arm keeps at least 20% of a batch, and an arm with too many opt-outs or bounces pauses itself. You approve every change to the plan. At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm. | [Outreach](docs/outreach.md#the-gtm-plan) |
 | Execution | **Work beside the outbound tool you already use** | Hunter imports the results you export from Instantly, Smartlead, lemlist, Apollo or HubSpot sequences, and your inbound leads, and counts them in its patterns, apart from its own sends. The plan's split uses only Hunter's own sends. It can export an approved plan's leads and emails as a file for Instantly, Smartlead or lemlist; you upload it. Hunter sends nothing through those tools and never emails anyone it exported. The column names are Hunter's reading of each tool's files and are not confirmed against a real one yet; a column it does not know is reported, never guessed. | [Outreach](docs/outreach.md#using-another-tool-to-send) |
 | Execution | **Steer an existing Sellbird** | With a Sellbird you already run: Hunter drafts a short brief from the strong patterns. If you approve the exact text, it goes into the knowledge file Sellbird's agents read. | [Outreach](docs/outreach.md#connecting-an-existing-sellbird) |
@@ -215,9 +216,9 @@ Claude talks to the brain through twenty-three tools.
 
 | Tool | What it does |
 |---|---|
-| `hunter_leads` | The companies outreach found, ranked by fit, with reply rates per check and suggested changes. |
+| `hunter_leads` | The companies outreach found, ranked by fit and then by need evidence, with reply rates per check and per need tier, and suggested changes. |
 | `hunter_lead` | One company: each check with its answer, quote and page, and what you decided about it. |
-| `hunter_record_checks` | Records answers to the checks for one company. An answer whose quote is not on its page is kept as unclear. |
+| `hunter_record_checks` | Records answers to the checks and the need signals for one company. An answer whose quote is not on its page is kept as unclear. |
 | `hunter_preview_action` | Says what an action will do, before it does it. |
 | `hunter_run_action` | Runs a previewed action, only after your yes. |
 
@@ -406,6 +407,7 @@ The full list, including what has never been tried: [Roadmap](docs/roadmap.md).
 | [Patterns and statistics](docs/patterns-and-statistics.md) | What is compared, the test, the four labels, and how to read a result |
 | [Estimated chances](docs/prediction.md) | What the estimates answer, the three tiers, the guard, the replay, and how to read a label |
 | [Setting up outreach](docs/setup-outreach.md) | uv and git, the Google sign-in client and its 7-day limit, the sending domain, the postal address and the daily ramp |
+| [Need ranking](docs/need-ranking.md) | Need signals, the four states, the five tiers, the level that holds email, and the results by tier |
 | [Outreach](docs/outreach.md) | Finding, fit checks, drafts, approval, the sender and its six checks, Gmail, and connecting an existing Sellbird |
 | [Tools](docs/tools.md) | All forty-two tools, with parameters and return values |
 | [Privacy and data](docs/privacy-and-data.md) | Where files live, what Hunter reads and writes, and what leaves your computer |

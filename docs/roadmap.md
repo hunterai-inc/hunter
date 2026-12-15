@@ -25,6 +25,9 @@ It carries no dates and no promises. An item under "Not built" may never be buil
 
 ## Built, not yet tried by anyone
 
+- **Need ranking.** Need signals answered from each company's own site, five tiers, an optional
+  level that holds email, need evidence in drafts, and reply rates by tier and signal. Tested on
+  invented sites; not yet run on real leads.
 - **Slack, product docs and customer feedback as sources.** Tested on an invented Slack export, invented feedback files and invented docs; not yet run on a real workspace.
 - **Estimated chances** for open deals and for people emailed from Hunter, each with its interval,
   tier and label, checked by replaying your history (`hunter_predict`, `hunter_backtest`). Tested
