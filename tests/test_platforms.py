@@ -455,3 +455,86 @@ def test_an_address_in_another_case_or_with_spaces_is_the_same_person(con, tmp_p
     out = platforms.import_outbound(con, path, "generic")
     assert out["also_emailed_by_hunter"] == 1 and "ben@northwind.example" in platforms.blocked(con)
     assert con.execute("SELECT COUNT(*) FROM object WHERE type='contact'").fetchone()[0] == 1
+
+# --- inbound leads ------------------------------------------------------------------------
+
+
+def test_the_inbound_fixture_imports_with_the_counts_it_was_built_to_give(con):
+    out = platforms.import_inbound(con, FIXTURES / "inbound.csv")
+    assert {k: out[k] for k in ("rows", "leads", "skipped", "meetings", "won", "lost", "also_deals_elsewhere")} == {
+        "rows": 10, "leads": 8, "skipped": 2, "meetings": 2, "won": 2, "lost": 1, "also_deals_elsewhere": 0}
+    assert out["channels"] == {"Demo form": 3, "Pricing page": 3, "Partner list": 2}
+    assert out["unreadable"] == {"outcome": {"Pending review": 1}} and "outcomes" in out["next"]
+    assert out["columns"]["unknown"] == ["UTM Campaign"] and "Employees" in out["columns"]["read"]
+    assert len(deals(con, "inbound")) == 8
+
+
+@pytest.mark.parametrize("value, meeting, outcome", [
+    *[(v, "yes", "open") for v in ("meeting booked", "demo booked", "meeting held", "demo held", "no show")],
+    *[(v, None, "open") for v in ("qualified", "sales accepted", "new", "open", "in progress", "working")],
+    *[(v, "no", "open") for v in ("disqualified", "not a fit", "no response", "spam", "junk")],
+    *[(v, None, "won") for v in ("won", "closed won", "customer", "paid")],
+    *[(v, None, "lost") for v in ("lost", "closed lost", "churned")],
+    ("pending review", None, None),
+])
+def test_each_inbound_outcome_means_what_the_table_says(value, meeting, outcome):
+    cols = platforms.columns_of(platforms.INBOUND, {}, ["date", "email", "outcome"])
+    lead = platforms.read_inbound(cols, {"date": "2026-09-01", "email": "a@b.example", "outcome": value}, {})
+    assert (lead["meeting"], lead["outcome"]) == (meeting, outcome)
+
+
+def test_an_explicit_meeting_or_won_column_wins_and_won_does_not_imply_a_meeting():
+    cols = platforms.columns_of(platforms.INBOUND, {}, ["date", "email", "outcome", "meeting booked", "won"])
+    row = {"date": "2026-09-01", "email": "a@b.example", "outcome": "demo booked", "meeting booked": "no", "won": "yes"}
+    lead = platforms.read_inbound(cols, row, {})
+    assert (lead["meeting"], lead["outcome"]) == ("no", "won")
+    signup = platforms.read_inbound(cols, {"date": "2026-09-01", "email": "a@b.example", "outcome": "paid"}, {})
+    assert (signup["meeting"], signup["outcome"]) == (None, "won")
+
+
+def test_an_inbound_deal_has_its_origin_channel_date_and_outcome_and_no_replied_field(con):
+    platforms.import_inbound(con, FIXTURES / "inbound.csv")
+    got = deals(con, "inbound")
+    ana = got["inbound:ana@brightledger.example:2026-09-01"]
+    assert {k: ana[k] for k in ("origin", "channel", "create_date", "meeting", "outcome")} == {
+        "origin": "inbound", "channel": "Demo form", "create_date": "2026-09-01", "meeting": "yes", "outcome": "open"}
+    assert "replied" not in ana and "outcome" not in got["inbound:eli@maple.example:2026-09-05"]
+    assert got["inbound:oak.example:2026-09-06"]["meeting"] == "yes"
+    assert got["inbound:hal@gmail.com:2026-09-07"]["outcome"] == "open"
+
+
+def test_the_owner_s_meaning_for_an_unreadable_outcome_is_read_on_the_next_import(con):
+    platforms.import_inbound(con, FIXTURES / "inbound.csv")
+    again = platforms.import_inbound(con, FIXTURES / "inbound.csv", {"Pending review": "lost"})
+    assert again["new_or_changed"] == 1 and again["unreadable"] == {}
+    assert deals(con, "inbound")["inbound:eli@maple.example:2026-09-05"]["outcome"] == "lost"
+
+
+def test_a_meaning_outside_the_fixed_list_is_refused(con):
+    with pytest.raises(ValueError, match="'maybe later' is not a meaning Hunter reads"):
+        platforms.import_inbound(con, FIXTURES / "inbound.csv", {"Pending review": "maybe later"})
+
+
+def test_an_inbound_file_without_a_date_column_imports_nothing(con, tmp_path):
+    path = write_csv(tmp_path / "leads.csv", [{"Email": "a@b.example", "Company": "B"}])
+    with pytest.raises(ValueError, match="has no column for a date"):
+        platforms.import_inbound(con, path)
+
+
+def test_the_same_inbound_file_twice_changes_nothing(con):
+    platforms.import_inbound(con, FIXTURES / "inbound.csv")
+    before = snapshot(con)
+    assert platforms.import_inbound(con, FIXTURES / "inbound.csv")["new_or_changed"] == 0 and snapshot(con) == before
+
+
+def test_a_lead_whose_company_already_has_a_crm_deal_is_flagged_as_maybe_counted_twice(con, tmp_path):
+    from hunter import ingest
+
+    ingest.import_csv(con, write_csv(tmp_path / "deals.csv", [
+        {"Record ID": "9", "Deal Name": "Northwind renewal", "Deal Stage": "Closed Won", "Company Domain": "northwind.example"}]))
+    out = platforms.import_inbound(con, FIXTURES / "inbound.csv")
+    assert out["also_deals_elsewhere"] == 1 and "counted twice" in out["warning"]
+    assert platforms.import_inbound(con, FIXTURES / "inbound.csv")["also_deals_elsewhere"] == 1
+    northwind = con.execute("SELECT COUNT(*) FROM link WHERE type='deal_account' AND to_id="
+                            "(SELECT id FROM object WHERE type='account' AND key='northwind.example')").fetchone()[0]
+    assert northwind == 2  # not merged: one deal in two sources is two deals

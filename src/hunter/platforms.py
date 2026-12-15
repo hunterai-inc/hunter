@@ -476,6 +476,148 @@ def import_outbound(con, path: str | Path, layout: str | None = None) -> dict:
     return result
 
 
+# --- inbound leads ------------------------------------------------------------------------
+
+MEANINGS = ("booked a meeting", "nothing decided", "no meeting", "won", "lost")
+OUTCOMES = {
+    **dict.fromkeys(("meeting booked", "demo booked", "meeting held", "demo held", "no show"), "booked a meeting"),
+    **dict.fromkeys(("qualified", "sales accepted", "new", "open", "in progress", "working"), "nothing decided"),
+    **dict.fromkeys(("disqualified", "not a fit", "no response", "spam", "junk"), "no meeting"),
+    **dict.fromkeys(("won", "closed won", "customer", "paid"), "won"),
+    **dict.fromkeys(("lost", "closed lost", "churned"), "lost"),
+}
+DOUBLE_COUNT = ("{n} of these companies already have deals from another source, such as a CRM export. When you ask "
+                "who buys, those may be counted twice: one deal in two sources is two deals.")
+
+
+def _mapping(outcomes: dict | None) -> dict[str, str]:
+    """The owner's meanings for outcome values Hunter could not read, onto the fixed meanings only."""
+    out = {}
+    for value, meaning in (outcomes or {}).items():
+        if norm(meaning) not in MEANINGS:
+            raise ValueError(f"'{meaning}' is not a meaning Hunter reads. Use one of: {', '.join(MEANINGS)}.")
+        out[norm(value)] = norm(meaning)
+    return out
+
+
+def read_inbound(cols: dict, raw: dict, mapping: dict[str, str]) -> dict:
+    """One inbound lead, read. An explicit meeting or won column wins over the outcome. A won lead does not
+    imply a meeting: self-serve signups can buy without one."""
+    get = lambda field: _cell(cols, raw, field) or ""
+    unread: list[list[str]] = []
+    date_text = get("date")
+    date = ingest.parse_date(date_text)
+    if date_text and not date:
+        unread.append(["date", date_text])
+    outcome = get("outcome")
+    meaning = (mapping.get(norm(outcome)) or OUTCOMES.get(norm(outcome))) if outcome else None
+    if outcome and not meaning:
+        unread.append(["outcome", outcome])
+    meeting = {"booked a meeting": YES, "no meeting": NO}.get(meaning)
+    result = {"won": "won", "lost": "lost"}.get(meaning, "open" if meaning else None)
+    for field in ("meeting", "won"):
+        text = _cell(cols, raw, field)
+        if text is None or not text.strip():
+            continue
+        got = flag(text)
+        if got is None:
+            unread.append([field, text])
+        elif field == "meeting":
+            meeting = got
+        elif got == YES:
+            result = "won"
+    name = get("name") or " ".join(filter(None, [get("first_name"), get("last_name")]))
+    account, title = _extra(cols, raw)
+    return {"date": date, "email": get("email").lower() if "@" in get("email") else "", "domain": ingest.norm_domain(get("domain")),
+            "company": get("company"), "name": name, "title": get("title") or title, "channel": get("channel"),
+            "meeting": meeting, "outcome": result, "account": account, "unread": unread}
+
+
+def _inbound_deal(con, ident: str, src_id: int, lead: dict) -> None:
+    """The lead as a deal with origin inbound, and its company and person."""
+    domain = lead["domain"] or lead["email"].rpartition("@")[2]
+    account = ingest.resolve_account(con, src_id, "inbound", lead["company"] or None, domain, props=lead["account"])
+    who = lead["name"] or lead["email"] or lead["company"] or lead["domain"]
+    where = lead["company"] or lead["domain"] or "an unnamed company"
+    channel = lead["channel"]
+    props = {"origin": "inbound", "channel": channel, "create_date": lead["date"], "meeting": lead["meeting"],
+             "outcome": lead["outcome"]}
+    deal = ingest.upsert_object(con, "deal", f"inbound:{ident}", f"{who} at {where} (inbound{', ' + channel if channel else ''})",
+                                props, src_id)
+    if account:
+        ingest.add_link(con, "deal_account", deal, account, src_id)
+    if lead["email"]:
+        known = con.execute("SELECT name FROM object WHERE type='contact' AND key=?", (lead["email"],)).fetchone()
+        contact = ingest.upsert_object(con, "contact", lead["email"], lead["name"] or (known["name"] if known else lead["email"]),
+                                       {"email": lead["email"], "title": lead["title"]}, src_id)
+        ingest.add_link(con, "deal_contact", deal, contact, src_id)
+        if account:
+            ingest.add_link(con, "contact_account", contact, account, src_id)
+
+
+def import_inbound(con, path: str | Path, outcomes: dict | None = None) -> dict:
+    """Import one file of inbound leads: form fills, demo requests, signups. Each lead becomes a deal with origin
+    inbound, known by its email (or domain, or company) and date. Safe to repeat. All or nothing.
+
+    outcomes maps values Hunter could not read onto its fixed meanings, such as {"pending review": "nothing decided"}.
+    """
+    path = Path(path)
+    mapping = _mapping(outcomes)
+    headers, raws = _rows(path)
+    cols = columns_of(INBOUND, {}, headers)
+    missing = [what for what, fields in (("a date", ("date",)), ("an email, website or company", ("email", "domain", "company")))
+               if not any(f in cols["fields"] for f in fields)]
+    if missing:
+        raise ValueError(f"{path.name} has no column for {' or '.join(missing)}, so nothing was imported. Its columns are: "
+                         f"{', '.join(h for h in headers if h)}.")
+    counts = {"rows": len(raws), "skipped": 0, "merged_rows": 0, "new_or_changed": 0}
+    merged: dict[str, tuple[dict, dict]] = {}
+    for raw in raws:
+        lead = read_inbound(cols, raw, mapping)
+        key = lead["email"] or lead["domain"] or ingest.norm_name(lead["company"])
+        if not lead["date"] or not key:
+            counts["skipped"] += 1
+            continue
+        ident = f"{key}:{lead['date']}"
+        if ident in merged:
+            counts["merged_rows"] += 1
+            raw = {**merged[ident][0], **{k: v for k, v in raw.items() if str(v).strip()}}
+            lead = read_inbound(cols, raw, mapping)
+        merged[ident] = (raw, lead)
+    elsewhere = set()
+    with ingest.all_or_nothing(con):
+        for ident, (raw, lead) in merged.items():
+            src_id, new = ingest.put_source(con, "inbound", "inbound", ident, {"row": raw, "read": lead}, source_ts=lead["date"])
+            if new:
+                _inbound_deal(con, ident, src_id, lead)
+            counts["new_or_changed"] += new
+            other = con.execute(  # the lead's company already has a deal from another source
+                "SELECT l.to_id FROM object i JOIN link l ON l.from_id=i.id AND l.type='deal_account' JOIN link m ON "
+                "m.to_id=l.to_id AND m.type='deal_account' JOIN object d ON d.id=m.from_id WHERE i.type='deal' AND "
+                "i.key=? AND d.key NOT LIKE 'inbound:%' LIMIT 1", (f"inbound:{ident}",)).fetchone()
+            if other:
+                elsewhere.add(other[0])
+        leads = [lead for _, lead in merged.values()]
+        channels: dict[str, int] = {}
+        for lead in leads:
+            channels[lead["channel"] or "none given"] = channels.get(lead["channel"] or "none given", 0) + 1
+        counts.update(leads=len(leads), meetings=sum(l["meeting"] == YES for l in leads),
+                      won=sum(l["outcome"] == "won" for l in leads), lost=sum(l["outcome"] == "lost" for l in leads),
+                      also_deals_elsewhere=len(elsewhere))
+        if counts["new_or_changed"]:
+            log(con, "platform_import", "hunter", kind="inbound", layout="inbound", **counts)
+    result = {"file": path.name, "kind": "inbound", "layout": "inbound", **counts, "channels": channels,
+              "unreadable": _counted([u for _, lead in merged.values() for u in lead["unread"]]),
+              "columns": {"read": list(cols["fields"].values()) + list(cols["extra"]), "ignored": cols["ignored"],
+                          "unknown": cols["unknown"]}}
+    if elsewhere:
+        result["warning"] = DOUBLE_COUNT.format(n=len(elsewhere))
+    if result["unreadable"].get("outcome"):
+        result["next"] = ("Ask the owner what each unreadable outcome means, then import the file again with outcomes, "
+                          f"for example {{\"pending review\": \"nothing decided\"}}. Meanings: {', '.join(MEANINGS)}.")
+    return result
+
+
 # --- stops, history and exports: what outreach and the other modules read ------------------
 
 
