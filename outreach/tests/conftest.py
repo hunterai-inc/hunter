@@ -211,3 +211,26 @@ async def add_company(con, name="Lakeview Dental", domain="lakeview.example", lo
                                               location=location, source="discover:osm"))
     find.sync(con)
     return company, checks.account_for_company(con, company)
+
+
+BOOKING = "We take appointments by phone only."
+TEAM = "Dr. Avery and Dr. Brooks see patients"
+EVENINGS = "Open until 8 pm on weekdays."
+
+
+def fit_company(con, account, domain="lakeview.example"):
+    """The company's saved page and a reading that passes every check, as Claude would record it in chat."""
+    from hunter import checks
+
+    if not checks.active_set(con):
+        checks.save_set(con, CHECKS, "A phone answering service for busy dental practices.", "test")
+        con.commit()
+    url = f"https://{domain}/booking"
+    checks.save_page(con, account, url, f"{BOOKING} {EVENINGS} {TEAM} at our practice.")
+    con.commit()
+    checks.record_answers(con, account, [
+        {"slug": "phone_only_booking", "answer": "yes", "quote": BOOKING, "url": url},
+        {"slug": "several_dentists", "answer": "yes", "quote": TEAM, "url": url},
+        {"slug": "evening_hours", "answer": "yes", "quote": EVENINGS, "url": url},
+    ], "test")
+    return url
