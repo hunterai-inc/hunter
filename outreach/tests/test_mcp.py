@@ -265,3 +265,12 @@ def test_the_two_new_tools_and_every_field_the_dashboard_tool_returns_are_docume
     section = docs.split("### `outreach_dashboard`")[1].split("\n### ")[0]
     for key in ("url", "page", "expires_in", "workspace", "advice"):
         assert f"`{key}`" in section, key
+
+
+async def test_opening_the_dashboard_is_marked_like_outreach_run_because_its_link_can_approve():
+    from hunter_outreach import mcp_server
+
+    tools = {t.name: t.annotations for t in await mcp_server.server.list_tools()}
+    assert tools["outreach_dashboard"] is not None
+    assert tools["outreach_dashboard"] == tools["outreach_run"]
+    assert tools["outreach_dashboard"].destructive_hint is True and tools["outreach_dashboard"].read_only_hint is False

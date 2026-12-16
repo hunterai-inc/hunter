@@ -9,7 +9,7 @@ function stepsView(d) {
       { label: 'Done', render: s => (s.done ? tag('done', 'good') : tag('to do', 'warn')) },
       { label: 'Where', render: s => s.where },
     ], d.steps),
-    h('p', { class: 'note', text: 'Next: ' + d.next }),
+    h('p', { class: 'note', text: d.next }),
     d.checklist ? [h('h3', { text: 'Before you send cold email' }),
       h('ul', { class: 'plain' }, d.checklist.items.map(item => h('li', { text: item }))),
       h('p', { class: 'note', text: d.checklist.note })] : null);

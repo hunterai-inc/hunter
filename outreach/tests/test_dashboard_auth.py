@@ -120,7 +120,8 @@ def test_open_codes_and_failed_redeems_are_capped():
     assert all(codes) and panes.mint() is None
     for _ in range(auth.MAX_FAILED_REDEEMS):
         assert panes.redeem("y" * 43) is None
-    assert panes.redeem(codes[0]) is None  # even a good code, once too many failed this minute
+    assert panes.refusing()  # the noise is now answered "too many tries"
+    assert panes.redeem(codes[0])  # but a good code still signs in: failures never lock the owner out
 
 
 def test_at_most_five_sessions_the_oldest_signed_out_first():

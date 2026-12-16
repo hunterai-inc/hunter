@@ -1,9 +1,12 @@
 // Accounts, People and Opportunities: the records, ranked and filtered. Nothing on these pages changes anything.
 'use strict';
 
+// Need signs seen out of the need signs saved. A sign that the need may already be met is never in that count: it is
+// said apart.
 function evidenceCell(r, total) {
   if (!total) return 'No need signals saved';
-  return r.need ? fmt.num(r.need.evidenced_count) + ' of ' + fmt.num(total) + ' signals' : '—';
+  if (!r.need) return '—';
+  return fmt.num(r.need.evidenced_count) + ' of ' + fmt.num(total) + ' need signs seen' + (r.need.met ? ' · a met sign seen' : '');
 }
 
 const accountColumns = total => [

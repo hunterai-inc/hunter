@@ -100,7 +100,7 @@ PAGES.outbound = async function () {
 
 // ── Sequences ──
 
-const SEQUENCE_TABS = [['outgoing', 'Outgoing'], ['replies', 'Replies'], ['reports', 'Reports']];
+const SEQUENCE_TABS = [['outgoing', 'Outgoing'], ['held', 'Held'], ['replies', 'Replies'], ['reports', 'Reports']];
 
 function emailView(box, e) {
   return h('div', { class: 'email' }, box, h('div', null,
@@ -170,6 +170,27 @@ async function outgoingView() {
     h('p', { class: 'note', text: d.data_note }));
 }
 
+// Approved emails the sender is holding, and why. Nothing here changes anything: ask Claude about a held email.
+async function heldView() {
+  const d = await api('/api/sequences/held');
+  const list = table([
+    { label: 'Company', render: e => e.company || '—' },
+    { label: 'To', render: e => (e.person ? e.person + ' <' + e.to + '>' : e.to) },
+    { label: 'Email', render: e => 'Email ' + e.step },
+    { label: 'Subject', render: e => e.subject },
+    { label: 'Why it is held', render: e => e.reason },
+    { label: 'Since', render: e => fmt.day(e.since) },
+  ], d.held, {
+    empty: 'No email is held. The sender holds an approved email when one of its send checks does not pass yet.',
+    onRow: e => { if (e.account_id) window.location.hash = '#accounts/' + e.account_id; },
+  });
+  return h('div', { class: 'grid' },
+    h('p', { class: 'muted', text: fmt.num(d.total) + (d.total === 1 ? ' email held' : ' emails held') }),
+    widget('Held by the sender', list, { wide: true }),
+    h('p', { class: 'note', text: 'A held email is still approved. The sender tries it again each cycle and sends it once its checks pass. To cancel one, ask Claude.' }),
+    h('p', { class: 'note', text: d.data_note }));
+}
+
 async function repliesView() {
   const d = await api('/api/sequences/replies');
   const waiting = d.waiting.length
@@ -215,10 +236,43 @@ async function reportsView() {
     h('p', { class: 'note', text: d.rate_note }),
     widget('By plan arm' + (plans.plan_version ? ' (plan ' + plans.plan_version + ')' : ''), arms, { wide: true }),
     widget('By angle', d.by_angle.length ? renderAny(d.by_angle) : empty('Too few angles to compare yet.'), { wide: true }),
-    widget('Need results by tier', renderAny(d.need_results), { wide: true }));
+    widget('Need results by tier and by signal', needResultsView(d.need_results), { wide: true }));
 }
 
-const SEQUENCE_VIEWS = { outgoing: outgoingView, replies: repliesView, reports: reportsView };
+// "2 of 6 (33%)": interested companies of those decided, the rate only when there are enough of them.
+function interestedShare(side) {
+  if (!side) return '—';
+  return fmt.num(side.interested) + ' of ' + fmt.num(side.decided) + ' (' + fmt.pct(side.rate) + ')';
+}
+
+function needTable(firstLabel, restLabel, restKey, rows, extra) {
+  return table([
+    { label: firstLabel, render: t => t.title || fmt.words(t.key) },
+    { label: 'Companies emailed', render: t => fmt.num(t[t.first].decided), num: true },
+    { label: 'Interested', render: t => fmt.num(t[t.first].interested), num: true },
+    { label: 'Rate', render: t => interestedShare(t[t.first]) },
+    { label: restLabel, render: t => interestedShare(t[restKey]) },
+  ].concat(extra || [], [{ label: 'Label', render: t => tag(t.label, t.label === 'strong' ? 'good' : '') }]), rows);
+}
+
+// Companies never read against a signal are on neither side: they are counted apart.
+const NOT_CHECKED_COLUMN = { label: 'Not checked', render: t => (t['not checked'] === undefined ? '—' : fmt.num(t['not checked'])), num: true };
+
+// How each need tier and each need signal replied: companies emailed with a decided answer, how many were interested,
+// the rate with its denominator, and the same for every other company.
+function needResultsView(r) {
+  if (!r || !r.decided) return h('div', null, empty('No company emailed has a decided answer yet.'), r && r.note ? h('p', { class: 'note', text: r.note }) : null);
+  const tiers = (r.by_tier || []).map(t => Object.assign({ first: 'this' }, t));
+  const signals = (r.by_signal || []).map(t => Object.assign({ first: 'seen' }, t));
+  return h('div', null,
+    h('p', { text: fmt.num(r.decided) + ' companies emailed have a decided answer.' }),
+    h('h3', { text: 'By need tier' }), needTable('Tier', 'The rest', 'the rest', tiers),
+    signals.length ? [h('h3', { text: 'By need signal' }), needTable('Signal', 'Not seen', 'not seen', signals, [NOT_CHECKED_COLUMN])] : null,
+    h('p', { class: 'note', text: 'Companies emailed: those with a decided answer. Rate: interested of those, shown once there are enough. A pattern is a difference in counts, not a cause.' }),
+    r.note ? h('p', { class: 'note', text: r.note }) : null);
+}
+
+const SEQUENCE_VIEWS = { outgoing: outgoingView, held: heldView, replies: repliesView, reports: reportsView };
 
 PAGES.sequences = async function (parts) {
   const tab = SEQUENCE_VIEWS[parts[0]] ? parts[0] : 'outgoing';

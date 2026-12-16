@@ -98,7 +98,9 @@ def test_a_link_carries_the_code_after_the_hash_and_only_a_known_page():
 
 
 def proving(owner_path, instance, then):
-    """A stand-in dashboard that proves it holds the owner token, then answers everything else with `then`."""
+    """A stand-in dashboard that proves it holds the owner token, then answers everything else with `then`. The token
+    is made first, as serve() makes it before it publishes its address."""
+    auth.load_or_create_token(owner_path)
 
     def handler(request):
         if request.url.path == auth.INSTANCE_PATH:
@@ -146,10 +148,12 @@ async def test_the_idle_watch_stops_the_app_after_two_hours_without_a_request():
 async def test_a_request_keeps_the_dashboard_awake(con, tmp_path):
     now = [0.0]
     idle = dashboard_app.Idle(clock=lambda: now[0])
-    served = dashboard_app.create_app(token_path=tmp_path / "token", instance="i-1", idle=idle)
+    panes = auth.PaneSessions()
+    served = dashboard_app.create_app(token_path=tmp_path / "token", instance="i-1", idle=idle, panes=panes)
     now[0] = 500.0
     async with client(served) as c:
-        assert (await c.get("/api/instance")).json() == {"instance": "i-1"}
+        pane = {"Authorization": f"Bearer {panes.redeem(panes.mint())}"}
+        assert (await c.get("/api/people", headers=pane)).status_code == 200
     assert idle.idle_for() == 0.0
 
 
@@ -309,6 +313,7 @@ async def test_the_instance_answer_proves_the_dashboard_holds_the_owner_token(co
 
 
 def test_a_real_dashboard_proves_itself_and_only_then_is_stopped(con):
+    auth.load_or_create_token(run.token_file())  # serve() makes it before it publishes its address
     served = dashboard_app.create_app(token_path=run.token_file(), instance="ours")
     with serving(served) as (url, port):
         assert run.is_ours(url, "ours") and not run.is_ours(url, "another")
@@ -370,9 +375,8 @@ async def test_only_requests_the_guard_lets_in_keep_the_dashboard_awake(con, tmp
         assert (await c.get("/api/home", headers={"Host": "evil.example"})).status_code == 400
         assert (await c.get("/api/instance", headers={"Sec-Fetch-Site": "cross-site"})).status_code == 403
         assert (await c.get("/api/home")).status_code == 401
-        assert idle.idle_for() == 500.0
-        assert (await c.get("/api/instance")).status_code == 200
-    assert idle.idle_for() == 0.0
+        assert (await c.get("/api/instance")).status_code == 200  # public: answered, but not activity
+    assert idle.idle_for() == 500.0
 
 
 async def test_a_body_over_the_cap_is_refused_before_it_is_read(con, tmp_path):
@@ -407,13 +411,12 @@ async def test_a_body_over_the_cap_is_refused_before_it_is_read(con, tmp_path):
 async def test_once_too_many_redeems_failed_the_answer_says_wait_a_minute(con, tmp_path):
     panes = auth.PaneSessions(clock=lambda: 0.0)
     served = dashboard_app.create_app(token_path=tmp_path / "token", instance="i-1", panes=panes)
-    good = panes.mint()
     async with client(served) as c:
         first = await c.post(auth.REDEEM_PATH, json={"code": "y" * 43})
         assert first.status_code == 401 and "used already" in first.json()["message"]
         for _ in range(auth.MAX_FAILED_REDEEMS - 1):
             await c.post(auth.REDEEM_PATH, json={"code": "y" * 43})
-        capped = await c.post(auth.REDEEM_PATH, json={"code": good})
+        capped = await c.post(auth.REDEEM_PATH, json={"code": "y" * 43})
     assert capped.status_code == 429
     assert capped.json()["message"] == "Too many tries. Wait a minute and ask Claude for a new link."
 
@@ -456,6 +459,7 @@ def relay(target_port: int, rewrite_to: str):
 
 
 def test_a_relay_to_another_live_dashboard_does_not_pass_as_ours(con):
+    auth.load_or_create_token(run.token_file())
     served = dashboard_app.create_app(token_path=run.token_file(), instance="theirs")
     with serving(served) as (url, port):
         assert run.is_ours(url, "theirs")  # the real dashboard proves itself where it stands
@@ -476,3 +480,207 @@ def test_the_proof_names_the_port_and_the_instance():
     assert base != auth.instance_proof("t" * 43, 5578, "i-1", nonce)
     assert base != auth.instance_proof("t" * 43, 5577, "i-2", nonce)
     assert base != auth.instance_proof("t" * 43, 5577, "i-1", "ef" * 16)
+
+
+# --- Fable audit fixes: one dashboard per workspace (I2) -----------------------------------------------------------
+
+
+@contextlib.contextmanager
+def holding_the_lock(pid: int = 4242):
+    """Hold this workspace's dashboard lock as a running dashboard does, with `pid` written in it."""
+    import fcntl
+
+    run.lock_file().parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(run.lock_file(), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, str(pid).encode(), 0)
+        yield
+    finally:
+        os.close(fd)
+
+
+def serve_child(port: int) -> subprocess.Popen:
+    env = {**os.environ, "HUNTER_HOME": os.environ["HUNTER_HOME"]}
+    env.pop("HUNTER_WORKSPACE", None)
+    return subprocess.Popen([sys.executable, "-m", "hunter_outreach", "dashboard", "--port", str(port)], env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def finished(child: subprocess.Popen, timeout: float = 20) -> tuple[str, str]:
+    try:
+        return child.communicate(timeout=timeout)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+
+
+def test_a_second_dashboard_for_the_workspace_exits_at_once_and_leaves_the_first_listed(con):
+    run.write_address(5577, "the first", pid=4242)
+    with holding_the_lock():
+        started = time.monotonic()
+        out, err = finished(serve_child(unused_port()))
+        assert time.monotonic() - started < 10
+    assert "already running for this workspace" in out + err
+    assert run.read_address()["instance"] == "the first"  # never overwritten, never removed
+
+
+def test_a_dashboard_whose_port_is_taken_never_publishes_an_address(con):
+    run.write_address(5577, "another workspace's", pid=4242)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as squatter:
+        squatter.bind(("127.0.0.1", 0))
+        squatter.listen()
+        child = serve_child(squatter.getsockname()[1])
+        out, err = finished(child)
+    assert child.returncode != 0 and "in use" in out + err
+    assert run.read_address()["instance"] == "another workspace's"
+
+
+def test_two_opens_at_once_start_one_dashboard(con, monkeypatch):
+    monkeypatch.setattr(run, "_can_bind", lambda port: True)
+    started, results, errors = [], [], []
+
+    def start(port):
+        started.append(port)
+        time.sleep(0.3)  # the child takes a moment to bind and publish
+        run.write_address(port, "only", pid=31337)
+        return 31337
+
+    def open_one():
+        try:
+            results.append(run.ensure(start=start, probe=lambda url, instance: instance == "only"))
+        except Exception as error:  # noqa: BLE001  (reported below)
+            errors.append(error)
+
+    threads = [threading.Thread(target=open_one) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert errors == [] and len(started) == 1 and [r["instance"] for r in results] == ["only", "only"]
+
+
+def test_ensure_waits_for_the_dashboard_holding_the_lock_and_never_starts_a_second(con):
+    started, naps = [], []
+
+    def sleep(seconds):  # the running dashboard publishes its address a moment later
+        naps.append(seconds)
+        if len(naps) == 3:
+            run.write_address(5590, "running", pid=4242)
+
+    with holding_the_lock():
+        found = run.ensure(start=started.append, probe=lambda url, instance: instance == "running", sleep=sleep)
+    assert found["instance"] == "running" and started == []
+
+
+def test_stop_finds_the_dashboard_holding_the_lock_when_its_address_file_is_gone(con):
+    killed = []
+    with holding_the_lock(pid=4343):
+        assert run.read_address() is None
+        assert run.holder() == 4343
+        assert run.stop(kill=lambda pid, sig: killed.append(pid)) is True
+    assert killed == [4343]
+    assert run.holder() is None
+
+
+def test_checking_whether_a_dashboard_is_ours_never_makes_a_token(con):
+    assert not run.token_file().exists()
+    assert run.is_ours("http://127.0.0.1:5577", "anything") is False
+    assert not run.token_file().exists()
+
+
+async def test_removing_the_token_file_signs_everyone_out_and_stops_the_running_dashboard(con, tmp_path):
+    panes, stopped = auth.PaneSessions(), []
+    path = tmp_path / "token"
+    served = dashboard_app.create_app(token_path=path, instance="i-1", panes=panes, stop=lambda: stopped.append(1))
+    pane = {"Authorization": f"Bearer {panes.redeem(panes.mint())}"}
+    async with client(served) as c:
+        assert (await c.get("/api/instance", params={"nonce": "ab" * 16})).status_code == 200  # token loaded
+        assert (await c.get("/static/app.css", headers=pane)).status_code == 200
+        path.unlink()
+        refused = await c.get("/api/people", headers=pane)
+        assert refused.status_code == 503 and stopped
+        auth.load_or_create_token(path)  # a new token: the old dashboard still refuses, and still stops
+        assert (await c.get("/api/people", headers=pane)).status_code == 503
+
+
+async def test_the_idle_watch_also_stops_the_dashboard_once_its_token_is_replaced():
+    replaced, stopped = [False], []
+
+    async def sleep(seconds):
+        replaced[0] = True
+
+    idle = dashboard_app.Idle(clock=lambda: 0.0)
+    await dashboard_app.watch(idle, lambda: stopped.append(True), sleep=sleep, token_gone=lambda: replaced[0])
+    assert stopped == [True]
+
+
+# --- Fable audit fixes: denial of service (M1, M2) -----------------------------------------------------------------
+
+
+async def test_failed_redeems_never_refuse_a_real_sign_in_link(con, tmp_path):
+    panes = auth.PaneSessions(clock=lambda: 0.0)
+    served = dashboard_app.create_app(token_path=tmp_path / "token", instance="i-1", panes=panes)
+    good = panes.mint()
+    async with client(served) as c:
+        for _ in range(auth.MAX_FAILED_REDEEMS + 5):
+            await c.post(auth.REDEEM_PATH, json={"code": "y" * 43})
+        noise = await c.post(auth.REDEEM_PATH, json={"code": "z" * 43})
+        real = await c.post(auth.REDEEM_PATH, json={"code": good})
+    assert noise.status_code == 429
+    assert real.status_code == 200 and real.json()["token"]
+
+
+async def test_only_signed_in_requests_keep_the_dashboard_awake(con, tmp_path):
+    now = [0.0]
+    idle = dashboard_app.Idle(clock=lambda: now[0])
+    panes = auth.PaneSessions()
+    served = dashboard_app.create_app(token_path=tmp_path / "token", instance="i-1", idle=idle, panes=panes)
+    now[0] = 500.0
+    async with client(served) as c:
+        assert (await c.get("/api/instance")).status_code == 200
+        assert (await c.post(auth.REDEEM_PATH, json={"code": "y" * 43})).status_code == 401
+        assert (await c.get("/", headers={"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document",
+                                          "Sec-Fetch-Site": "cross-site"})).status_code == 200
+        assert idle.idle_for() == 500.0
+        pane = {"Authorization": f"Bearer {panes.redeem(panes.mint())}"}
+        assert (await c.get("/api/people", headers=pane)).status_code == 200
+    assert idle.idle_for() == 0.0
+
+
+async def test_odd_requests_get_a_plain_answer_never_a_traceback(con, tmp_path):
+    served = dashboard_app.create_app(token_path=tmp_path / "token", instance="i-1")
+    async with client(served) as c:
+        assert (await c.get("/static/a%00.js")).status_code == 404
+        assert (await c.get("/static/" + "a" * 5000 + ".js")).status_code == 404
+        deep = await c.post(auth.REDEEM_PATH, content=b"[" * 100_000 + b"]" * 100_000,
+                            headers={"Content-Type": "application/json"})
+        assert deep.status_code == 400 and "JSON" in deep.json()["message"]
+
+
+async def test_an_unexpected_failure_is_a_plain_sentence(con, dash, monkeypatch):
+    from hunter_outreach.dashboard import api
+
+    def broken(con_):
+        raise RuntimeError("something odd")
+
+    monkeypatch.setattr(api, "people_list", broken)
+    r = await dash.get("/api/people")
+    assert r.status_code == 500 and r.json()["error"] == "failed" and "Hunter could not finish that" in r.json()["message"]
+
+
+def test_the_log_is_cut_back_when_it_grows_too_large(con):
+    log = run.log_file()
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_bytes(b"x" * (run.LOG_LIMIT + 10))
+    run.open_log().close()
+    assert log.stat().st_size == 0 and stat.S_IMODE(log.stat().st_mode) == 0o600
+    log.write_bytes(b"small")
+    run.open_log().close()
+    assert log.read_bytes() == b"small"
+
+
+def test_a_link_can_open_the_held_view():
+    assert run.link({"url": "http://127.0.0.1:5577"}, "c" * 43, "sequences/held").endswith("&page=sequences/held")

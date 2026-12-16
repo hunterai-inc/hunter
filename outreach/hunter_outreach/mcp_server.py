@@ -317,10 +317,11 @@ async def outreach_read_own_site(domain: str = "", description: str = "") -> dic
         return await owner.read_own_site(con, domain, description)
 
 
-@tool
+# The link it returns signs a pane in, and a signed-in pane can approve email: so a host asks as it does for outreach_run.
+@tool(annotations=CONSEQUENTIAL)
 async def outreach_dashboard(page: str = "home") -> dict:
-    """Open Hunter's dashboard in your browser pane, signed in. Pages: home, outbound, sequences (outgoing, replies,
-    reports), accounts (or accounts/<id>), people, opportunities, setup. Offer it for setup, approvals and browsing.
+    """Open Hunter's dashboard in your browser pane, signed in. Pages: home, outbound, sequences (outgoing, held,
+    replies, reports), accounts (or accounts/<id>), people, opportunities, setup. Offer it for setup, approvals and browsing.
     It starts the dashboard on this computer if it is not running and returns a link that works once, within two
     minutes. Open the link in your browser pane; never paste it anywhere else. Confirm, Approve and Resume in the
     dashboard are the owner's clicks: never click them yourself."""

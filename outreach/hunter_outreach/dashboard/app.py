@@ -55,24 +55,27 @@ class Idle:
         return self.clock() - self.last
 
 
-async def watch(idle: Idle, stop, *, limit: float = IDLE_SECONDS, every: float = 60.0, sleep=asyncio.sleep) -> None:
-    """Call stop() once nothing has asked for anything for `limit` seconds."""
+async def watch(idle: Idle, stop, *, limit: float = IDLE_SECONDS, every: float = 60.0, sleep=asyncio.sleep,
+                token_gone=lambda: False) -> None:
+    """Call stop() once nothing has asked for anything for `limit` seconds, or once the owner token file was removed
+    or replaced (looked at every minute, so a dashboard nobody uses still stops)."""
     while True:
         await sleep(every)
-        if idle.idle_for() >= limit:
+        if idle.idle_for() >= limit or token_gone():
             stop()
             return
 
 
 class Touch:
-    """ASGI wrapper inside the Guard: every HTTP request the Guard let in counts as activity. A refused one does not,
-    so a page in another tab cannot keep the dashboard awake."""
+    """ASGI wrapper inside the Guard: only a signed-in request (the owner token or a pane session) counts as
+    activity. A refused one, the public shell and files, and a sign-in attempt do not, so another page or program
+    cannot keep the dashboard awake."""
 
     def __init__(self, app, idle: Idle):
         self.app, self.idle = app, idle
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http":
+        if scope["type"] == "http" and scope.get("state", {}).get("principal") in ("owner", "pane"):
             self.idle.touch()
         await self.app(scope, receive, send)
 
@@ -96,6 +99,8 @@ def answer(fn):
         except ORDINARY as error:
             return Json({"error": "failed", "message": f"Hunter could not finish that ({type(error).__name__}: {error})."},
                         500)
+        except Exception as error:  # noqa: BLE001  (never a traceback page; the type goes to the owner, as above)
+            return Json({"error": "failed", "message": f"Hunter could not finish that ({type(error).__name__})."}, 500)
         return out if isinstance(out, Response) else Json(out)
 
     return endpoint
@@ -121,7 +126,7 @@ async def body(request: Request) -> dict:
         return {}
     try:
         data = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise ValueError("The request body is not JSON.") from None
     if not isinstance(data, dict):
         raise ValueError("The request body must be a JSON object.")
@@ -172,6 +177,11 @@ async def outgoing_page(request: Request):
 
 
 @answer
+async def held_page(request: Request):
+    return await _read(api.held)
+
+
+@answer
 async def replies_page(request: Request):
     return await _read(api.replies_tab)
 
@@ -208,8 +218,22 @@ async def setup_page(request: Request):
     return await _read_async(api.setup_page)
 
 
+OWNER_TOKEN_ONLY_LINKS = ("The owner token only makes sign-in links. Preview and Confirm from a signed-in dashboard "
+                          "page.")
+
+
+def _pane_only(request: Request):
+    """A change is made from a signed-in pane only: the owner token, which Hunter's outreach process holds, makes
+    sign-in links and nothing else."""
+    if principal(request) != "pane":
+        return Json({"error": "forbidden", "message": OWNER_TOKEN_ONLY_LINKS}, 403)
+    return None
+
+
 @answer
 async def preview_action(request: Request):
+    if refused := _pane_only(request):
+        return refused
     given = await body(request)
     with closing(store.connect()) as con:
         return await api.preview(con, str(given.get("action") or ""), given.get("inputs"))
@@ -217,6 +241,8 @@ async def preview_action(request: Request):
 
 @answer
 async def run_action(request: Request):
+    if refused := _pane_only(request):
+        return refused
     given = await body(request)
     action = given.get("action")
     with closing(store.connect()) as con:
@@ -232,6 +258,7 @@ API_ROUTES: list[Route] = [
     Route("/api/home", home_page, methods=["GET"]),
     Route("/api/outbound", outbound_page, methods=["GET"]),
     Route("/api/sequences/outgoing", outgoing_page, methods=["GET"]),
+    Route("/api/sequences/held", held_page, methods=["GET"]),
     Route("/api/sequences/replies", replies_page, methods=["GET"]),
     Route("/api/sequences/reports", reports_page, methods=["GET"]),
     Route("/api/accounts", accounts_page, methods=["GET"]),
@@ -255,14 +282,21 @@ def create_app(*, token_path: Path, instance: str, panes: auth.PaneSessions | No
     registry.register()
     panes = panes or auth.PaneSessions()
     idle = idle or Idle()
-    tokens = auth.TokenStore(token_path)
+    tokens = auth.TokenStore(token_path, on_change=stop)
 
     async def index(request: Request) -> Response:
         return FileResponse(WEB / "index.html", media_type=TYPES[".html"])
 
+    async def favicon(request: Request) -> Response:
+        return FileResponse(WEB / "favicon.svg", media_type=TYPES[".svg"])
+
     async def static(request: Request) -> Response:
-        file = (WEB / request.path_params["path"]).resolve()
-        if WEB not in file.parents or file.suffix not in TYPES or not file.is_file():
+        try:
+            file = (WEB / request.path_params["path"]).resolve()
+            found = WEB in file.parents and file.suffix in TYPES and file.is_file()
+        except (OSError, ValueError):  # a NUL byte, a name too long
+            found = False
+        if not found:
             return Json({"error": "not_found", "message": "No such file."}, 404)
         return FileResponse(file, media_type=TYPES[file.suffix])
 
@@ -285,10 +319,10 @@ def create_app(*, token_path: Path, instance: str, panes: auth.PaneSessions | No
 
     @answer
     async def redeem(request: Request):
-        if panes.refusing():
+        token = panes.redeem((await body(request)).get("code"))
+        if not token and panes.refusing():  # a real code is never refused: only the noise is slowed
             return Json({"error": "too_many_tries",
                          "message": "Too many tries. Wait a minute and ask Claude for a new link."}, 429)
-        token = panes.redeem((await body(request)).get("code"))
         if not token:
             return Json({"error": "bad_code", "message": "This sign-in link was used already or has expired. Ask "
                                                          "Claude to open the Hunter dashboard again."}, 401)
@@ -307,7 +341,7 @@ def create_app(*, token_path: Path, instance: str, panes: auth.PaneSessions | No
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
-        task = asyncio.create_task(watch(idle, stop)) if stop else None
+        task = asyncio.create_task(watch(idle, stop, token_gone=tokens.replaced)) if stop else None
         try:
             yield
         finally:
@@ -316,7 +350,8 @@ def create_app(*, token_path: Path, instance: str, panes: auth.PaneSessions | No
             if on_exit:
                 on_exit()
 
-    routes = [Route("/", index, methods=["GET"]), Route("/static/{path:path}", static, methods=["GET"]),
+    routes = [Route("/", index, methods=["GET"]), Route(auth.FAVICON_PATH, favicon, methods=["GET"]),
+              Route("/static/{path:path}", static, methods=["GET"]),
               Route(auth.INSTANCE_PATH, which, methods=["GET"]), Route(auth.REDEEM_PATH, redeem, methods=["POST"]),
               Route(auth.CODE_PATH, code, methods=["POST"]), *API_ROUTES]
     inner = Starlette(routes=routes, lifespan=lifespan)

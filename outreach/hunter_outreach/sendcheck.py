@@ -68,7 +68,7 @@ async def context(con, st, s: dict, now: datetime) -> Context:
 
 async def approved(ctx: Context, item: dict) -> tuple[str, str]:
     """1. The text, recipient and time match the approved preview, and the email before it has gone."""
-    if item.get("status") != "approved" or item.get("approved_by") != "you":
+    if item.get("status") != "approved" or item.get("approved_by") not in batch.APPROVERS:
         return "hold", "It is not approved in the outreach records"
     mark = ctx.approvals.get(item["id"])
     if not mark:

@@ -13,7 +13,7 @@ browser, and any DNS name pointed at 127.0.0.1 can reach the port. So every requ
 2. Browser provenance: a request carrying Origin must come from exactly this origin, and Sec-Fetch-Site must be
    same-origin or none. A top-level navigation to / is the one exception: the shell carries no data. No CORS
    header is ever sent, so another site's preflight always fails.
-3. Public: only GET or HEAD of /, /static/* and /api/instance skip the token. /api/instance answers a caller's
+3. Public: only GET or HEAD of /, /favicon.ico, /static/* and /api/instance skip the token. /api/instance answers a caller's
    nonce with an HMAC-SHA256 under the owner token of the dashboard's own port, its instance id and the nonce
    (instance_proof), so Hunter's own process can tell this dashboard from another program that took the port, or
    that relays to a dashboard on another port, before it sends the owner token anywhere.
@@ -48,10 +48,11 @@ CODE_SECONDS = 120
 SESSION_SECONDS = 12 * 3600
 MAX_OPEN_CODES = 10
 MAX_SESSIONS = 5
-MAX_FAILED_REDEEMS = 30  # a minute; a code is 256 random bits, this only keeps noise down
+MAX_FAILED_REDEEMS = 30  # a minute; a code is 256 random bits, this only changes the answer to noise
 REDEEM_PATH = "/api/pane/redeem"
 CODE_PATH = "/api/pane/code"
 INSTANCE_PATH = "/api/instance"
+FAVICON_PATH = "/favicon.ico"
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 SECURITY_HEADERS = [
@@ -126,6 +127,11 @@ def _read_settled(path: Path) -> str | None:
     return _read_token(path)
 
 
+def read_token(path: Path) -> str | None:
+    """The stored owner token without making one: None when there is no file, TokenError when it cannot be trusted."""
+    return _read_settled(Path(path))
+
+
 def _publish_token(path: Path, token: str) -> None:
     """Write the token where nobody else can read it, then publish it under its name without replacing a file."""
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
@@ -164,19 +170,44 @@ def load_or_create_token(path: Path) -> str:
     return token
 
 
-class TokenStore:
-    """The owner token for this process: loaded or created once, then kept."""
+REPLACED = ("This dashboard's owner token was removed or replaced, so the dashboard has stopped and every tab is "
+            "signed out. Ask Claude to open the Hunter dashboard again.")
 
-    def __init__(self, path: Path):
+
+class TokenStore:
+    """The owner token for this process: loaded or created once, then checked against its file on every use. When the
+    file is removed or holds another token, the token is never used again, `on_change` is called (the dashboard stops
+    itself) and every request is refused: removing the token file signs everyone out."""
+
+    def __init__(self, path: Path, on_change=None):
         self.path = Path(path)
+        self.on_change = on_change
         self._token: str | None = None
+        self._replaced = False
         self._lock = threading.Lock()
+
+    def replaced(self) -> bool:
+        """True once the file no longer holds the token this process loaded."""
+        with self._lock:
+            if self._token is None or self._replaced:
+                return self._replaced
+            try:
+                now = _read_settled(self.path)
+            except TokenError:
+                now = None
+            self._replaced = now != self._token
+            return self._replaced
 
     def get(self) -> str:
         with self._lock:
             if self._token is None:
                 self._token = load_or_create_token(self.path)
-            return self._token
+                return self._token
+        if self.replaced():
+            if self.on_change:
+                self.on_change()
+            raise TokenError(REPLACED)
+        return self._token
 
 
 PROOF_DOMAIN = b"hunter-dashboard-instance-proof\x00"
@@ -229,7 +260,7 @@ def is_loopback(host: str) -> bool:
 def is_public(method: str, path: str) -> bool:
     if method not in ("GET", "HEAD"):
         return False
-    if path in ("/", INSTANCE_PATH):
+    if path in ("/", INSTANCE_PATH, FAVICON_PATH):
         return True
     if not path.startswith("/static/"):
         return False
@@ -288,19 +319,18 @@ class PaneSessions:
             return code
 
     def refusing(self) -> bool:
-        """True while too many redeems failed this minute, so every redeem is refused until the minute passes."""
+        """True while too many redeems failed this minute: a failed one is then answered 'too many tries'."""
         with self._lock:
             self._sweep(self._clock())
             return len(self._failures) >= MAX_FAILED_REDEEMS
 
     def redeem(self, code) -> str | None:
-        """A session token for a good code, once. None for a used, expired or unknown code, and for every attempt
-        once too many failed this minute."""
+        """A session token for a good code, once. None for a used, expired or unknown code. Failures are counted (see
+        refusing) but never refuse a good code: a code is 256 random bits, and a cap that did would let any local
+        program lock the owner out."""
         with self._lock:
             now = self._clock()
             self._sweep(now)
-            if len(self._failures) >= MAX_FAILED_REDEEMS:
-                return None
             if not isinstance(code, str) or not TOKEN_RE.fullmatch(code) or self._codes.pop(_digest(code), None) is None:
                 self._failures.append(now)
                 return None

@@ -32,7 +32,7 @@ def actor_of(con, action):
                        "ORDER BY id DESC LIMIT 1", (action,)).fetchone()[0]
 
 
-async def test_approving_runs_the_same_batch_preview_as_chat_with_the_owner_as_actor(con, dash):
+async def test_approving_runs_the_same_batch_preview_as_chat_with_the_pane_as_actor(con, dash):
     _, ids = await drafted(con)
     shown = await preview(dash, "approve_emails", {"item_ids": ids})
     assert shown["will_happen"].startswith("This approves 3 emails to 1 people") and len(shown["emails"]) == 3
@@ -41,15 +41,15 @@ async def test_approving_runs_the_same_batch_preview_as_chat_with_the_owner_as_a
     done = r.json()
     assert r.status_code == 200 and done["done"] == "approve_emails" and done["then"]["approved"] == 3
     assert {row["status"] for row in sb.rows("SELECT status FROM outbox")} == {"approved"}
-    assert actor_of(con, "approve_emails") == "owner-dashboard"
+    assert actor_of(con, "approve_emails") == "dashboard (pane)"
 
 
-async def test_settings_saved_from_the_dashboard_are_the_owner_s(con, dash):
+async def test_settings_saved_from_the_dashboard_are_recorded_as_the_pane_s(con, dash):
     shown = await preview(dash, "save_outreach_settings", SETTINGS)
     assert "This saves the outreach settings" in shown["will_happen"]
     assert (await dash.post("/api/run", json={"preview_id": shown["preview_id"]})).status_code == 200
     row = con.execute("SELECT actor, payload FROM event WHERE type='outreach_settings' ORDER BY id DESC").fetchone()
-    assert row["actor"] == "owner-dashboard" and '"sam@owner.example"' in row["payload"]
+    assert row["actor"] == "dashboard (pane)" and '"sam@owner.example"' in row["payload"]
 
 
 async def test_need_signals_are_saved_through_the_same_preview_as_chat(con, dash):
@@ -61,7 +61,7 @@ async def test_need_signals_are_saved_through_the_same_preview_as_chat(con, dash
     assert ran.status_code == 200, ran.text
     saved = needs.active_set(con)
     assert [s["slug"] for s in saved["signals"]] == ["voicemail_language", "phone_only_booking", "answering_service"]
-    assert actor_of(con, "save_needs") == "owner-dashboard"
+    assert actor_of(con, "save_needs") == "dashboard (pane)"
 
 
 async def test_the_dashboard_previews_only_its_four_actions(con, dash):
@@ -123,12 +123,12 @@ async def test_pause_acts_at_once_and_resume_needs_a_confirmed_preview(con, dash
     assert paused == {"paused": True, "workspace": "default"}
     st = await sb.state()
     assert await st.get_setting(sender.PAUSED) == "Paused from the dashboard"
-    assert con.execute("SELECT actor FROM event WHERE type='outreach_paused'").fetchone()[0] == "owner-dashboard"
+    assert con.execute("SELECT actor FROM event WHERE type='outreach_paused'").fetchone()[0] == "dashboard (pane)"
     shown = await preview(dash, "resume_outreach")
     assert shown["will_happen"].startswith("Sending resumes.")
     done = (await dash.post("/api/run", json={"preview_id": shown["preview_id"], "action": "resume_outreach"})).json()
     assert done["then"] == {"resumed": True} and not await st.get_setting(sender.PAUSED)
-    assert con.execute("SELECT actor FROM event WHERE type='outreach_resumed'").fetchone()[0] == "owner-dashboard"
+    assert con.execute("SELECT actor FROM event WHERE type='outreach_resumed'").fetchone()[0] == "dashboard (pane)"
 
 
 async def test_while_the_sender_sends_from_another_workspace_the_dashboard_changes_nothing_but_pause_works(con, dash):
@@ -183,3 +183,53 @@ async def test_a_run_is_refused_while_the_sender_sends_from_another_workspace(co
     pending = con.execute("SELECT status FROM proposal WHERE kind='action_preview' ORDER BY id DESC").fetchone()[0]
     assert pending == "pending"
     assert con.execute("SELECT COUNT(*) FROM event WHERE type='outreach_settings'").fetchone()[0] == 0
+
+
+# --- Fable audit fixes: whoever drives the pane can approve, and it is recorded as the pane (server I1) -------------
+
+
+async def test_a_dashboard_approval_is_recorded_as_the_pane_s_never_as_yours_and_still_sends(con, dash):
+    from datetime import datetime
+
+    from conftest import connect, domain_checked
+
+    from hunter_outreach import sendcheck, settings
+
+    connect()
+    _, ids = await drafted(con)
+    domain_checked(con)
+    shown = await preview(dash, "approve_emails", {"item_ids": ids})
+    r = await dash.post("/api/run", json={"preview_id": shown["preview_id"], "action": "approve_emails"})
+    assert r.status_code == 200, r.text
+    marks = {row["approved_by"] for row in sb.rows("SELECT approved_by FROM outbox")}
+    assert marks == {"dashboard (pane)"}  # never 'you': nobody can tell who clicked in the pane
+    st = await sb.state()
+    ctx = await sendcheck.context(con, st, settings.current(con), datetime(2099, 1, 1))
+    first = sb.rows("SELECT * FROM outbox WHERE id=?", (ids[0],))[0]
+    assert await sendcheck.approved(ctx, first) == ("send", "")  # the sender accepts the pane's approval
+
+
+async def test_the_owner_token_only_makes_sign_in_links_it_never_previews_or_runs(con, dash):
+    owner = {"Authorization": f"Bearer {dash.owner_token}"}
+    r = await dash.post("/api/preview", json={"action": "save_outreach_settings", "inputs": SETTINGS}, headers=owner)
+    assert r.status_code == 403
+    shown = await preview(dash, "save_outreach_settings", SETTINGS)
+    r = await dash.post("/api/run", json={"preview_id": shown["preview_id"]}, headers=owner)
+    assert r.status_code == 403
+    assert con.execute("SELECT COUNT(*) FROM event WHERE type='outreach_settings'").fetchone()[0] == 0
+
+
+async def test_approve_selected_changes_nothing_before_confirm_and_runs_no_guardrail(con, dash, monkeypatch):
+    from hunter_outreach import plan
+
+    async def guard(con_):
+        raise AssertionError("the plan's guardrails ran before Confirm")
+
+    monkeypatch.setattr(plan, "guard", guard)
+    _, ids = await drafted(con)
+    events = con.execute("SELECT COUNT(*) FROM event").fetchone()[0]
+    before = sb.rows("SELECT id, status, approved_by, updated_at FROM outbox ORDER BY id")
+    shown = await preview(dash, "approve_emails", {"item_ids": ids})
+    assert len(shown["emails"]) == 3
+    assert con.execute("SELECT COUNT(*) FROM event").fetchone()[0] == events
+    assert sb.rows("SELECT id, status, approved_by, updated_at FROM outbox ORDER BY id") == before

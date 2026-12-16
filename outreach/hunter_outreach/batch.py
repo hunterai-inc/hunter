@@ -16,6 +16,10 @@ from hunter import actions, platforms
 from . import sb, settings
 
 FIELDS = ("id", "to_email", "subject", "body", "send_at")
+# Who approved an email, in the outreach records. Chat's yes is the owner's ('you', Sellbird's own mark). A
+# dashboard pane may be driven by the owner or by Claude, so its approvals are marked as the pane's, never as 'you'.
+PANE_ACTOR = "dashboard (pane)"
+APPROVERS = ("you", PANE_ACTOR)
 
 
 def fingerprint(item: dict) -> str:
@@ -227,6 +231,20 @@ def preview(con, item_ids=None, include=()) -> dict:
     return {**shown, "emails": emails, "left_out": left}
 
 
+async def _approve(st, item_id: str, actor) -> int:
+    """Mark one email approved, only while it still waits for review. Chat's approval is Sellbird's own
+    (approved_by='you'); the dashboard pane's is marked as the pane's, in the same single update."""
+    if actor != PANE_ACTOR:
+        return await st.approve_outbox(item_id)
+    async with st._connect() as db:
+        cursor = await db.execute(
+            "UPDATE outbox SET status='approved', approved_by=?, error='', updated_at=? WHERE id=? AND "
+            "status='pending_review'",
+            (PANE_ACTOR, datetime.now(timezone.utc).replace(tzinfo=None).isoformat(), item_id))
+        await db.commit()
+        return cursor.rowcount
+
+
 async def after_run(con, done: dict) -> dict:
     """Mark the approved emails approved in the outreach records. One decided or edited meanwhile is left as it is."""
     st = await sb.state()
@@ -239,9 +257,7 @@ async def after_run(con, done: dict) -> dict:
         if row and fingerprint(row) != done["approved"][item]:
             skipped.append({"id": item, "reason": "It changed after you approved it"})
             continue
-        # Sellbird's own approval: it sets approved_by='you', which its sender requires, and only
-        # acts on an email still waiting for review.
-        changed = await st.approve_outbox(item) if row else 0
+        changed = await _approve(st, item, done.get("actor")) if row else 0
         if changed:
             count += changed
         else:

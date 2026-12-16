@@ -3,6 +3,8 @@ match the records, the outbound page writes nothing, and outside text comes back
 
 from conftest import BOOKING, approved_plan, drafted, first_sent, reply_event, save_settings
 
+from collections import Counter
+
 from hunter import checks, sample
 
 SENT = "2026-11-02T15:00:00"
@@ -81,7 +83,8 @@ async def test_home_counts_what_waits_and_shows_the_top_lead_with_a_quote(con, d
     assert home["needs_you"]["approve"] == 3 and home["needs_you"]["setup"]["key"] == "gmail"
     assert home["today"]["sent"] == 0 and home["today"]["daily_limit"] == 20 and home["today"]["limit"] >= 1
     (lead,) = home["top_leads"]
-    assert lead["account_id"] == account and lead["quote"] == BOOKING and lead["url"] == "https://lakeview.example/booking"
+    assert lead["account_id"] == account
+    assert lead["quote"] is None and lead["quote_kind"] is None  # not checked for need: a fit quote is not need evidence
 
 
 async def test_the_outbound_page_reads_the_plan_without_running_the_guardrails(con, dash):
@@ -152,7 +155,9 @@ async def test_accounts_carry_how_many_need_signals_the_active_set_has(con, dash
     needs.save_set(con, NEEDS, "AI receptionists for dental practices", "test")
     con.commit()
     body = await get(dash, "/api/accounts")
-    assert body["need_set"] is True and body["need_signals"] == len(NEEDS)
+    need = [s for s in NEEDS if s["polarity"] == "need"]
+    assert body["need_set"] is True and body["need_signals"] == len(need) == 3  # the denominator: need signs only
+    assert body["need_met_signals"] == len(NEEDS) - len(need) == 1
 
 
 async def test_a_page_past_the_end_is_empty_not_an_error(con, dash):
@@ -196,3 +201,103 @@ async def test_setup_shows_the_checklist_and_the_settings_once_saved(con, dash):
     assert body["gmail"] == {"connected": False, "address": "sam@owner.example", "how": body["gmail"]["how"]}
     assert body["domain"]["domain"] == "owner.example" and body["domain"]["checked_at"] is None
     assert [t["key"] for t in body["min_tiers"]] == ["any", "some", "strong"]
+
+
+# --- Fable audit and end-to-end fixes ------------------------------------------------------------------------------
+
+AGENT_WORDS = ("outreach_", "hunter_", "preview", "save_", "docs/", ".md", "walk the owner", "the owner")
+
+
+def owner_words(text):
+    assert text and not any(w in text for w in AGENT_WORDS), text
+    return text
+
+
+async def test_home_and_setup_give_the_owner_a_next_step_in_plain_words(con, dash):
+    first = await get(dash, "/api/home")
+    assert "sending settings" in owner_words(first["needs_you"]["next"]).lower()
+    assert owner_words((await get(dash, "/api/setup"))["next"]) == first["needs_you"]["next"]
+    await drafted(con)
+    home = await get(dash, "/api/home")
+    assert "connect Gmail" in owner_words(home["needs_you"]["next"])
+
+
+def test_every_next_step_has_owner_words_and_chat_keeps_its_own():
+    from hunter_outreach import report
+
+    steps = report._steps(Counter(), {k: False for k in ("settings", "gmail", "domain", "target", "checks",
+                                                         "sender_started", "sender_stale")}, has_leads=False)
+    assert len(steps) == 9
+    for done, for_claude, for_owner in steps:
+        assert done is False and for_claude != for_owner
+        owner_words(for_owner)
+    owner_words(report.OWNER_RUNNING)
+    assert "outreach_connect_gmail" in steps[1][1]  # chat's words for Claude are unchanged
+
+
+def _need_page(con, account):
+    checks.save_page(con, account, "https://lakeview.example/calls", MET_WORDS)
+    con.commit()
+
+
+MET_WORDS = "Calls are answered around the clock by our 24/7 answering service."
+
+
+async def _with_needs(con, items):
+    from conftest import NEEDS
+
+    from hunter import needs
+
+    account, ids = await drafted(con)
+    _need_page(con, account)
+    needs.save_set(con, NEEDS, "AI receptionists for dental practices", "test")
+    con.commit()
+    needs.record(con, account, items, "test")
+    return account, ids
+
+
+async def test_a_lead_with_need_evidence_shows_its_need_quote(con, dash):
+    await _with_needs(con, [{"slug": "call_to_book", "state": "evidenced", "quote": BOOKING,
+                             "url": "https://lakeview.example/booking"}])
+    (lead,) = (await get(dash, "/api/home"))["top_leads"]
+    assert lead["need"]["tier"] in ("some", "strong")
+    assert (lead["quote"], lead["quote_kind"]) == (BOOKING, "need")
+
+
+async def test_a_lead_whose_need_may_be_met_shows_the_met_words_never_a_need_quote(con, dash):
+    await _with_needs(con, [
+        {"slug": "call_to_book", "state": "evidenced", "quote": BOOKING, "url": "https://lakeview.example/booking"},
+        {"slug": "answering_service", "state": "met", "quote": MET_WORDS, "url": "https://lakeview.example/calls"}])
+    (lead,) = (await get(dash, "/api/home"))["top_leads"]
+    assert lead["need"]["tier"] == "met"
+    assert (lead["quote"], lead["quote_kind"], lead["url"]) == (MET_WORDS, "met", "https://lakeview.example/calls")
+
+
+async def test_a_lead_with_no_need_evidence_shows_no_quote_even_with_a_fit_quote(con, dash):
+    await _with_needs(con, [{"slug": s, "state": "not_found"} for s in ("voicemail_language", "call_to_book",
+                                                                        "short_hours", "answering_service")])
+    (lead,) = (await get(dash, "/api/home"))["top_leads"]
+    assert lead["need"]["tier"] == "none"
+    assert (lead["quote"], lead["quote_kind"]) == (None, None)
+
+
+async def test_held_emails_are_listed_with_their_company_and_reason(con, dash):
+    from conftest import approve
+
+    from hunter import actions
+
+    _, ids = await drafted(con)
+    await approve(con, ids)
+    actions.record_decision(con, "hold_email", f"outbox:{ids[0]}", reason="Its time has not come")
+    body = await get(dash, "/api/sequences/held")
+    (held,) = body["held"]
+    assert held["id"] == ids[0] and held["company"] == "Lakeview Dental" and held["reason"] == "Its time has not come"
+    assert held["to"] == "ana@lakeview.example" and held["subject"] == "Phone bookings at Lakeview" and held["step"] == 1
+    assert body["total"] == 1 and body["data_note"]
+    home = await get(dash, "/api/home")
+    assert home["needs_you"]["held"] == [{"reason": "Its time has not come", "emails": 1}]
+
+
+async def test_the_favicon_is_public_so_no_page_load_logs_an_error(con, dash):
+    r = await dash.get("/favicon.ico", headers={"Authorization": ""})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")

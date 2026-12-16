@@ -331,6 +331,14 @@ function insightRow(p) {
     tag(p.label, p.label === 'strong' ? 'good' : 'accent'));
 }
 
+// The quote that goes with the lead's need tier, as the API chose it: a need sign seen, or the words that say the need
+// may already be met (labelled so), or none.
+function leadQuote(r) {
+  if (!r.quote) return h('span', { class: 'muted', text: 'No need quote' });
+  if (r.quote_kind === 'met') return h('div', null, h('span', { class: 'muted', text: 'May already be met: ' }), quote(r.quote, r.url));
+  return quote(r.quote, r.url);
+}
+
 PAGES.home = async function () {
   const d = await api('/api/home');
   const t = d.tiles;
@@ -344,10 +352,10 @@ PAGES.home = async function () {
   const waiting = [];
   if (n.approve) waiting.push(row('Emails waiting for your approval', fmt.num(n.approve), '#sequences/outgoing'));
   if (n.replies) waiting.push(row('Replies to sort, in chat', fmt.num(n.replies), '#sequences/replies'));
-  (n.held || []).forEach(x => waiting.push(row('Held: ' + x.reason, fmt.num(x.emails), '#sequences/outgoing')));
+  (n.held || []).forEach(x => waiting.push(row('Held: ' + x.reason, fmt.num(x.emails), '#sequences/held')));
   if (n.setup) waiting.push(row('Setup: ' + n.setup.label, 'to do', '#setup'));
   const needs = h('div', null, waiting.length ? rowsList(waiting) : empty('Nothing waits for you.'),
-    h('p', { class: 'note', text: 'Next: ' + n.next }));
+    h('p', { class: 'note', text: n.next }));
 
   const td = d.today;
   const today = h('div', null, rowsList([
@@ -359,7 +367,7 @@ PAGES.home = async function () {
   const leads = table([
     { label: 'Company', render: r => r.name || r.domain },
     { label: 'Need', render: r => tierTag(r.need) },
-    { label: 'Evidence', render: r => (r.quote ? quote(r.quote, r.url) : h('span', { class: 'muted', text: 'No quote yet' })) },
+    { label: 'Evidence', render: leadQuote },
   ], d.top_leads, {
     empty: 'No company fits yet. Ask Claude to check the next companies’ fit.',
     onRow: r => { window.location.hash = '#accounts/' + r.account_id; },

@@ -123,12 +123,13 @@ button:disabled { opacity: .55; cursor: default; }
     card.appendChild(hd);
     var n = data.needs_you;
     var sent = data.sent_today === null || data.sent_today === undefined ? '—'
-      : num(data.sent_today) + (data.limit ? ' of ' + num(data.limit) : '');
+      : num(data.sent_today) + (data.limit !== null && data.limit !== undefined ? ' of ' + num(data.limit) : '');
     var tiles = el('div', 'tiles');
     tiles.appendChild(tile(num(n.approve), 'Emails to approve', n.approve > 0));
     tiles.appendChild(tile(num(n.replies), 'Replies to sort', n.replies > 0));
     tiles.appendChild(tile(sent, 'Sent today', false));
     card.appendChild(tiles);
+    if (n.held > 0) card.appendChild(el('p', 'empty', num(n.held) + (n.held === 1 ? ' email held' : ' emails held') + ' by the sender: see Sequences, Held in the dashboard.'));
     if (data.paused) card.appendChild(el('p', 'paused', 'Sending is paused: ' + data.paused));
     if (n.setup) card.appendChild(el('p', 'empty', 'Setup still to do: ' + n.setup));
     var rows = el('div', 'rows');
@@ -137,7 +138,7 @@ button:disabled { opacity: .55; cursor: default; }
       var t = el('div', 't', lead.name || lead.domain || '');
       t.appendChild(el('span', 'tag', lead.tier_label || ''));
       r.appendChild(t);
-      if (lead.quote) r.appendChild(el('div', 'q', '“' + lead.quote + '”'));
+      if (lead.quote) r.appendChild(el('div', 'q', (lead.quote_kind === 'met' ? 'May already be met: ' : '') + '“' + lead.quote + '”'));
       rows.appendChild(r);
     });
     if (!rows.childNodes.length) rows.appendChild(el('p', 'empty', 'No company fits yet.'));

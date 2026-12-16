@@ -156,24 +156,29 @@ async def _today(con, status: dict) -> dict:
     return out
 
 
-def _quote(con, account_id: int) -> tuple[str | None, str | None]:
-    """The lead's first quoted need evidence, else its first quoted yes to a fit check."""
-    detail = checks.lead_detail(con, account_id)
-    for finding in detail.get("needs") or []:
-        if finding.get("state") == "evidenced" and finding.get("quote"):
-            return finding["quote"], finding.get("url")
-    for check in detail["checks"]:
-        if check.get("answer") == "yes" and check.get("quote"):
-            return check["quote"], check.get("url")
-    return None, None
+# The quote that goes with each need tier: a need sign seen for Strong and Some, the words that say the need may be
+# met for that tier, and none for No need evidence found or Not checked enough. A fit-check quote is never shown here.
+QUOTE_STATE = {"strong": "evidenced", "some": "evidenced", "met": "met"}
+QUOTE_KIND = {"evidenced": "need", "met": "met"}
+
+
+def _quote(con, account_id: int, need: dict | None) -> tuple[str | None, str | None, str | None]:
+    """(quote, url, kind) matching the lead's need tier: kind 'need' or 'met', or all None."""
+    state = QUOTE_STATE.get((need or {}).get("tier") or "unchecked")
+    if not state:
+        return None, None, None
+    for finding in checks.lead_detail(con, account_id).get("needs") or []:
+        if finding.get("state") == state and finding.get("quote"):
+            return finding["quote"], finding.get("url"), QUOTE_KIND[state]
+    return None, None, None
 
 
 def top_leads(con, n: int = 5) -> list[dict]:
     out = []
     for row in checks.rank(con, "fits", n, 0)["leads"]:
-        quote, url = _quote(con, row["account_id"])
+        quote, url, kind = _quote(con, row["account_id"], row.get("need"))
         out.append({"account_id": row["account_id"], "name": row["name"], "domain": row["domain"],
-                    "need": row.get("need"), "quote": quote, "url": url})
+                    "need": row.get("need"), "quote": quote, "url": url, "quote_kind": kind})
     return out
 
 
@@ -189,7 +194,8 @@ async def home(con) -> dict:
     status = await report.status(con)
     return {"tiles": tiles(con),
             "needs_you": {"approve": status["emails"]["drafted"], "replies": len(replies.pending(con, limit=500)),
-                          "held": status["held"], "setup": _missing_step(status["setup"]), "next": status["next"]},
+                          "held": status["held"], "setup": _missing_step(status["setup"]),
+                          "next": report.owner_next(con, status)},
             "today": await _today(con, status), "top_leads": top_leads(con), "insights": insights(con),
             "data_note": actions.DATA_NOTE}
 
@@ -232,6 +238,23 @@ def outgoing(con) -> dict:
                                 "subject": r["subject"], "body": r["body"], "send_at": r["send_at"],
                                 "arm": why.get("arm"), "arm_name": arms.get(why.get("arm")), "angle": why.get("angle")})
     return {"groups": list(groups.values()), "total": len(rows), "data_note": actions.DATA_NOTE}
+
+
+def held(con) -> dict:
+    """Approved emails the sender is holding, each with its company and the sender's reason (report.held_emails)."""
+    people, drafted = _people(), _drafted(con)
+    rows = {r["id"]: r for r in sb.rows("SELECT id, prospect_id, step, to_email, subject, send_at FROM outbox WHERE "
+                                        "status='approved' AND campaign_id LIKE 'hunter:%'")}
+    out = []
+    for h in report.held_emails(con):
+        r = rows.get(h["id"])
+        if not r:
+            continue
+        who = people.get(str(r["prospect_id"]), {})
+        out.append({"id": r["id"], "step": r["step"], "to": r["to_email"], "person": _name(who),
+                    "company": who.get("company"), "account_id": drafted.get(f"outbox:{r['id']}", {}).get("account"),
+                    "subject": r["subject"], "send_at": r["send_at"], "reason": h["reason"], "since": h["since"]})
+    return {"held": out, "total": len(out), "data_note": actions.DATA_NOTE}
 
 
 def replies_tab(con) -> dict:
@@ -289,7 +312,9 @@ def accounts(con, fit: str = "", tier: str = "", q: str = "", offset: int = 0, l
     return {"leads": [{**r, "last_checked": checked.get(r["account_id"])} for r in rows[offset:offset + limit]],
             "counts": ranked["counts"], "tier_counts": {t: counted.get(t, 0) for t in TIERS}, "total": len(rows),
             "offset": offset, "limit": limit, "need_set": need_set is not None,
-            "need_signals": len((need_set or {}).get("signals") or []),
+            # the denominator of "N of M need signs seen": need signs only; a met sign is counted on its own
+            "need_signals": sum(s["polarity"] == "need" for s in (need_set or {}).get("signals") or []),
+            "need_met_signals": sum(s["polarity"] == "met" for s in (need_set or {}).get("signals") or []),
             "fits": list(checks.FITS), "tiers": [{"key": t, "label": TIER_LABELS[t]} for t in TIERS]}
 
 
@@ -372,7 +397,7 @@ async def setup_page(con) -> dict:
     s = settings.current(con)
     return {"steps": [{"key": key, "label": label, "done": bool(status["setup"].get(key)), "where": where}
                       for key, label, where in SETUP_STEPS],
-            "next": status["next"], "checklist": status["checklist"], "settings": s, "defaults": settings.DEFAULTS,
+            "next": report.owner_next(con, status), "checklist": status["checklist"], "settings": s, "defaults": settings.DEFAULTS,
             "max_daily": settings.MAX_DAILY,
             "gmail": {"connected": bool(status["setup"]["gmail"]), "address": (s or {}).get("address"), "how": GMAIL_HOW},
             "domain": _domain(con, s), "needs": needs.active_set(con),
@@ -384,7 +409,9 @@ async def setup_page(con) -> dict:
 # --- Changes: preview, Confirm, run, and pause ---------------------------------------------------------------
 
 ALLOWED = ("approve_emails", "save_outreach_settings", "save_needs", "resume_outreach")
-ACTOR = "owner-dashboard"
+# Whoever drives the signed-in pane: the owner, or Claude if it ignored its instructions. Hunter cannot tell which, so
+# it never records the click as the owner's ('you'); batch.after_run marks approved emails with this too.
+ACTOR = batch.PANE_ACTOR
 
 
 def _same_workspace() -> None:
@@ -394,7 +421,9 @@ def _same_workspace() -> None:
 
 
 async def preview(con, action: str, inputs) -> dict:
-    """The same preview chat makes. The dashboard shows its will_happen sentence; nothing changes until Confirm."""
+    """The same preview chat makes. The dashboard shows its will_happen sentence; nothing changes until Confirm. The
+    only thing written is the preview itself, which binds what Confirm runs. The plan's guardrails are not run here:
+    they run in the sender's cycle, which pauses an arm and cancels its approved emails whatever was approved."""
     _same_workspace()
     if action not in ALLOWED:
         raise ValueError(f"The dashboard previews only {', '.join(ALLOWED)}. Ask Claude in chat for '{action}'.")
@@ -403,7 +432,6 @@ async def preview(con, action: str, inputs) -> dict:
     if not isinstance(inputs, dict):
         raise ValueError("The inputs must be an object.")
     if action == "approve_emails":
-        await plan.guard(con)  # as in chat: a guardrail that fires now pauses its arm before the batch is shown
         return batch.preview(con, inputs.get("item_ids") or None, inputs.get("include") or ())
     return actions.preview(con, action, 0, inputs)
 
