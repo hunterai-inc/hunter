@@ -491,3 +491,20 @@ def test_saving_the_same_signals_again_keeps_every_reading_and_a_changed_one_is_
     assert needs.missing(con, ready, current)  # handed out again for the changed signal
     needs.record(con, ready, [need("voicemail_language")], "test")
     assert not needs.missing(con, ready, current) and needs.for_account(con, ready, current)["tier"] == "strong"
+
+
+def test_not_seen_counts_only_companies_checked_against_the_signal(con):
+    needs.save_set(con, NEEDS, "x", "test")
+    con.commit()
+    for i in range(8):
+        seen = company(con, f"s{i}", [("voicemail_language", "evidenced")])
+        emailed(con, seen, f"s{i}a", i < 7)
+        ingest.import_rows(con, "account", [{"_id": f"u{i}", "name": f"Practice u{i}", "domain": f"u{i}.example"}],
+                           "sellbird")
+        unread = ingest.find_alias(con, "account", f"id:sellbird:u{i}")  # never read against the signals
+        emailed(con, unread, f"u{i}a", i < 1)
+    con.commit()
+    voice = next(s for s in needs.results(con)["by_signal"] if s["key"] == "voicemail_language")
+    assert voice["seen"] == {"decided": 8, "interested": 7, "rate": 0.875}
+    assert voice["not seen"] == {"decided": 0, "interested": 0, "rate": None} and voice["not checked"] == 8
+    assert voice["label"] == "insufficient data"

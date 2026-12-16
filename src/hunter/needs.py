@@ -40,7 +40,9 @@ RESULTS_NOTE = ("Each company emailed from Hunter counts once. It is yes as soon
                 "reply was sorted interested. It is no only when everyone emailed there has a decided answer and none "
                 "is yes; while anyone there is still open, the company is left out. A person's answer is no when "
                 "their reply is sorted not now or no, when they opt out, or 14 days after the last email with no "
-                "answer. People who are not linked to a company are left out. Tiers are today's, not those at the "
+                "answer. People who are not linked to a company are left out. By signal, seen is a company whose site "
+                "showed it and not seen one whose pages were read for it without showing it; a company not checked "
+                "against it is on neither side, and is counted as not checked. Tiers are today's, not those at the "
                 "time of sending. A difference in reply rates is not a cause.")
 
 
@@ -427,8 +429,8 @@ def decided_companies(units) -> list[tuple[int, bool]]:
 
 
 def results(con) -> dict:
-    """Interested-reply rates by need tier, and for each signal seen against not seen, for emailed companies whose
-    answer is decided (one outcome per company, see RESULTS_NOTE), with analyze's labels and minimums."""
+    """Interested-reply rates by need tier, and for each signal seen against not seen (only companies read against
+    that signal; the others are counted as not checked), for emailed companies whose answer is decided (one outcome per company, see RESULTS_NOTE), with analyze's labels and minimums."""
     current = active_set(con)
     if not current:
         return {"decided": 0, "by_tier": [], "by_signal": [], "note": RESULTS_NOTE}
@@ -437,14 +439,23 @@ def results(con) -> dict:
     got = {a: findings(con, a, current) for a, _ in decided}
     tiers = {a: score(current, got[a])["tier"] for a in got}
 
-    def seen(account: int, signal: dict) -> bool:
+    def state(account: int, signal: dict) -> str:
+        return ((got[account] or {}).get(signal["slug"]) or {}).get("state") or "not_checked"
+
+    def side(signal: dict) -> dict[str, str]:  # each company's side for this signal
         wanted = "evidenced" if signal["polarity"] == "need" else "met"
-        return ((got[account] or {}).get(signal["slug"]) or {}).get("state") == wanted
+        return {a: "seen" if state(a, signal) == wanted else "not seen" if state(a, signal) == "not_found"
+                else "not checked" for a, _ in decided}
 
     by_tier = [_compare(t, LABELS[t], ("this", [r for a, r in decided if tiers[a] == t]),
                         ("the rest", [r for a, r in decided if tiers[a] != t])) for t in TIERS]
-    by_signal = [_compare(s["slug"], s["question"], ("seen", [r for a, r in decided if seen(a, s)]),
-                          ("not seen", [r for a, r in decided if not seen(a, s)])) for s in current["signals"]]
+    by_signal = []
+    for s in current["signals"]:  # not seen is only a company read against the signal that did not show it
+        sides = side(s)
+        row = _compare(s["slug"], s["question"], ("seen", [r for a, r in decided if sides[a] == "seen"]),
+                       ("not seen", [r for a, r in decided if sides[a] == "not seen"]))
+        row["not checked"] = sum(v == "not checked" for v in sides.values())
+        by_signal.append(row)
     checks._label(by_tier)
     checks._label(by_signal)
     return {"decided": len(decided), "by_tier": by_tier, "by_signal": by_signal, "note": RESULTS_NOTE}
