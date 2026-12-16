@@ -57,18 +57,37 @@ def _weight(signal: dict) -> str:
     return f"sign of need, {signal['points']} point{'' if signal['points'] == 1 else 's'}"
 
 
+RANK = {"any": 0, "some": 1, "strong": 2}
+
+
 def _save_needs_describe(con, target_id, inputs):
     clean = needs.validate(inputs.get("signals") or [], inputs.get("min_tier") or "any")
-    listed = "; ".join(f"{s['question']} ({_weight(s)})" for s in clean["signals"])
-    start = f"This saves {len(clean['signals'])} need signals as the active set: {listed} "
-    if clean["min_tier"] == "any":
-        return "needs", start + (
-            "They only change the order of leads that fit; they never hold cold email. Each company is read against "
-            "them the next time Claude checks it. Nothing is sent."
+    before, level = needs.active_set(con), clean["min_tier"]
+    listed = "; ".join(f"{s['question']} ({_weight(s)}; counts: {s['observable']}; why: {s['why']})"
+                       for s in clean["signals"])
+    out = f"This saves {len(clean['signals'])} need signals as the active set: {listed} "
+    if before:
+        again = needs.changed(before, clean["signals"])
+        out += ("Every signal is unchanged, so each company keeps its findings. " if not again else
+                f"Each company keeps its findings for the unchanged signals, and is read again for {len(again)} new or "
+                f"changed signal{'' if len(again) == 1 else 's'}: {'; '.join(s['question'] for s in again)} ")
+    else:
+        out += "Each company is read against them the next time Claude checks it. "
+    old = (before or {}).get("min_tier", "any")
+    if RANK[level] < RANK[old]:
+        if level == "any":
+            n = needs.held_now(con)
+            out += (f"This removes the level you chose ({needs.LEVELS[old]}): cold email to the {n} "
+                    f"compan{'y' if n == 1 else 'ies'} that fit and wait only for need evidence will go. ")
+        else:
+            out += f"This lowers the level you chose from {needs.LEVELS[old]} to {needs.LEVELS[level]}. "
+    if level == "any":
+        return "needs", out + (
+            "The level is any: they only change the order of leads that fit; they never hold cold email. Nothing is sent."
         )
-    return "needs", start + (
-        f"Cold email then goes only to companies with {needs.LEVELS[clean['min_tier']]}: email to every other company, "
-        "including each one not yet checked against these signals, waits until it qualifies. "
+    return "needs", out + (
+        f"The level is {level}: cold email then goes only to companies with {needs.LEVELS[level]}: email to every "
+        "other company, including each one not yet checked against these signals, waits until it qualifies. "
         "A lead you released keeps getting cold email. Nothing is sent."
     )
 
@@ -186,7 +205,9 @@ def preview(con, name: str, target_id: int = 0, inputs: dict | None = None) -> d
     """Say what an action will do, and return the id that runs it."""
     if name not in ACTIONS:
         raise ValueError(f"'{name}' is not an action. Use one of: {', '.join(ACTIONS)}.")
-    inputs = inputs or {}
+    inputs = dict(inputs or {})
+    if name == "save_needs" and not inputs.get("min_tier"):  # no level given keeps the owner's, bound to this preview
+        inputs["min_tier"] = (needs.active_set(con) or {}).get("min_tier", "any")
     target, sentence = ACTIONS[name][0](con, target_id, inputs)
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=PREVIEW_MINUTES)).strftime("%Y-%m-%dT%H:%M:%SZ")
     con.execute("UPDATE proposal SET status='expired' WHERE kind='action_preview' AND status='pending' AND created_at < ?",

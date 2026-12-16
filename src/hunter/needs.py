@@ -32,7 +32,8 @@ NO_PAGES = "no page of this company's own site is saved"
 OFF_SITE = "page not on this company's own site"
 REJECTED = checks.QUOTE_REJECTED
 QUOTE_GONE = "its quote is no longer on a saved page of the company's own site"
-KEPT = "not in this call: the earlier finding stays"
+CHANGED = "the signal is new or changed since this company was last read"
+SAME = ("question", "observable", "polarity")  # a signal with these unchanged keeps each company's finding
 ALLOWED = {"any": TIERS, "some": ("strong", "some"), "strong": ("strong",)}
 NOT_YET = "not checked against these signals yet"
 RESULTS_NOTE = ("Each company emailed from Hunter counts once. It is yes as soon as anyone there replied and the "
@@ -87,14 +88,41 @@ def validate(signals: list[dict], min_tier: str = "any") -> dict:
 
 
 def save_set(con, signals: list[dict], offer: str, actor: str, min_tier: str = "any") -> int:
-    """Store a new active need set and return its id. Does not commit."""
+    """Store a new active need set and return its id. Each company's last reading carries over for every signal
+    whose question, observable and polarity are unchanged (by slug); a new or changed signal is not checked until
+    the company is read again. Does not commit."""
     clean = validate(signals, min_tier)
+    before = active_set(con)
     cur = con.execute(
         "INSERT INTO proposal(kind, title, payload, status, created_at, created_by, decided_at, decided_by)"
         " VALUES ('need_set', ?, ?, 'approved', ?, ?, ?, ?)",
         ((offer or "Need signals")[:200], json.dumps({"offer": offer, **clean}), now(), actor, now(), actor),
     )
+    if before:
+        _carry(con, before, {"id": cur.lastrowid, **clean})
     return cur.lastrowid
+
+
+def changed(before: dict | None, signals: list[dict]) -> list[dict]:
+    """The signals of a new set that each company must be read against again: new, or changed in what they ask."""
+    old = {s["slug"]: s for s in (before or {}).get("signals", [])}
+    return [s for s in signals if s["slug"] not in old or any(old[s["slug"]][k] != s[k] for k in SAME)]
+
+
+def _carry(con, before: dict, after: dict) -> None:
+    """Log each company's last reading against the old set again for the new one, unchanged signals only."""
+    fresh = {s["slug"] for s in changed(before, after["signals"])}
+    latest: dict[str, dict] = {}
+    for row in con.execute("SELECT payload FROM event WHERE type='need_checked' AND json_extract(payload, '$.need_set')=?"
+                           " ORDER BY id", (before["id"],)):
+        reading = json.loads(row["payload"])
+        latest[reading["target"]] = reading
+    for target, reading in latest.items():
+        results = {s["slug"]: ({"state": "not_checked", "reason": CHANGED} if s["slug"] in fresh else
+                               reading["results"].get(s["slug"]) or {"state": "not_checked", "reason": NOT_ANSWERED})
+                   for s in after["signals"]}
+        log(con, "need_checked", "hunter", target=target, need_set=after["id"], domain=reading.get("domain"),
+            results=results, carried_from=before["id"])
 
 
 def active_set(con) -> dict | None:
@@ -219,12 +247,13 @@ def _reading(con, account_id: int, current: dict) -> dict | None:
 
 def missing(con, account_id: int, current: dict | None) -> bool:
     """True when there is a need set and this company has no reading against it on its current website, or a
-    finding of its reading lost its quote (the page changed or its text expired), so it must be read again."""
+    finding of its reading lost its quote (the page changed or its text expired), or a signal is new or changed
+    since it was read: then it must be read again."""
     if not current:
         return False
     if _reading(con, account_id, current) is None:
         return True
-    return any(f.get("reason") == QUOTE_GONE for f in (findings(con, account_id, current) or {}).values())
+    return any(f.get("reason") in (QUOTE_GONE, CHANGED) for f in (findings(con, account_id, current) or {}).values())
 
 
 def _facts(con, account_id: int, slug: str, value: str, site: str) -> tuple[list[dict], bool]:
@@ -355,6 +384,20 @@ def hold_reason(con, account_id: int) -> str:
         return ""
     got = for_account(con, account_id, current)
     return "" if got["tier"] in ALLOWED[level] else f"Need evidence below the level you chose ({got['label']})"
+
+
+def held_now(con) -> int:
+    """How many companies that fit wait only because of the need level: their email would go at the level any."""
+    count = 0
+    current = checks.active_set(con)
+    if not current:
+        return 0
+    for lead in checks.leads(con):
+        account = lead["account_id"]
+        if checks.lead_state(con, account) or checks.fit(current, checks.answers(con, account, current)) != "fits":
+            continue
+        count += bool(hold_reason(con, account))
+    return count
 
 
 # --- results -------------------------------------------------------------------------

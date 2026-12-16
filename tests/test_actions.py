@@ -178,8 +178,8 @@ def test_old_previews_are_marked_expired_when_a_new_one_is_made(con, lead):
 def test_saving_need_signals_is_previewed_and_says_whether_email_waits(con):
     calm = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "offer": "AI receptionists"})
     assert "only change the order of leads that fit" in calm["will_happen"] and "wait" not in calm["will_happen"]
-    assert "(sign of need, 3 points)" in calm["will_happen"] and "(sign of need, 1 point)" in calm["will_happen"]
-    assert "(may already be met)" in calm["will_happen"] and calm["will_happen"].endswith("Nothing is sent.")
+    assert "(sign of need, 3 points;" in calm["will_happen"] and "(sign of need, 1 point;" in calm["will_happen"]
+    assert "(may already be met;" in calm["will_happen"] and calm["will_happen"].endswith("Nothing is sent.")
     strict = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "min_tier": "some"})
     assert "Some need evidence or Strong need evidence" in strict["will_happen"]
     assert "waits" in strict["will_happen"] and "A lead you released keeps getting cold email." in strict["will_happen"]
@@ -188,3 +188,33 @@ def test_saving_need_signals_is_previewed_and_says_whether_email_waits(con):
     assert done["need_set"] == current["id"] and current["min_tier"] == "some" and len(current["signals"]) == 4
     with pytest.raises(ValueError, match="3 to 8 need signals"):
         actions.preview(con, "save_needs", 0, {"signals": NEEDS[:2]})
+
+
+def test_saving_need_signals_without_a_level_keeps_the_level_chosen_and_says_so(con):
+    actions.run(con, actions.preview(con, "save_needs", 0, {"signals": NEEDS, "min_tier": "strong"})["preview_id"],
+                "chat")
+    again = actions.preview(con, "save_needs", 0, {"signals": NEEDS})  # the model left min_tier out
+    assert "The level is strong" in again["will_happen"]
+    actions.run(con, again["preview_id"], "chat")
+    assert needs.active_set(con)["min_tier"] == "strong"
+    calm = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "min_tier": "any"})
+    assert "The level is any" in calm["will_happen"]
+    assert "This removes the level you chose (Strong need evidence)" in calm["will_happen"]
+    eased = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "min_tier": "some"})
+    assert "This lowers the level you chose from Strong need evidence to Some need evidence" in eased["will_happen"]
+
+
+def test_the_need_preview_shows_what_counts_as_evidence_and_why(con):
+    shown = actions.preview(con, "save_needs", 0, {"signals": NEEDS})["will_happen"]
+    for signal in NEEDS:
+        assert signal["observable"] in shown and signal["why"] in shown
+
+
+def test_the_need_preview_names_the_signals_each_company_is_read_against_again(con):
+    actions.run(con, actions.preview(con, "save_needs", 0, {"signals": NEEDS})["preview_id"], "chat")
+    same = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "min_tier": "some"})["will_happen"]
+    assert "Every signal is unchanged, so each company keeps its findings." in same
+    changed = [{**NEEDS[0], "question": "Does the site tell callers to leave a voicemail?"}, *NEEDS[1:]]
+    shown = actions.preview(con, "save_needs", 0, {"signals": changed})["will_happen"]
+    assert ("Each company keeps its findings for the unchanged signals, and is read again for 1 new or changed "
+            "signal: Does the site tell callers to leave a voicemail?") in shown

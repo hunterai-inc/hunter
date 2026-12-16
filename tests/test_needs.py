@@ -155,11 +155,11 @@ def test_recording_again_reports_what_is_stored_after_a_review(con, ready):
 def test_findings_belong_to_one_need_set_and_one_website(con, ready):
     needs.record(con, ready, [need("voicemail_language"), need("call_to_book")], "test")
     assert not needs.missing(con, ready, needs.active_set(con))
-    needs.save_set(con, NEEDS, "a new offer", "test")
+    needs.save_set(con, [{**s, "observable": s["observable"] + " Anywhere."} for s in NEEDS], "a new offer", "test")
     con.commit()
     current = needs.active_set(con)
-    assert needs.findings(con, ready, current) is None and needs.missing(con, ready, current)
-    assert needs.for_account(con, ready, current)["tier"] == "unchecked"
+    assert {f["reason"] for f in needs.findings(con, ready, current).values()} == {needs.CHANGED}
+    assert needs.missing(con, ready, current) and needs.for_account(con, ready, current)["tier"] == "unchecked"
     needs.record(con, ready, [need("voicemail_language"), need("call_to_book")], "test")
     assert needs.for_account(con, ready, current)["tier"] == "strong"
     ingest.import_rows(con, "account", [{"_id": "c1", "name": "Lakeview Dental", "domain": "lakeview-dental.example"}],
@@ -471,3 +471,23 @@ def test_a_quote_over_the_limit_is_refused_plainly(con, ready):
     assert got["voicemail_language"] == {"state": "not_checked", "reason": checks.QUOTE_TOO_LONG}
     assert checks.QUOTE_TOO_LONG == f"quote too long (maximum {facts.MAX_NEED_QUOTE} characters)"
     assert facts.MAX_NEED_QUOTE == 400
+
+
+def test_saving_the_same_signals_again_keeps_every_reading_and_a_changed_one_is_read_again(con, ready):
+    needs.record(con, ready, [need("voicemail_language"), need("call_to_book"), need("answering_service", "not_found")],
+                 "test")
+    needs.save_set(con, NEEDS, "x", "test", min_tier="some")  # only the level changed
+    con.commit()
+    current = needs.active_set(con)
+    assert needs.for_account(con, ready, current)["tier"] == "strong" and not needs.missing(con, ready, current)
+    changed = [{**NEEDS[0], "question": "Does the site tell callers to leave a voicemail?"}, *NEEDS[1:3],
+               {**NEEDS[3], "points": 0}]
+    needs.save_set(con, changed, "x", "test", min_tier="some")
+    con.commit()
+    current = needs.active_set(con)
+    found = needs.findings(con, ready, current)
+    assert found["voicemail_language"] == {"state": "not_checked", "reason": needs.CHANGED}
+    assert found["call_to_book"]["state"] == "evidenced" and found["answering_service"]["state"] == "not_found"
+    assert needs.missing(con, ready, current)  # handed out again for the changed signal
+    needs.record(con, ready, [need("voicemail_language")], "test")
+    assert not needs.missing(con, ready, current) and needs.for_account(con, ready, current)["tier"] == "strong"

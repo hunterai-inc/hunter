@@ -292,7 +292,7 @@ def test_a_need_level_of_any_never_holds_email_and_a_new_set_does_not_pause_it(c
     assert checks.gate(con, "c1") == ("send", "")  # may already be met ranks last, and is not held
 
 
-def test_a_strong_level_applies_to_a_new_set_at_once_but_a_released_lead_still_goes(con, lead, checked):
+def test_a_strong_level_applies_at_once_but_a_released_lead_still_goes(con, lead, checked):
     checked(YES)
     checks.save_page(con, lead, NEED_URL, NEED_PAGE)
     needs.save_set(con, NEEDS, "x", "test", min_tier="some")
@@ -301,7 +301,7 @@ def test_a_strong_level_applies_to_a_new_set_at_once_but_a_released_lead_still_g
     assert checks.gate(con, "c1") == ("send", "")
     needs.save_set(con, NEEDS, "x", "test", min_tier="strong")
     con.commit()
-    assert checks.gate(con, "c1") == ("hold", "Need evidence below the level you chose (Not checked enough)")
+    assert checks.gate(con, "c1") == ("hold", "Need evidence below the level you chose (Some need evidence)")
     act(con, "release_lead", lead)
     assert checks.gate(con, "c1") == ("send", "")
     act(con, "cancel_lead", lead)
