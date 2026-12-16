@@ -2,30 +2,56 @@
 // change to the records. Sorting replies stays in chat in this version.
 'use strict';
 
-// ── Outbound ──
+// ── Outbound (visual spec 3.2) ──
+
+const OUTBOUND_HEADING = 'Who should Hunter look for next?';
+const OUTBOUND_PLACEHOLDER = 'Ex. Find 10 more companies like the ones we won, in the cities we already sell to';
+const OUTBOUND_HELP = 'Nothing is sent from here. Claude asks before it changes anything.';
+const OUTBOUND_INFO = 'Claude finds and checks companies, and drafts with you. You approve every email before it is sent.';
+const PLAN_PROMPT = 'Make a plan.';
 
 function filtersText(filters) {
   return Object.entries(filters || {}).map(([k, v]) => {
     const words = Array.isArray(v) ? v.map(x => (x && typeof x === 'object' ? (x.label || x.qid || brief(x)) : x)).join(', ') : brief(v);
     return fmt.words(k) + ': ' + words;
-  }).join('; ') || '—';
+  }).join('; ') || null;
 }
 
-function partView(label, part) {
-  return h('div', null,
-    h('span', { class: 'muted', text: label + ': ' }), part.words,
-    part.evidence && part.evidence.quote ? quote(part.evidence.quote) : null);
+function composer(p) {
+  const v = p.plan;
+  const area = h('textarea', { rows: 3, placeholder: OUTBOUND_PLACEHOLDER, 'aria-label': OUTBOUND_HEADING, maxlength: 2000 });
+  const sendIt = h('button', { type: 'button', class: 'send-btn', 'aria-label': 'Send to Claude', title: 'Send to Claude' }, icon('arrow-up', 16));
+  const update = () => {
+    sendIt.classList.toggle('ready', !!String(area.value || '').trim());
+    area.rows = Math.min(6, Math.max(3, String(area.value || '').split('\n').length));
+  };
+  const submit = () => {
+    const words = String(area.value || '').trim();
+    if (!words) return;
+    askClaude(words).then(ok => { if (ok) { area.value = ''; update(); } });
+  };
+  area.addEventListener('input', update);
+  area.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submit(); } });
+  sendIt.addEventListener('click', submit);
+  const facts = (iconName, label, body) => {
+    const b = h('button', { type: 'button', class: 'composer-chip' }, icon(iconName, 16), h('span', { text: label }), icon('chevron-down', 14));
+    b.addEventListener('click', () => popover(b, h('div', { class: 'plain-pop' }, body), { alignLeft: true, label: label }));
+    return b;
+  };
+  const chips = v
+    ? [facts('globe', 'Plan ' + v.plan + '.' + v.version, kv([['Offer', v.offer], ['Spend cap a batch', fmt.num(v.spend_cap)], ['Versions tried', fmt.num(p.versions_tried)]])),
+      facts('users', 'Batch of ' + fmt.num(v.batch_size) + ' first emails', h('p', { text: 'Each batch is split between the plan’s live arms.' }))]
+    : [h('span', { class: 'composer-chip static' }, icon('globe', 16), h('span', { text: 'No plan yet' }))];
+  const info = button({ variant: 'icon', icon: 'info', label: OUTBOUND_INFO });
+  info.addEventListener('click', () => popover(info, h('p', { class: 'plain-pop', text: OUTBOUND_INFO }), { alignLeft: true }));
+  return h('section', { class: 'composer-band' }, h('h2', { text: OUTBOUND_HEADING }),
+    h('div', { class: 'composer' }, area, h('div', { class: 'composer-tools' }, chips, info, h('span', { class: 'grow' }), sendIt)),
+    h('p', { class: 'composer-help', text: OUTBOUND_HELP }));
 }
 
-function targetView(target) {
-  return renderAny({ industries: target.industries, cities: target.cities, company_size: target.company_size,
-    titles: target.titles, offer: target.offer });
-}
+const ARM_STATUS = { live: ['Live', 'green'], paused: ['Paused', 'amber'] };
 
-function copyLine(text) {
-  return h('div', { class: 'copy-line' }, h('span', { text: text }),
-    h('button', { type: 'button', class: 'btn', text: 'Ask Claude', onclick: () => askClaude(text) }));
-}
+function armStatus(s) { const w = ARM_STATUS[s] || [fmt.words(s), 'grey']; return chip(w[0], w[1]); }
 
 function chance(value) {
   if (value === null || value === undefined) return '—';
@@ -33,27 +59,62 @@ function chance(value) {
 }
 
 const ARM_COLUMNS = [
-  { label: 'Arm', render: a => a.name },
-  { label: 'Status', render: a => tag(a.status, a.status === 'live' ? 'good' : 'warn') },
+  { label: 'Name', primary: true, cls: 'arm-name', render: a => h('span', { class: 'name-cell' }, icon('split', 16), h('span', { class: 'name', text: a.name, title: a.name })) },
+  { label: 'Status', render: a => armStatus(a.status) },
   { label: 'Sent', key: 'sent', num: true },
   { label: 'Counted', key: 'counted', num: true },
+  { label: 'Replied', num: true, render: a => h('div', { class: 'cell-two num' }, h('span', { text: fmt.num(a.replied) }), h('span', { class: 'sub', text: 'of ' + fmt.num(a.counted) + ' counted' })) },
   { label: 'Interested', key: 'interested', num: true },
-  { label: 'Replied', key: 'replied', num: true },
   { label: 'Opted out', key: 'opted_out', num: true },
   { label: 'Bounced', key: 'bounced', num: true },
   { label: 'Chance of being best', render: a => chance(a.chance_of_being_best_from_these_counts) },
-  { label: 'Label', render: a => tag(a.label, a.label === 'strong' ? 'good' : '') },
-  { label: 'Guardrail', render: a => (a.guardrail === 'ok' ? 'ok' : tag(a.guardrail, 'warn')) },
+  { label: 'Label', render: a => labelChip(a.label) },
+  { label: 'Guardrail', render: a => (a.guardrail === 'ok' ? h('span', { class: 'muted', text: 'ok' }) : chip(a.guardrail, 'amber')) },
   { label: 'Next slots', key: 'next_slots', num: true },
 ];
 
+function armsSection(p) {
+  let words = '', status = '';
+  const holder = h('div');
+  const count = s => p.arms.filter(a => a.status === s).length;
+  const draw = () => {
+    const shown = p.arms.filter(a => (!status || a.status === status) && (!words || String(a.name).toLowerCase().includes(words.toLowerCase())));
+    clear(holder).appendChild(table(ARM_COLUMNS, shown, { tall: true, empty: 'No arm matches.' }));
+  };
+  const bar = filterBar({
+    left: [searchInput({ placeholder: 'Search arms…', label: 'Search arms', onSearch: v => { words = v; draw(); } }),
+      chipGroup([{ key: '', label: 'All arms', count: p.arms.length }, { key: 'live', label: 'Live', count: count('live') },
+        { key: 'paused', label: 'Paused', count: count('paused') }], '', key => { status = key; draw(); })],
+    right: h('span', { class: 'bar-note', text: 'Batch: ' + (p.split === 'open' ? 'this batch' : 'next batch') }) });
+  draw();
+  return h('div', null, bar, holder);
+}
+
+const SEGMENT_COLUMNS = [
+  { label: 'Segment', primary: true, render: s => s.name },
+  { label: 'Source', render: s => s.source },
+  { label: 'Filters', cls: 'seg-wide', render: s => filtersText(s.filters) },
+  { label: 'Size', render: s => s.size_band },
+  { label: 'Titles', cls: 'seg-wide', render: s => (s.titles || []).join(', ') },
+];
+
+function anglePart(label, part) {
+  return h('div', { class: 'angle-part' }, h('span', { class: 'angle-label', text: label }),
+    h('div', null, h('p', { class: 'angle-words', text: part.words }), part.evidence && part.evidence.quote ? quote(part.evidence.quote) : null));
+}
+
+function anglesView(angles) {
+  return h('div', { class: 'angles' }, angles.map(a => h('div', { class: 'angle' }, h('p', { class: 'angle-name', text: a.name }),
+    anglePart('Pain', a.pain), anglePart('Proof', a.proof))));
+}
+
 const SEARCH_COLUMNS = [
   { label: 'When', render: s => fmt.day(s.ts) },
-  { label: 'How', render: s => (s.kind === 'list' ? 'Your list' + (s.file ? ' (' + s.file + ')' : '') : 'Search: ' + (s.provider || '—')) },
-  { label: 'Segment', render: s => s.segment_name || '—' },
+  { label: 'How', primary: true, render: s => (s.kind === 'list' ? 'Your list' + (s.file ? ' (' + s.file + ')' : '') : 'Search: ' + (s.provider || '—')) },
+  { label: 'Segment', render: s => s.segment_name },
   { label: 'Found', render: s => fmt.num(s.kind === 'list' ? (s.added || 0) + (s.known || 0) : s.found), num: true },
   { label: 'New', render: s => fmt.num(s.kind === 'list' ? s.added : s.new_companies), num: true },
-  { label: 'Note', render: s => s.error || (s.skipped ? fmt.num(s.skipped) + ' skipped' : '') },
+  { label: 'Note', render: s => s.error || (s.skipped ? fmt.num(s.skipped) + ' skipped' : null) },
 ];
 
 PAGES.outbound = async function () {
@@ -61,37 +122,28 @@ PAGES.outbound = async function () {
   const p = d.plan;
   const parts = [];
   if (!p.plan) {
-    parts.push(widget('Plan', h('div', null,
-      h('p', { text: 'There is no approved plan yet.' }),
-      d.target ? [h('h3', { text: 'The single target in use' }), targetView(d.target)] : null,
-      h('p', { class: 'note', text: 'Ask Claude to “make a plan”: it reads your site and your wins, and you approve the plan in chat.' })),
-    { wide: true }));
+    parts.push(h('section', { class: 'widget' }, emptyState({ title: 'No approved plan yet',
+      body: 'Ask Claude to make a plan: it reads your site and your wins, and you approve it in chat.',
+      action: { label: 'Ask Claude to make a plan', icon: 'message-circle', onclick: () => askClaude(PLAN_PROMPT) } })));
+    if (d.target) {
+      const t = d.target;
+      parts.push(widgetCard({ icon: 'target', title: 'The single target in use', body: kv([['Industries', brief(t.industries)], ['Cities', brief(t.cities)],
+        ['Company size', brief(t.company_size)], ['Titles', brief(t.titles)], ['Offer', t.offer]]) }));
+    }
   } else {
-    const v = p.plan;
-    parts.push(widget('Plan ' + v.plan + '.' + v.version, h('div', null,
-      h('p', { text: 'Offer: ' + v.offer }),
-      h('p', { class: 'note', text: 'Batch of ' + v.batch_size + ' first emails, spend cap ' + v.spend_cap + ' a batch, ' + p.versions_tried + ' versions tried.' })),
-    { wide: true }));
-    parts.push(widget('Segments: who to look for', table([
-      { label: 'Segment', render: s => s.name },
-      { label: 'Source', render: s => s.source },
-      { label: 'Filters', render: s => filtersText(s.filters) },
-      { label: 'Size', render: s => s.size_band || '—' },
-      { label: 'Titles', render: s => (s.titles || []).join(', ') },
-    ], v.segments)));
-    parts.push(widget('Angles: what to say', h('div', null, v.angles.map(a => h('div', null,
-      h('strong', { text: a.name }), partView('Pain', a.pain), partView('Proof', a.proof))))));
-    parts.push(widget('Arms (' + (p.split === 'open' ? 'this batch' : 'next batch') + ')', h('div', null,
-      table(ARM_COLUMNS, p.arms),
-      h('p', { class: 'caveat', text: p.caveat }),
-      h('p', { class: 'note', text: p.labels_note })), { wide: true }));
-    if (p.suggestions.length) parts.push(widget('Hunter suggests', rowsList(p.suggestions.map(s => h('li', { text: s }))), { wide: true }));
+    parts.push(caveat(p.caveat),
+      widgetCard({ icon: 'split', title: 'Arms', badge: p.arms.length, flush: true, body: armsSection(p), footnote: p.labels_note }),
+      h('div', { class: 'two-col' },
+        widgetCard({ icon: 'users-round', title: 'Segments: who to look for', flush: true, body: table(SEGMENT_COLUMNS, p.plan.segments) }),
+        widgetCard({ icon: 'message-square-quote', title: 'Angles: what to say', body: anglesView(p.plan.angles) })));
+    if (p.suggestions && p.suggestions.length) {
+      parts.push(widgetCard({ icon: 'lightbulb', title: 'Hunter suggests', flush: true,
+        body: h('div', { class: 'list' }, p.suggestions.map(s => h('div', { class: 'list-row static' }, icon('lightbulb', 16), h('span', { class: 'grow', text: s })))) }));
+    }
   }
-  parts.push(widget('Company searches', table(SEARCH_COLUMNS, d.searches, { empty: 'No search or list yet.' }), { wide: true }));
-  parts.push(widget('What to ask Claude', h('div', null, d.ask_claude.map(copyLine),
-    h('p', { class: 'note', text: 'The dashboard does not run Claude. Copy a line into the chat.' })), { wide: true }));
-  parts.push(h('p', { class: 'note', text: d.data_note }));
-  return h('div', { class: 'grid' }, parts);
+  parts.push(widgetCard({ icon: 'search-check', title: 'Company searches', flush: true, body: table(SEARCH_COLUMNS, d.searches, { empty: 'No search or list yet.' }) }),
+    footnote(d.data_note));
+  return { prompts: d.ask_claude, surface: 'sunken', body: h('div', null, composer(p), h('div', { class: 'page-pad' }, parts)) };
 };
 
 // ── Sequences ──

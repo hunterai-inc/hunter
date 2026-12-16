@@ -28,7 +28,7 @@ function sendingView(d) {
   }));
   return h('div', { class: 'toolbar' },
     d.paused ? tag('Paused: ' + d.paused, 'warn') : tag('Sending is on', 'good'),
-    h('span', { class: 'muted', text: 'Sender: ' + (SENDER_WORDS[d.sender] || d.sender) }),
+    h('span', { class: 'muted', text: 'Sender: ' + (SENDER_WORDS[d.sender] || [d.sender])[0] }),
     h('span', { class: 'grow' }), d.paused ? resume : pause);
 }
 

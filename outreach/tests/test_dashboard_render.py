@@ -10,14 +10,24 @@ from dashboard_js import ALL_PAGES, NODE, WS, WEB, home_answer, real_answers, re
 pytestmark = pytest.mark.skipif(not NODE, reason="node is not installed")
 
 
-def test_home_links_held_emails_to_the_held_view_and_shows_the_owner_s_next_step():
+def test_home_shows_four_stat_cards_with_their_denominators():
     seen = render_page("home", [], {"/api/home": home_answer()})
-    assert ["Held: Its time has not come", "#sequences/held"] in seen["links"]
-    assert "Next: Next, connect Gmail" not in seen["text"]
+    for words in ("Pipeline", "12,000", "2 open deals", "Win rate", "71%", "5 won of 7 decided", "Won", "40,000",
+                  "5 deals won", "Overdue deals", "0 in open deals past their close date"):
+        assert words in seen["text"], words
+    assert seen["surface"] == "app" and "What needs me today?" in seen["prompts"]
+
+
+def test_home_needs_you_links_each_row_to_its_page_and_shows_the_next_step():
+    seen = render_page("home", [], {"/api/home": home_answer()})
+    by_href = {href: words for words, href in seen["links"]}
+    assert by_href["#sequences/outgoing"].startswith("Emails waiting for your approval")
+    assert by_href["#sequences/held"].startswith("Held: Its time has not come")
     assert "connect Gmail: in chat, say “connect Gmail”" in seen["text"]
+    assert "Next: Next, connect Gmail" not in seen["text"]
 
 
-def test_home_labels_a_met_quote_and_shows_none_for_a_lead_without_need_evidence():
+def test_home_top_leads_label_a_met_quote_and_show_none_without_need_evidence():
     leads = [
         {"account_id": 1, "name": "Met Dental", "domain": "met.example", "need": {"tier": "met", "label": "Need may already be met"},
          "quote": "Calls answered 24/7.", "url": "https://met.example/", "quote_kind": "met"},
@@ -25,9 +35,56 @@ def test_home_labels_a_met_quote_and_shows_none_for_a_lead_without_need_evidence
          "need": {"tier": "none", "label": "No need evidence found"}, "quote": None, "url": None, "quote_kind": None},
     ]
     seen = render_page("home", [], {"/api/home": home_answer(top_leads=leads)})
-    met, none = seen["cells"][2], seen["cells"][5]
-    assert met.startswith("May already be met:") and "“Calls answered 24/7.”" in met
-    assert none == "No need quote"
+    first, second = seen["cells"][0:4], seen["cells"][4:8]
+    assert first == ["1", "Met Dentalmet.example", "Need may already be met", "May already be met: “Calls answered 24/7.”"]
+    assert second[2:] == ["No need evidence found", "No need quote"]
+    assert seen["headers"] == ["Row", "Company", "Need", "Evidence"]
+
+
+def test_an_empty_workspace_shows_dashes_and_next_steps_not_zero_percent():
+    empty_home = home_answer(
+        tiles={"pipeline": {"value": 0, "count": 0}, "win_rate": {"won": 0, "decided": 0, "rate": None},
+               "won": {"value": 0, "count": 0}, "overdue": {"count": 0, "value": 0}},
+        needs_you={"approve": 0, "replies": 0, "held": [], "next": "Save the sending settings.",
+                   "setup": {"key": "settings", "label": "Sending settings", "where": "Here, under Sending settings."}},
+        today={"sent": None, "limit": None, "daily_limit": None, "paused": None, "sender": "missing"},
+        top_leads=[], insights={"wins": [], "losses": [], "closed": 0, "note": None})
+    seen = render_page("home", [], {"/api/home": empty_home})
+    text = seen["text"]
+    assert "0 won of 0 decided · too few for a rate" in text and "—" in text and "0%" not in text
+    for bad in ("NaN", "undefined", "Infinity"):
+        assert bad not in text, bad
+    for words in ("No company fits yet", "Ask Claude to check fit", "No clear pattern yet", "Setup: Sending settings",
+                  "Nothing is sent until the sending settings are saved.", "not set", "Not started"):
+        assert words in text, words
+
+
+def test_home_today_shows_sends_against_the_limit_and_a_paused_sender():
+    today = {"sent": 3, "limit": 5, "daily_limit": 20, "paused": "Paused by you", "sender": "current"}
+    seen = render_page("home", [], {"/api/home": home_answer(today=today)})
+    for words in ("Sent 3 of 5 allowed today", "Sending is paused: Paused by you", "Paused", "Daily limit", "20"):
+        assert words in seen["text"], words
+
+
+def test_home_names_a_demo_workspace_in_its_pill_row():
+    ws = {"name": "demo", "demo": True, "label": "Demo — invented data"}
+    seen = render_page("home", [], {"/api/home": home_answer(workspace=ws)})
+    assert "demo" in seen["text"] and "Demo — invented data" in seen["text"]
+
+
+def test_home_rings_the_bell_only_when_something_needs_the_owner():
+    def bell(needs_you):
+        return run_scripts("""
+          await js('PAGES').home([]);
+          return { dot: document.getElementById('bell-dot').hidden, label: document.getElementById('bell').getAttribute('aria-label') };""",
+                           {"/api/home": home_answer(needs_you=needs_you)})
+
+    nothing = {"approve": 0, "replies": 0, "held": [], "setup": None, "next": "Nothing to do."}
+    assert bell(home_answer()["needs_you"]) == {"dot": False, "label": "5 things need you"}   # 3 to approve, 2 held
+    assert bell(nothing) == {"dot": True, "label": "Nothing needs you"}
+    assert bell(dict(nothing, setup={"key": "settings", "label": "Sending settings", "where": "Here."})) == \
+        {"dot": False, "label": "1 thing needs you"}
+    assert bell(dict(nothing, replies=2)) == {"dot": False, "label": "2 things need you"}
 
 
 NEED_RESULTS = {
@@ -268,3 +325,61 @@ def test_ask_claude_inside_claude_sends_the_words_to_the_chat():
                         after="await js('askClaude')('Check the next companies’ fit.');")
     assert seen["messages"] == ["Check the next companies’ fit."]
     assert "Sent to Claude" in seen["toasts"]
+
+
+async def test_outbound_without_a_plan_offers_to_make_one_and_keeps_the_composer(con, tmp_path):
+    answers, _ = await real_answers(con, tmp_path)
+    seen = render_page("outbound", [], answers)
+    for words in ("Who should Hunter look for next?", "No plan yet", "No approved plan yet", "Ask Claude to make a plan",
+                  "Nothing is sent from here. Claude asks before it changes anything.", "Company searches",
+                  "No search or list yet."):
+        assert words in seen["text"], words
+    assert seen["prompts"] == answers["/api/outbound"]["ask_claude"]
+    assert seen["surface"] == "sunken"
+
+
+async def test_outbound_with_a_plan_shows_its_arms_segments_and_angles(con):
+    from conftest import approved_plan
+
+    from hunter_outreach.dashboard import api
+    from dashboard_js import _plain
+
+    await approved_plan(con)
+    seen = render_page("outbound", [], {"/api/outbound": _plain(await api.page(con, "outbound"))})
+    assert ["Name", "Status", "Sent", "Counted", "Replied", "Interested", "Opted out", "Bounced", "Chance of being best",
+            "Label", "Guardrail", "Next slots"] in seen["tables"]
+    for words in ("Plan 1.1", "Batch of 20 first emails", "Live", "too few to say", "insufficient data",
+                  "Segments: who to look for", "Angles: what to say", "Pain", "Proof", "It cannot show that one plan",
+                  "All arms", "Batch:"):
+        assert words in seen["text"], words
+
+
+def test_the_composer_sends_the_owner_s_words_to_claude_inside_claude():
+    outbound = {"workspace": WS, "plan": {"plan": None, "versions_tried": 0, "caveat": "c"}, "target": None,
+                "searches": [], "ask_claude": ["How is the plan doing?"], "data_note": "d"}
+    got = run_scripts("""
+      await js('startBridge()');
+      const view = await js('PAGES').outbound([]);
+      const area = view.body.find(e => e.tagName === 'TEXTAREA');
+      area.value = 'Find 10 dentists in Denver'; area.dispatch('input');
+      area.dispatch('keydown', { key: 'Enter', shiftKey: false });
+      await settle(30);
+      return sent.filter(m => m.method === 'ui/message').map(m => m.params.content[0].text);""",
+                      {"/api/outbound": outbound}, transport="app")
+    assert got == ["Find 10 dentists in Denver"]
+
+
+def test_shift_enter_in_the_composer_breaks_a_line_and_sends_nothing():
+    outbound = {"workspace": WS, "plan": {"plan": None, "versions_tried": 0, "caveat": "c"}, "target": None,
+                "searches": [], "ask_claude": ["How is the plan doing?"], "data_note": "d"}
+    got = run_scripts("""
+      await js('startBridge()');
+      const view = await js('PAGES').outbound([]);
+      const area = view.body.find(e => e.tagName === 'TEXTAREA');
+      area.value = 'Find 10 dentists'; area.dispatch('input');
+      let stopped = false;
+      area.dispatch('keydown', { key: 'Enter', shiftKey: true, preventDefault() { stopped = true; } });
+      await settle(30);
+      return { stopped, sent: sent.filter(m => m.method === 'ui/message').length };""",
+                      {"/api/outbound": outbound}, transport="app")
+    assert got == {"stopped": False, "sent": 0}
