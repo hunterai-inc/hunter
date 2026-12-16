@@ -259,7 +259,9 @@ def hunter_demo(action: str = "start") -> dict:
 def hunter_review_fact(fact_id: int, verdict: str) -> dict:
     """Confirm or reject one fact when the person says it is right or wrong. verdict is confirmed or rejected.
 
-    A rejected fact stays in the record and is never counted. Fact ids are listed by hunter_get.
+    A rejected fact stays in the record and is never counted. Fact ids are listed by hunter_get. A need finding
+    counts only while its quote is on its page: a confirmed sign of need never outweighs a later reading, and only a
+    confirmed "need may already be met" stands through one, which can only make email wait.
     """
     with closing(store.connect()) as con:
         fact_store.review(con, fact_id, verdict)
@@ -302,15 +304,20 @@ def hunter_record_checks(account_id: int, answers: list[dict] | None = None, nee
     answers: the active checks. Each: slug, answer (yes, no or unclear), quote copied word for word from one page,
     and that page's url. A yes or no whose quote is not on the page is kept as unclear.
     needs: the active need signals. Each: slug and state: evidenced or met, with a quote copied word for word from
-    one page of the company's own site and that page's url; or not_found when it is not on any page you were given.
-    A quote that is not there leaves the signal not checked. Never answer about what a website cannot show.
-    Send needs alone to fill in a company whose fit is already recorded.
+    one page of the company's own site (at most 400 characters) and that page's url; or not_found when it is not on
+    any page you were given. A quote that is not there leaves the signal not checked. Only the signals you name are
+    recorded: every other signal keeps its earlier finding, so a retry may send just the signals to answer again.
+    Name each signal once. A quote the owner rejected stays rejected for this company on any page.
+    Never answer about what a website cannot show. Send needs alone to fill in a company whose fit is already
+    recorded. Needs are checked first: when they are refused, the answers in the same call are not recorded either.
     """
     with closing(store.connect()) as con:
         if not any(l["account_id"] == account_id for l in checks.leads(con)):
             raise ValueError(f"No company from Sellbird has id {account_id}.")
         if answers is None and needs is None:
             raise ValueError("Give answers to the checks, needs, or both.")
+        if needs is not None:
+            need_store.given(con, account_id, needs)  # writes nothing: a refusal leaves the answers unwritten too
         out = {}
         if answers is not None:
             out["answers"] = checks.record_answers(con, account_id, answers, "agent")
