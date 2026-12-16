@@ -265,7 +265,7 @@ def test_a_persons_confirmed_need_finding_beats_a_newer_reading(con, lead, check
     assert checks.gate(con, "c1") == held
 
 
-def test_a_persons_confirmed_sign_of_need_beats_a_newer_reading(con, lead, checked):
+def test_a_confirmed_sign_of_need_never_lets_email_go_past_a_newer_reading(con, lead, checked):
     checked(YES)
     needs.save_set(con, NEEDS, "x", "test", min_tier="some")
     checks.save_page(con, lead, NEED_URL, NEED_PAGE)
@@ -273,10 +273,13 @@ def test_a_persons_confirmed_sign_of_need_beats_a_newer_reading(con, lead, check
     needs.record(con, lead, [need("call_to_book")], "test")
     fact = con.execute("SELECT id FROM fact WHERE predicate='need:call_to_book'").fetchone()["id"]
     facts.review(con, fact, "confirmed")
+    assert checks.gate(con, "c1") == ("send", "")
     needs.record(con, lead, [need(s["slug"], "not_found") for s in NEEDS], "test")
     got = needs.findings(con, lead, needs.active_set(con))["call_to_book"]
-    assert (got["state"], got["quote"], got["fact_id"]) == ("evidenced", NEED_QUOTES["call_to_book"], fact)
-    assert checks.gate(con, "c1") == ("send", "")
+    assert got["state"] == "not_found"
+    assert checks.gate(con, "c1") == ("hold", "Need evidence below the level you chose (No need evidence found)")
+    needs.record_unread(con, lead, "couldn't read the website: 404")
+    assert checks.gate(con, "c1") == ("hold", "Need evidence below the level you chose (Not checked enough)")
 
 
 def test_a_need_level_of_any_never_holds_email_and_a_new_set_does_not_pause_it(con, lead, checked):

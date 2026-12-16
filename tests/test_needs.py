@@ -84,7 +84,7 @@ def test_a_quoted_finding_is_kept_and_a_quote_that_cannot_be_checked_is_refused(
     assert reading["results"]["voicemail_language"] == {"state": "evidenced"}  # the quote lives in the fact
     short = needs.record(con, ready, [{**need("voicemail_language"), "quote": "leave a"}], "test")
     assert short["voicemail_language"] == {"state": "not_checked", "reason": checks.QUOTE_TOO_SHORT}
-    assert short["call_to_book"] == {"state": "not_checked", "reason": needs.NOT_ANSWERED}
+    assert short["call_to_book"] == {"state": "not_checked", "reason": checks.QUOTE_NOT_FOUND, "kept": True}
 
 
 def test_not_found_keeps_the_pages_read_earns_nothing_and_is_never_a_fact(con, ready):
@@ -116,13 +116,13 @@ def test_evidence_for_a_met_signal_is_stored_as_met_and_met_for_a_need_signal_is
     assert needs.for_account(con, ready, needs.active_set(con))["tier"] == "met"
 
 
-def test_a_new_reading_replaces_the_last_one(con, ready):
-    needs.record(con, ready, [need("voicemail_language")], "test")
-    needs.record(con, ready, [need("short_hours", "not_found")], "test")
+def test_a_new_reading_of_a_signal_replaces_its_last_one(con, ready):
+    needs.record(con, ready, [need("voicemail_language"), need("call_to_book")], "test")
+    needs.record(con, ready, [need("voicemail_language", "not_found"), need("short_hours", "not_found")], "test")
     found = needs.findings(con, ready, needs.active_set(con))
-    assert found["voicemail_language"] == {"state": "not_checked", "reason": needs.NOT_ANSWERED}
-    assert found["short_hours"]["state"] == "not_found"
-    assert con.execute("SELECT COUNT(*) FROM fact WHERE predicate LIKE 'need:%'").fetchone()[0] == 0
+    assert found["voicemail_language"]["state"] == "not_found" and found["short_hours"]["state"] == "not_found"
+    assert found["call_to_book"]["state"] == "evidenced"
+    assert [r["predicate"] for r in con.execute("SELECT predicate FROM fact")] == ["need:call_to_book"]
 
 
 def test_a_finding_whose_quote_the_owner_rejected_reads_as_not_checked(con, ready):
@@ -347,3 +347,127 @@ def test_a_company_is_yes_as_soon_as_anyone_there_replied_interested():
 def test_a_company_is_no_only_when_everyone_emailed_there_is_decided_no():
     assert needs.decided_companies([unit("a", 1, 0), unit("b", 1, 0), unit("c", 2, 0), unit("d", 2, None),
                                     unit("e", None, 1)]) == [(1, False)]
+
+
+# --- the Fable ranking audit ---------------------------------------------------------
+
+
+def test_a_needs_list_records_only_the_signals_it_names_and_the_others_stay(con, ready):
+    needs.record(con, ready, [need("voicemail_language"), {**need("call_to_book"), "quote": "We answer every call."},
+                              need("answering_service", "met")], "test")
+    current = needs.active_set(con)
+    assert needs.for_account(con, ready, current)["tier"] == "met"
+    got = needs.record(con, ready, [need("call_to_book")], "test")  # the retry of the refused signal only
+    assert got["call_to_book"]["state"] == "evidenced"
+    assert got["voicemail_language"]["state"] == "evidenced" and got["voicemail_language"]["kept"] is True
+    found = needs.findings(con, ready, current)
+    assert {slug: f["state"] for slug, f in found.items()} == {
+        "voicemail_language": "evidenced", "call_to_book": "evidenced", "short_hours": "not_checked",
+        "answering_service": "met"}
+    assert needs.for_account(con, ready, current)["tier"] == "met"
+
+
+def test_a_signal_given_twice_in_one_call_is_refused_and_nothing_is_stored(con, ready):
+    with pytest.raises(ValueError, match="'voicemail_language' is given twice"):
+        needs.record(con, ready, [need("voicemail_language"), need("voicemail_language", "not_found")], "test")
+    assert con.execute("SELECT COUNT(*) FROM fact").fetchone()[0] == 0
+    assert needs.missing(con, ready, needs.active_set(con))
+
+
+def test_a_finding_counts_only_while_its_quote_is_on_the_page_as_saved_now(con, ready):
+    needs.record(con, ready, [need("voicemail_language"), need("call_to_book")], "test")
+    current = needs.active_set(con)
+    assert needs.for_account(con, ready, current)["tier"] == "strong" and not needs.missing(con, ready, current)
+    checks.save_page(con, ready, NEED_URL, "Call us to schedule your visit. Book online any time.")
+    con.commit()
+    found = needs.findings(con, ready, current)
+    assert found["voicemail_language"] == {"state": "not_checked", "reason": needs.QUOTE_GONE}
+    assert found["call_to_book"]["state"] == "evidenced"
+    assert needs.for_account(con, ready, current)["tier"] == "some"
+    assert needs.missing(con, ready, current)  # handed out again, so it can be answered on the new text
+    con.execute("UPDATE source_record SET text=NULL WHERE kind='web_page'")  # the text expired
+    con.commit()
+    assert {f["reason"] for f in needs.findings(con, ready, current).values() if f["state"] == "not_checked"} >= {
+        needs.QUOTE_GONE}
+    assert needs.findings(con, ready, current)["call_to_book"] == {"state": "not_checked", "reason": needs.QUOTE_GONE}
+
+
+def test_a_confirmed_finding_also_counts_only_while_its_quote_is_on_the_page(con, ready):
+    needs.record(con, ready, [need("answering_service", "met")], "test")
+    current = needs.active_set(con)
+    facts.review(con, needs.findings(con, ready, current)["answering_service"]["fact_id"], "confirmed")
+    checks.save_page(con, ready, NEED_URL, "We close at 5 pm and are closed on weekends. Leave a message any time.")
+    con.commit()
+    needs.record(con, ready, [need("answering_service", "not_found")], "test")
+    assert needs.findings(con, ready, current)["answering_service"]["state"] == "not_found"
+
+
+def test_a_confirmed_sign_of_need_never_overrides_a_later_reading(con, ready):
+    needs.record(con, ready, [need("voicemail_language"), need("call_to_book")], "test")
+    current = needs.active_set(con)
+    found = needs.findings(con, ready, current)
+    for slug in ("voicemail_language", "call_to_book"):  # the model confirms its own findings
+        facts.review(con, found[slug]["fact_id"], "confirmed")
+    needs.record(con, ready, [need(s["slug"], "not_found") for s in NEEDS], "test")
+    assert {f["state"] for f in needs.findings(con, ready, current).values()} == {"not_found"}
+    needs.record_unread(con, ready, "couldn't read the website: 404")
+    assert needs.for_account(con, ready, current)["tier"] == "unchecked"
+    needs.record(con, ready, [need("voicemail_language")], "test")  # seen again: the confirmed row is shown
+    assert needs.findings(con, ready, current)["voicemail_language"]["fact_id"] == found["voicemail_language"]["fact_id"]
+
+
+def test_a_rejected_quote_stays_rejected_on_any_page_and_another_quote_on_its_page_is_allowed(con, ready):
+    home = "https://lakeview.example/"
+    checks.save_page(con, ready, home, NEED_PAGE)
+    con.commit()
+    needs.record(con, ready, [need("voicemail_language")], "test")
+    current = needs.active_set(con)
+    facts.review(con, needs.findings(con, ready, current)["voicemail_language"]["fact_id"], "rejected")
+    again = needs.record(con, ready, [need("voicemail_language", url=home)], "test")
+    assert again["voicemail_language"] == {"state": "not_checked", "reason": needs.REJECTED}
+    inside = needs.record(con, ready, [{**need("voicemail_language", url=home), "quote": "miss your call, please"}],
+                          "test")
+    assert inside["voicemail_language"] == {"state": "not_checked", "reason": needs.REJECTED}
+    other = needs.record(con, ready, [{**need("voicemail_language"), "quote": "and we will call you back"}], "test")
+    assert other["voicemail_language"] == {"state": "evidenced", "quote": "and we will call you back", "url": NEED_URL}
+    assert needs.findings(con, ready, current)["voicemail_language"]["quote"] == "and we will call you back"
+    statuses = {r["quote"]: r["status"] for r in con.execute("SELECT quote, status FROM fact")}
+    assert statuses == {NEED_QUOTES["voicemail_language"]: "rejected", "and we will call you back": "extracted"}
+    assert "need:voicemail_language" not in facts.vocabulary(con) or all(
+        " (replaced " not in v for v in facts.vocabulary(con)["need:voicemail_language"])
+
+
+def test_one_quote_given_for_two_signals_counts_once_towards_strong(con, ready):
+    same = NEED_QUOTES["call_to_book"]
+    needs.record(con, ready, [{**need("voicemail_language"), "quote": same}, need("call_to_book")], "test")
+    got = needs.for_account(con, ready, needs.active_set(con))
+    assert (got["tier"], got["evidenced_count"], got["need_points"]) == ("some", 1, 3)
+    needs.record(con, ready, [need("voicemail_language")], "test")
+    assert needs.for_account(con, ready, needs.active_set(con))["tier"] == "strong"
+
+
+def test_no_need_evidence_found_needs_a_sign_of_need_checked():
+    met = {**NEEDS[3], "slug": "online_booking", "question": "Does the site offer online booking?"}
+    current = needs.validate([NEEDS[0], NEEDS[3], met])
+    only_met = {"answering_service": {"state": "not_found"}, "online_booking": {"state": "not_found"}}
+    assert needs.score(current, only_met)["tier"] == "unchecked"
+    assert needs.score(current, {**only_met, "voicemail_language": {"state": "not_found"}})["tier"] == "none"
+
+
+def test_not_seen_says_when_a_page_was_shown_only_in_part(con, ready):
+    long_url = "https://lakeview.example/about"
+    checks.save_page(con, ready, long_url, "x " * 8_000 + "If we miss your call, please leave a message.")
+    con.commit()
+    needs.record(con, ready, [need("voicemail_language", "not_found")], "test")
+    shown = needs.findings(con, ready, needs.active_set(con))["voicemail_language"]["shown"]
+    assert shown == "not seen on 1 page, nor in the first 15,000 characters of 1 longer page"
+
+
+def test_a_quote_over_the_limit_is_refused_plainly(con, ready):
+    long_url = "https://lakeview.example/long"
+    checks.save_page(con, ready, long_url, NEED_PAGE * 3)
+    con.commit()
+    got = needs.record(con, ready, [{**need("voicemail_language", url=long_url), "quote": NEED_PAGE * 2}], "test")
+    assert got["voicemail_language"] == {"state": "not_checked", "reason": checks.QUOTE_TOO_LONG}
+    assert checks.QUOTE_TOO_LONG == f"quote too long (maximum {facts.MAX_NEED_QUOTE} characters)"
+    assert facts.MAX_NEED_QUOTE == 400

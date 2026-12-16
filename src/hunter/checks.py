@@ -270,6 +270,8 @@ def _answer(got: dict | None, slug: str) -> str:
 QUOTE_NOT_FOUND = "quote not found on page"
 QUOTE_TOO_SHORT = f"quote too short (minimum {facts.MIN_QUOTE} characters)"
 PAGE_NOT_SAVED = "page not saved for this company"
+QUOTE_TOO_LONG = f"quote too long (maximum {facts.MAX_NEED_QUOTE} characters)"
+QUOTE_REJECTED = "its quote was rejected"
 
 
 def _refusal(problem: str) -> str:
@@ -278,6 +280,10 @@ def _refusal(problem: str) -> str:
         return QUOTE_TOO_SHORT
     if problem.startswith("That page was not saved"):
         return PAGE_NOT_SAVED
+    if problem == facts.NEED_QUOTE_TOO_LONG:
+        return QUOTE_TOO_LONG
+    if problem == facts.NEED_QUOTE_REJECTED:
+        return QUOTE_REJECTED
     return QUOTE_NOT_FOUND
 
 

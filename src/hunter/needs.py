@@ -30,7 +30,9 @@ NO_STATE = "no usable state: give evidenced, met or not_found"
 MET_FOR_NEED = "this signal is a sign of need: answer evidenced or not_found, not met"
 NO_PAGES = "no page of this company's own site is saved"
 OFF_SITE = "page not on this company's own site"
-REJECTED = "its quote was rejected"
+REJECTED = checks.QUOTE_REJECTED
+QUOTE_GONE = "its quote is no longer on a saved page of the company's own site"
+KEPT = "not in this call: the earlier finding stays"
 ALLOWED = {"any": TIERS, "some": ("strong", "some"), "strong": ("strong",)}
 NOT_YET = "not checked against these signals yet"
 RESULTS_NOTE = ("Each company emailed from Hunter counts once. It is yes as soon as anyone there replied and the "
@@ -105,15 +107,15 @@ def active_set(con) -> dict | None:
 # --- findings ------------------------------------------------------------------------
 
 
-def _finding(con, account_id: int, signal: dict, item: dict | None, saved: dict, site: str, own: list[str],
-             actor: str) -> dict:
-    if item is None:
-        return {"state": "not_checked", "reason": NOT_ANSWERED}
+def _finding(con, account_id: int, signal: dict, item: dict, saved: dict, site: str, own: list[str],
+             cut: list[str], actor: str) -> dict:
     state = str(item.get("state", "")).strip().lower()
     if state not in GIVEN:
         return {"state": "not_checked", "reason": NO_STATE}
     if state == "not_found":
-        return {"state": "not_found", "pages_read": own} if own else {"state": "not_checked", "reason": NO_PAGES}
+        if not own:
+            return {"state": "not_checked", "reason": NO_PAGES}
+        return {"state": "not_found", "pages_read": own, **({"pages_cut": cut} if cut else {})}
     if state == "met" and signal["polarity"] == "need":
         return {"state": "not_checked", "reason": MET_FOR_NEED}
     value = "met" if signal["polarity"] == "met" else "evidenced"  # evidence of a met signal says it is met
@@ -126,46 +128,69 @@ def _finding(con, account_id: int, signal: dict, item: dict | None, saved: dict,
     problem = facts.record_need(con, account_id, signal["slug"], value, quote, page["page_id"], actor)
     if problem:
         return {"state": "not_checked", "reason": checks._refusal(problem)}
-    # a row the person reviewed on this page stays as it is, whatever the new quote: report what is stored
+    # a row the person confirmed on this page stays as it is while its quote is there: report what is stored
     stored = con.execute(
-        "SELECT quote, status FROM fact WHERE object_id=? AND predicate=? AND value=? AND source_record_id=?",
+        "SELECT quote FROM fact WHERE object_id=? AND predicate=? AND value=? AND source_record_id=?",
         (account_id, f"need:{signal['slug']}", value, page["page_id"]),
     ).fetchone()
-    if stored and stored["status"] == "rejected":
-        return {"state": "not_checked", "reason": REJECTED}
     return {"state": value, "quote": stored["quote"] if stored else quote, "url": page["url"]}
 
 
 def _log(con, account_id: int, current: dict, results: dict, actor: str) -> None:
-    kept = {slug: {k: v for k, v in r.items() if k in ("state", "pages_read", "reason")} for slug, r in results.items()}
+    keys = ("state", "pages_read", "pages_cut", "reason")
+    kept = {slug: {k: v for k, v in r.items() if k in keys} for slug, r in results.items()}
     log(con, "need_checked", actor, target=f"account:{account_id}", need_set=current["id"],
         domain=checks._domain(con, account_id), results=kept)
 
 
-def record(con, account_id: int, given: list[dict], actor: str) -> dict[str, dict]:
-    """Store one reading of a company against the active need set, and commit.
-
-    Each item names a signal's slug and a state: evidenced or met with a quote and the page's url, or not_found.
-    A quote that is not on a saved page of the company's own site leaves the signal not checked, with the reason.
-    A signal with no item is not checked. The previous reading's findings are cleared first.
-    """
+def given(con, account_id: int, items: list[dict]) -> tuple[dict, dict[str, dict]]:
+    """The active need set and the items of one call by slug, or a ValueError that says what to fix. Writes nothing,
+    so a caller can check needs before it records anything else."""
     current = active_set(con)
     if not current:
         raise ValueError(NO_SET)
     if not con.execute("SELECT 1 FROM object WHERE id=? AND type='account'", (account_id,)).fetchone():
         raise ValueError(f"No company has id {account_id}.")
-    if not isinstance(given, list):
+    if not isinstance(items, list):
         raise ValueError("Give needs as a list of objects, each with slug and state.")
+    by_slug: dict[str, dict] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        slug = str(item.get("slug"))
+        if slug in by_slug:
+            raise ValueError(f"The need signal '{slug}' is given twice. Give each signal once.")
+        by_slug[slug] = item
+    return current, by_slug
+
+
+def record(con, account_id: int, items: list[dict], actor: str) -> dict[str, dict]:
+    """Store one reading of a company against the active need set, and commit.
+
+    Each item names a signal's slug and a state: evidenced or met with a quote and the page's url, or not_found.
+    A quote that is not on a saved page of the company's own site leaves the signal not checked, with the reason.
+    Only the signals named are recorded: every other signal keeps its earlier finding (marked kept), or stays not
+    checked when it has none. A signal named twice refuses the whole call, before anything is written.
+    """
+    current, by_slug = given(con, account_id, items)
     site = ingest.norm_domain(checks._domain(con, account_id))
     saved = {checks._url_key(p["url"]): p for p in checks.pages(con, account_id)}
-    own = [p["url"] for p in saved.values() if p["text"] and checks.on_site(p["url"], site)]
-    by_slug = {str(item.get("slug")): item for item in given if isinstance(item, dict)}
-    facts.clear_needs(con, account_id)
-    out = {s["slug"]: _finding(con, account_id, s, by_slug.get(s["slug"]), saved, site, own, actor)
-           for s in current["signals"]}
-    _log(con, account_id, current, out, actor)
+    read = [p for p in saved.values() if p["text"] and checks.on_site(p["url"], site)]
+    own = [p["url"] for p in read]
+    cut = [p["url"] for p in read if len(p["text"]) > checks.PAGE_TEXT_SHOWN]
+    named = [s for s in current["signals"] if s["slug"] in by_slug]
+    facts.clear_needs(con, account_id, [s["slug"] for s in named])
+    before = (_reading(con, account_id, current) or {}).get("results", {})
+    out = {s["slug"]: _finding(con, account_id, s, by_slug[s["slug"]], saved, site, own, cut, actor) for s in named}
+    logged = {s["slug"]: out.get(s["slug"]) or before.get(s["slug"]) or {"state": "not_checked", "reason": NOT_ANSWERED}
+              for s in current["signals"]}
+    _log(con, account_id, current, logged, actor)
     con.commit()
-    return out
+    now_found = findings(con, account_id, current) or {}
+    for s in current["signals"]:
+        if s["slug"] not in out:
+            out[s["slug"]] = {**now_found.get(s["slug"], logged[s["slug"]]), "kept": True}
+    return {s["slug"]: out[s["slug"]] for s in current["signals"]}
 
 
 def record_unread(con, account_id: int, reason: str, actor: str = "hunter") -> None:
@@ -193,29 +218,54 @@ def _reading(con, account_id: int, current: dict) -> dict | None:
 
 
 def missing(con, account_id: int, current: dict | None) -> bool:
-    """True when there is a need set and this company has no reading against it on its current website."""
-    return bool(current) and _reading(con, account_id, current) is None
+    """True when there is a need set and this company has no reading against it on its current website, or a
+    finding of its reading lost its quote (the page changed or its text expired), so it must be read again."""
+    if not current:
+        return False
+    if _reading(con, account_id, current) is None:
+        return True
+    return any(f.get("reason") == QUOTE_GONE for f in (findings(con, account_id, current) or {}).values())
 
 
-def _fact(con, account_id: int, slug: str, value: str, site: str, confirmed_only: bool) -> dict | None:
-    """The newest usable fact for one signal on this company's own current site, a person's confirmed one first."""
+def _facts(con, account_id: int, slug: str, value: str, site: str) -> tuple[list[dict], bool]:
+    """The usable facts for one signal, a person's confirmed ones first, then newest first; and whether any was
+    left out because its quote is no longer on its page of the company's own site as saved now."""
     rows = con.execute(
-        "SELECT f.id, f.quote, f.status, s.source_id url FROM fact f JOIN source_record s ON s.id=f.source_record_id"
-        " WHERE f.object_id=? AND f.predicate=? AND f.value=? AND f.status != 'rejected'"
+        "SELECT f.id, f.quote, f.status, s.source_id url, s.text FROM fact f JOIN source_record s"
+        " ON s.id=f.source_record_id WHERE f.object_id=? AND f.predicate=? AND f.value=? AND f.status != 'rejected'"
         " ORDER BY f.status = 'confirmed' DESC, f.id DESC",
         (account_id, f"need:{slug}", value),
     )
-    return next((dict(f) for f in rows if checks.on_site(f["url"], site)
-                 and (f["status"] == "confirmed" or not confirmed_only)), None)
+    usable, gone = [], False
+    for f in rows:
+        if not checks.on_site(f["url"], site):
+            continue
+        if f["text"] and facts.quote_problem(f["quote"], f["text"]) is None:
+            usable.append({k: f[k] for k in ("id", "quote", "status", "url")})
+        else:
+            gone = True
+    return usable, gone
+
+
+def _not_seen(got: dict) -> str:
+    """'not seen on N pages', counting only pages shown in full, and saying how many were shown only in part."""
+    cut = len(got.get("pages_cut") or [])
+    full = len(got.get("pages_read") or []) - cut
+    text = f"not seen on {full} page{'' if full == 1 else 's'}"
+    if cut:
+        text += (f", nor in the first {checks.PAGE_TEXT_SHOWN:,} characters of {cut} longer "
+                 f"page{'' if cut == 1 else 's'}")
+    return text
 
 
 def findings(con, account_id: int, current: dict | None) -> dict[str, dict] | None:
     """Each signal's finding for one company, or None when it has not been read against this need set.
 
-    A person's confirmed finding beats a newer reading by the model, as a confirmed check answer does: a confirmed
-    quote on a saved page of the company's own current site, of the signal's kind (met for a met signal, evidenced
-    for a sign of need), stands whatever the latest reading says. It is kept by the signal's slug, so it also
-    carries into a later need set that reuses the slug.
+    A finding counts only while its quote is still on its page of the company's own site as saved now; otherwise
+    the signal is not checked, with the reason. When the latest reading saw a signal, a person's confirmed quote is
+    shown first. A person's confirmed "need may already be met" also stands when a later reading misses it, so it
+    keeps the company held; a confirmed sign of need never overrides a later reading. Either way it is kept by the
+    signal's slug, so it also carries into a later need set that reuses the slug.
     """
     if not current:
         return None
@@ -228,14 +278,17 @@ def findings(con, account_id: int, current: dict | None) -> dict[str, dict] | No
         slug = signal["slug"]
         kind = "met" if signal["polarity"] == "met" else "evidenced"
         got = dict(reading["results"].get(slug) or {"state": "not_checked", "reason": NOT_ANSWERED})
-        confirmed = _fact(con, account_id, slug, kind, site, confirmed_only=True)
-        if confirmed or got["state"] in ("evidenced", "met"):
-            fact = confirmed or _fact(con, account_id, slug, got["state"], site, confirmed_only=False)
-            got = ({"state": kind if confirmed else got["state"], "quote": fact["quote"], "url": fact["url"],
-                    "fact_id": fact["id"]} if fact else {"state": "not_checked", "reason": REJECTED})
-        elif got["state"] == "not_found":
-            n = len(got.get("pages_read") or [])
-            got["shown"] = f"not seen on {n} page{'' if n == 1 else 's'}"
+        if got["state"] in ("evidenced", "met") or kind == "met":
+            usable, gone = _facts(con, account_id, slug, kind, site)
+            confirmed = next((f for f in usable if f["status"] == "confirmed"), None)
+            if got["state"] in ("evidenced", "met"):
+                fact = usable[0] if usable else None
+                got = ({"state": kind, "quote": fact["quote"], "url": fact["url"], "fact_id": fact["id"]} if fact
+                       else {"state": "not_checked", "reason": QUOTE_GONE if gone else REJECTED})
+            elif confirmed:  # it only ever holds email
+                got = {"state": "met", "quote": confirmed["quote"], "url": confirmed["url"], "fact_id": confirmed["id"]}
+        if got["state"] == "not_found":
+            got["shown"] = _not_seen(got)
         out[slug] = got
     return out
 
@@ -243,28 +296,43 @@ def findings(con, account_id: int, current: dict | None) -> dict[str, dict] | No
 # --- score and tier ------------------------------------------------------------------
 
 
-def tier(evidenced: list[dict], met: bool, coverage: float) -> str:
-    """The first rule that matches: met, strong, some, none, else not checked enough."""
+def tier(evidenced: list[dict], met: bool, coverage: float, need_checked: bool = True) -> str:
+    """The first rule that matches: met, strong, some, none, else not checked enough. `evidenced` holds one signal
+    per distinct quote (see _distinct)."""
     if met:
         return "met"
     if len(evidenced) >= 2 and any(s["points"] == 3 for s in evidenced):
         return "strong"
     if evidenced:
         return "some"
-    return "none" if coverage >= 0.5 else "unchecked"
+    return "none" if coverage >= 0.5 and need_checked else "unchecked"
+
+
+def _distinct(signals: list[dict], got: dict) -> list[dict]:
+    """The evidenced signals with one per quote: signals whose quotes share their words count once, with the most
+    points among them, so one quote given for two signals cannot make Strong."""
+    groups: list[list[dict]] = []
+    for s in sorted(signals, key=lambda s: -s["points"]):
+        quote = (got.get(s["slug"]) or {}).get("quote")
+        group = next((g for g in groups if quote and any(
+            (got.get(o["slug"]) or {}).get("quote") and facts.overlaps(quote, got[o["slug"]]["quote"]) for o in g)), None)
+        group.append(s) if group else groups.append([s])
+    return [g[0] for g in groups]
 
 
 def score(current: dict | None, got: dict | None) -> dict:
     """One company's need evidence against the active set: its tier, label, counts and coverage."""
     signals = (current or {}).get("signals", [])
+    got = got or {}
 
     def state(signal: dict) -> str:
-        return ((got or {}).get(signal["slug"]) or {}).get("state", "not_checked")
+        return (got.get(signal["slug"]) or {}).get("state", "not_checked")
 
-    evidenced = [s for s in signals if s["polarity"] == "need" and state(s) == "evidenced"]
+    evidenced = _distinct([s for s in signals if s["polarity"] == "need" and state(s) == "evidenced"], got)
     met = any(state(s) == "met" for s in signals)
     coverage = sum(state(s) != "not_checked" for s in signals) / len(signals) if signals else 0.0
-    name = tier(evidenced, met, coverage)
+    need_checked = any(s["polarity"] == "need" and state(s) != "not_checked" for s in signals)
+    name = tier(evidenced, met, coverage, need_checked)
     return {"tier": name, "label": LABELS[name], "evidenced_count": len(evidenced),
             "need_points": sum(s["points"] for s in evidenced), "coverage": round(coverage, 2), "met": met}
 
