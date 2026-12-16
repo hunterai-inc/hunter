@@ -36,6 +36,9 @@ CHANGED = "the signal is new or changed since this company was last read"
 MET_REJECTED = ("a finding that the need may already be met was rejected, so email waits until this signal is "
                 "read again")
 SAME = ("question", "observable", "polarity")  # a signal with these unchanged keeps each company's finding
+ASKS = ("question", "polarity")  # a signal with these unchanged keeps the findings a person confirmed
+CONFIRMED_KEPT = ("A person confirmed another quote for this signal, so that quote is the one kept and shown. Yours, "
+                  "in not_used, was not used.")
 ALLOWED = {"any": TIERS, "some": ("strong", "some"), "strong": ("strong",)}
 NOT_YET = "not checked against these signals yet"
 RESULTS_NOTE = ("Each company emailed from Hunter counts once. It is yes as soon as anyone there replied and the "
@@ -94,7 +97,9 @@ def validate(signals: list[dict], min_tier: str = "any") -> dict:
 def save_set(con, signals: list[dict], offer: str, actor: str, min_tier: str = "any") -> int:
     """Store a new active need set and return its id. Each company's last reading carries over for every signal
     whose question, observable and polarity are unchanged (by slug); a new or changed signal is not checked until
-    the company is read again. Does not commit."""
+    the company is read again. A signal that is new to this set or asks another question, or has the other polarity,
+    also sets aside every finding made for its slug before, a person's confirmed ones too: they answered another
+    question. Does not commit."""
     clean = validate(signals, min_tier)
     before = active_set(con)
     cur = con.execute(
@@ -103,6 +108,9 @@ def save_set(con, signals: list[dict], offer: str, actor: str, min_tier: str = "
         ((offer or "Need signals")[:200], json.dumps({"offer": offer, **clean}), now(), actor, now(), actor),
     )
     if before:
+        old = {s["slug"] for s in before["signals"]}
+        facts.retire_needs(con, [s["slug"] for s in clean["signals"] if s["slug"] not in old]
+                           + [s["slug"] for s in asks_again(before, clean["signals"])], cur.lastrowid)
         _carry(con, before, {"id": cur.lastrowid, **clean})
     return cur.lastrowid
 
@@ -111,6 +119,13 @@ def changed(before: dict | None, signals: list[dict]) -> list[dict]:
     """The signals of a new set that each company must be read against again: new, or changed in what they ask."""
     old = {s["slug"]: s for s in (before or {}).get("signals", [])}
     return [s for s in signals if s["slug"] not in old or any(old[s["slug"]][k] != s[k] for k in SAME)]
+
+
+def asks_again(before: dict | None, signals: list[dict]) -> list[dict]:
+    """The signals of a new set that keep their slug but ask another question or have the other polarity: the
+    findings made for them, a person's confirmed ones included, answered the old one."""
+    old = {s["slug"]: s for s in (before or {}).get("signals", [])}
+    return [s for s in signals if s["slug"] in old and any(old[s["slug"]][k] != s[k] for k in ASKS)]
 
 
 def _carry(con, before: dict, after: dict) -> None:
@@ -222,8 +237,16 @@ def record(con, account_id: int, items: list[dict], actor: str) -> dict[str, dic
     con.commit()
     now_found = findings(con, account_id, current) or {}
     for s in current["signals"]:
-        if s["slug"] not in out:
-            out[s["slug"]] = {**now_found.get(s["slug"], logged[s["slug"]]), "kept": True}
+        slug = s["slug"]
+        if slug not in out:
+            out[slug] = {**now_found.get(slug, logged[slug]), "kept": True}
+            continue
+        yours, shown = str(by_slug[slug].get("quote", "")).strip(), now_found.get(slug) or {}
+        mine, kept = facts._flat(yours), facts._flat(shown.get("quote") or "")
+        if out[slug]["state"] in GIVEN[:2] and kept and mine not in kept and kept not in mine:
+            # a person's confirmed quote is shown first: say so, never drop Claude's own quote without a word
+            out[slug] = {"state": shown["state"], "quote": shown["quote"], "url": shown["url"], "not_used": yours,
+                         "note": CONFIRMED_KEPT}
     return {s["slug"]: out[s["slug"]] for s in current["signals"]}
 
 

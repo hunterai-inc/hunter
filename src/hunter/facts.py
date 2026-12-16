@@ -58,6 +58,7 @@ def vocabulary(con) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     rows = con.execute(
         "SELECT predicate, value, COUNT(*) n FROM fact WHERE status != 'rejected' AND value NOT LIKE '% (replaced %'"
+        " AND value NOT LIKE '% (earlier question%'"
         " GROUP BY predicate, value ORDER BY n DESC, value"
     )
     for row in rows:
@@ -271,7 +272,8 @@ NEED_QUOTE_REJECTED = "That quote was rejected for this company."
 def record_need(con, account_id: int, slug: str, value: str, quote: str, page_id: int, actor: str = "agent") -> str | None:
     """Store one need finding, evidenced or met, with its quote checked against a saved page of that company.
 
-    A quote that shares its words with one a person rejected for this company and signal is refused, whatever page
+    A quote that shares its words with one a person rejected for this company and signal (while it asks the same
+    question) is refused, whatever page
     it cites. A different quote on the page of a rejected one is stored: the rejected row is kept, under a value
     of its own, and so is a confirmed row whose quote is no longer on the page. Returns None when stored, else the
     reason it was refused. Does not commit.
@@ -281,8 +283,8 @@ def record_need(con, account_id: int, slug: str, value: str, quote: str, page_id
     quote, predicate = quote.strip(), f"need:{slug}"
     if len(" ".join(quote.split())) > MAX_NEED_QUOTE:
         return NEED_QUOTE_TOO_LONG
-    rejected = con.execute("SELECT quote FROM fact WHERE object_id=? AND predicate=? AND status='rejected'",
-                           (account_id, predicate))
+    rejected = con.execute("SELECT quote FROM fact WHERE object_id=? AND predicate=? AND status='rejected'"
+                           " AND value NOT LIKE '% (earlier question%'", (account_id, predicate))
     if any(overlaps(r["quote"], quote) for r in rejected):
         return NEED_QUOTE_REJECTED
     page = con.execute("SELECT text FROM source_record WHERE id=? AND kind='web_page'", (page_id,)).fetchone()
@@ -294,6 +296,19 @@ def record_need(con, account_id: int, slug: str, value: str, quote: str, page_id
         # the page's slot is free for the new quote; the old row, and the review of it in the event log, stay
         con.execute("UPDATE fact SET value=? WHERE id=?", (f"{value} (replaced {held['id']})", held["id"]))
     return _page_fact(con, account_id, predicate, value, quote, page_id, actor)
+
+
+EARLIER_QUESTION = " (earlier question, need set {})"
+
+
+def retire_needs(con, slugs: list[str], need_set: int) -> None:
+    """Set aside every company's need findings for these signals, because each now asks another question or has the
+    other polarity: confirmed, rejected or not, they answered the old one. Each row is kept, under a value of its
+    own, with its review in the event log; none counts again. Does not commit."""
+    con.executemany(
+        "UPDATE fact SET value = value || ? WHERE predicate=? AND (value LIKE 'evidenced%' OR value LIKE 'met%')"
+        " AND value NOT LIKE '% (earlier question%'",
+        [(EARLIER_QUESTION.format(int(need_set)), f"need:{slug}") for slug in slugs])
 
 
 def clear_checks(con, account_id: int, slugs: list[str]) -> None:

@@ -308,7 +308,8 @@ def hunter_record_checks(account_id: int, answers: list[dict] | None = None, nee
     one page of the company's own site (at most 400 characters) and that page's url; or not_found when it is not on
     any page you were given. A quote that is not there leaves the signal not checked. Only the signals you name are
     recorded: every other signal keeps its earlier finding, so a retry may send just the signals to answer again.
-    Name each signal once. A quote the owner rejected stays rejected for this company on any page.
+    Name each signal once. A quote the owner rejected stays rejected for this company on any page. When a quote the
+    owner confirmed is kept instead of yours, that signal's result says so in note, with yours in not_used.
     Never answer about what a website cannot show. Send needs alone to fill in a company whose fit is already
     recorded. Needs are checked first: when they are refused, the answers in the same call are not recorded either.
     """

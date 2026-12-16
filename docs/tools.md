@@ -397,7 +397,9 @@ A page longer than 15,000 characters is cut there, and its `text_cut_at` says so
 Records what one company's saved pages show. A yes or no whose quote is not on the named page is
 kept as unclear. A need quote that is not on a saved page of the company's own site leaves the
 signal not checked, with the reason. Give `answers`, `needs` or both; `needs` alone fills in a
-company that was already checked. Returns `fit` and `need` (tier and label).
+company that was already checked. When a quote a person confirmed is kept and shown instead of
+the one Claude gave, that signal's result has `note` saying so and Claude's quote in `not_used`.
+Returns `fit` and `need` (tier and label).
 
 ### `hunter_preview_action` and `hunter_run_action`
 

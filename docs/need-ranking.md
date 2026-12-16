@@ -76,8 +76,11 @@ At `some` or `strong` its email waits until then. If you
 confirm a quote, it is shown first whenever a reading sees the signal. A confirmed "need may already
 be met" also stands when a later reading misses it, so it keeps the company held at `some` or
 `strong`; a confirmed sign of need never outweighs a later reading. Either way a confirmed quote
-counts only while it is on its page. A confirmed finding is kept by the signal's id, so a later set
-of signals that reuses the id keeps it too.
+counts only while it is on its page, and only while its signal asks the same question with the same
+polarity: saving signals that change either sets aside every finding for that signal, confirmed
+ones too, and the preview says so. Changing only the observable or the points keeps them. When a
+confirmed quote is shown instead of the one Claude just gave, the result says so and returns
+Claude's quote as `not_used`.
 
 ## Tiers
 

@@ -71,6 +71,12 @@ def _save_needs_describe(con, target_id, inputs):
         out += ("Every signal is unchanged, so each company keeps its findings. " if not again else
                 f"Each company keeps its findings for the unchanged signals, and is read again for {len(again)} new or "
                 f"changed signal{'' if len(again) == 1 else 's'}: {'; '.join(s['question'] for s in again)} ")
+        asked = needs.asks_again(before, clean["signals"])
+        if asked:
+            out += (f"{len(asked)} signal{' now asks' if len(asked) == 1 else 's now ask'} another question or "
+                    "the other polarity, so every finding for "
+                    f"{'it' if len(asked) == 1 else 'them'}, a quote a person confirmed included, is set aside: "
+                    f"{'; '.join(s['question'] for s in asked)} ")
     else:
         out += "Each company is read against them the next time Claude checks it. "
     old = (before or {}).get("min_tier", "any")

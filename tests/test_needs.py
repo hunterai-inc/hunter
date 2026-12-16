@@ -3,7 +3,7 @@ import json
 import pytest
 from conftest import NEED_PAGE, NEED_QUOTES, NEED_URL, NEEDS, need
 
-from hunter import checks, facts, ingest, needs, predict
+from hunter import actions, checks, facts, ingest, needs, predict
 
 SLUGS = [s["slug"] for s in NEEDS]
 
@@ -556,3 +556,68 @@ def test_after_a_met_finding_is_rejected_only_a_new_reading_of_that_signal_relea
     with_level_any = needs.save_set(con, NEEDS, "x", "test")  # at the level any nothing waits for need evidence
     con.commit()
     assert with_level_any and needs.hold_reason(con, ready) == ""
+
+
+HIRING = {**NEEDS[0], "question": "Is the practice hiring a receptionist right now?",
+          "observable": "A job advert for a receptionist or front desk role."}
+
+
+def test_a_confirmed_finding_counts_only_while_its_signal_asks_the_same_question(con, ready):
+    needs.record(con, ready, [need("voicemail_language"), need("answering_service", "met")], "test")
+    found = needs.findings(con, ready, needs.active_set(con))
+    for slug in ("voicemail_language", "answering_service"):
+        facts.review(con, found[slug]["fact_id"], "confirmed")
+    changed = [HIRING, *NEEDS[1:3], {**NEEDS[3], "question": "Does the site say calls are answered 24/7?"}]
+    said = actions.preview(con, "save_needs", 0, {"signals": changed, "offer": "x"})["will_happen"]
+    assert ("2 signals now ask another question or the other polarity, so every finding for them, a quote a person "
+            "confirmed included, is set aside: Is the practice hiring a receptionist right now?; Does the site say "
+            "calls are answered 24/7?") in said
+    needs.save_set(con, changed, "x", "test")
+    con.commit()
+    current = needs.active_set(con)
+    after = needs.findings(con, ready, current)
+    assert after["voicemail_language"] == after["answering_service"] == {"state": "not_checked", "reason": needs.CHANGED}
+    other = "Call us to schedule your visit."  # Claude's own quote for the new question
+    got = needs.record(con, ready, [{**need("voicemail_language"), "quote": other},
+                                    need("answering_service", "not_found")], "test")
+    assert got["voicemail_language"] == {"state": "evidenced", "quote": other, "url": NEED_URL}
+    shown = needs.findings(con, ready, current)
+    assert shown["voicemail_language"]["quote"] == other and shown["answering_service"]["state"] == "not_found"
+    assert needs.for_account(con, ready, current)["tier"] != "met"
+
+
+def test_a_polarity_change_drops_a_confirmed_finding_and_an_observable_change_keeps_it(con, ready):
+    needs.record(con, ready, [need("voicemail_language")], "test")
+    fact_id = needs.findings(con, ready, needs.active_set(con))["voicemail_language"]["fact_id"]
+    facts.review(con, fact_id, "confirmed")
+    needs.save_set(con, [{**NEEDS[0], "observable": "Any words asking callers to leave a voicemail."}, *NEEDS[1:]],
+                   "x", "test")
+    con.commit()
+    needs.record(con, ready, [need("voicemail_language")], "test")
+    assert needs.findings(con, ready, needs.active_set(con))["voicemail_language"]["fact_id"] == fact_id
+    flipped = [{**NEEDS[0], "polarity": "met", "points": 0}, *NEEDS[1:]]
+    needs.save_set(con, flipped, "x", "test")
+    con.commit()
+    needs.save_set(con, NEEDS, "x", "test")  # and back: the confirmed row was for the earlier set
+    con.commit()
+    needs.record(con, ready, [{**need("voicemail_language"), "quote": "please leave a message and we will call"}],
+                 "test")
+    again = needs.findings(con, ready, needs.active_set(con))["voicemail_language"]
+    assert again["fact_id"] != fact_id and again["quote"] == "please leave a message and we will call"
+
+
+def test_when_a_confirmed_quote_wins_over_claude_s_the_result_says_so(con, ready):
+    home = "https://lakeview.example/"
+    checks.save_page(con, ready, home, "Welcome. Call us to schedule your visit, or leave a message after hours.")
+    con.commit()
+    needs.record(con, ready, [need("voicemail_language")], "test")
+    facts.review(con, needs.findings(con, ready, needs.active_set(con))["voicemail_language"]["fact_id"], "confirmed")
+    for url, quote in ((NEED_URL, "and we will call you back"), (home, "leave a message after hours")):
+        got = needs.record(con, ready, [{**need("voicemail_language", url=url), "quote": quote}], "test")
+        assert got["voicemail_language"] == {
+            "state": "evidenced", "quote": NEED_QUOTES["voicemail_language"], "url": NEED_URL,
+            "not_used": quote, "note": needs.CONFIRMED_KEPT}
+    assert needs.CONFIRMED_KEPT == ("A person confirmed another quote for this signal, so that quote is the one "
+                                    "kept and shown. Yours, in not_used, was not used.")
+    same = needs.record(con, ready, [{**need("voicemail_language"), "quote": "If we miss your call"}], "test")
+    assert "note" not in same["voicemail_language"]  # the same words as the confirmed quote: nothing to say
