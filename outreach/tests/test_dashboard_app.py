@@ -238,3 +238,16 @@ async def test_the_browser_pane_gets_the_shell_document(dash):
     r = await dash.get("/", headers={"Authorization": ""})
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
     assert r.text == bundle.shell_html()
+
+
+async def test_the_view_s_people_and_deals_carry_the_account_each_row_opens(con, tmp_path):
+    from hunter import sample
+
+    account, _ = await drafted(con)
+    sample.generate(tmp_path / "s", deals=10, accounts=4)
+    sample.load(con, tmp_path / "s")
+    async with client(True) as c:
+        people = (await c.call_tool("hunter_app_page", {"name": "people"})).structured_content
+        deals = (await c.call_tool("hunter_app_page", {"name": "opportunities"})).structured_content
+    assert [p["account_id"] for p in people["people"]] == [account]
+    assert deals["deals"] and all(isinstance(d["account_id"], int) for d in deals["deals"])

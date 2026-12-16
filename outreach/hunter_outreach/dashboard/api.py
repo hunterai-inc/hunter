@@ -118,6 +118,18 @@ def _deals(con) -> list[dict]:
     return out
 
 
+def _deal_accounts(con) -> dict[int, int]:
+    """The account each deal belongs to (its first deal_account link), so a deal row can open its company."""
+    return {r[0]: r[1] for r in con.execute("SELECT from_id, MIN(to_id) FROM link WHERE type='deal_account' "
+                                            "GROUP BY from_id")}
+
+
+def _company_accounts(con) -> dict[str, int]:
+    """The account of each outreach company, by its Sellbird id, so a person's row can open their company."""
+    return {r[0][len("id:sellbird:"):]: r[1] for r in con.execute(
+        "SELECT alias, object_id FROM alias WHERE type='account' AND alias LIKE 'id:sellbird:%'")}
+
+
 def _overdue(deal: dict, today: str) -> bool:
     return deal["outcome"] == "open" and bool(deal["close_date"]) and str(deal["close_date"])[:10] < today
 
@@ -450,7 +462,10 @@ def people_list(con, q: str = "", only: str = "", offset: int = 0, limit: int = 
     replied = {str(json.loads(r[0]).get("target", "")).split(":", 1)[-1] for r in con.execute(
         "SELECT payload FROM event WHERE type='outreach_reply'")}
     blank = {"email_status": None, "sendable": None, "reason": None}
-    everyone = [{"id": p["id"], "name": _name(p), "company": p["company"], "title": p["title"], "email": p["email"],
+    account_of = _company_accounts(con)
+    everyone = [{"id": p["id"], "name": _name(p), "company": p["company"],
+                 "account_id": account_of.get(str(p["company_id"])) if p["company_id"] else None,
+                 "title": p["title"], "email": p["email"],
                  **blank, **found.get(str(p["id"]), {}), "emailed": str(p["id"]) in emailed,
                  "replied": str(p["id"]) in replied} for p in rows]
     kept = {"all": lambda p: True, "emailed": lambda p: p["emailed"], "replied": lambda p: p["replied"],
@@ -472,7 +487,9 @@ def opportunities(con) -> dict:
     today = date.today().isoformat()
     est = predict.predict(con, "deal", limit=10_000)
     by_id = {str(e["id"]): {k: e.get(k) for k in ESTIMATE_KEYS} for e in est.get("estimates") or []}
-    deals = [{**{k: d[k] for k in ("id", "name", "stage", "amount", "close_date")}, "overdue": _overdue(d, today),
+    linked = _deal_accounts(con)
+    deals = [{**{k: d[k] for k in ("id", "name", "stage", "amount", "close_date")}, "account_id": linked.get(d["id"]),
+              "overdue": _overdue(d, today),
               "estimate": by_id.get(str(d["id"]))} for d in _deals(con) if d["outcome"] == "open"]
     # counted here over every open deal, so the page never counts the rows it was sent
     return {"deals": deals, "open": len(deals), "overdue": sum(d["overdue"] for d in deals), "label": est.get("label"),

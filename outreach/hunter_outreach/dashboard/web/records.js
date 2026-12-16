@@ -252,11 +252,10 @@ async function accountView(id, tab) {
 
 // ── People ──
 
-// A person's row opens their company: its page when Hunter knows which account it is, else Accounts searched for it.
-function openCompany(accountId, company) {
-  if (accountId !== null && accountId !== undefined && accountId !== '') { go('#accounts/' + Number(accountId)); return; }
-  if (company) searchAccounts(String(company).slice(0, 100));
-}
+// A person's or a deal's row opens its company's page when Hunter knows which account it is. A row without one stays
+// plain: no hover, no focus and nothing to click.
+function hasAccount(r) { return r.account_id !== null && r.account_id !== undefined && /^[0-9]+$/.test(String(r.account_id)); }
+function openAccount(r) { go('#accounts/' + Number(r.account_id)); }
 
 const PEOPLE_COLUMNS = [
   { label: 'Name', render: p => h('span', { class: 'name-cell' }, avatar(p.name, { round: true }), h('span', { class: 'name', text: p.name || '—' })) },
@@ -282,7 +281,7 @@ PAGES.people = async function () {
     if (page.total > page.limit) append(scopeNote, pager(page, to => { PEOPLE.offset = to; readPage('people', PEOPLE).then(x => { d = x; draw(); }).catch(failed); }));
     else if (d.shown !== undefined && d.shown < d.total) scopeNote.appendChild(h('span', { class: 'bar-note num', text: 'The newest ' + fmt.num(d.shown) + ' of ' + fmt.num(d.total) + ' people' }));
     clear(holder).appendChild(table(PEOPLE_COLUMNS, rows, { numbers: true, records: true, sticky: true, offset: d.offset || 0,
-      onRow: rows.some(p => p.account_id || p.company) ? p => openCompany(p.account_id, p.company) : null,
+      onRow: openAccount, canOpen: hasAccount,
       empty: filtered ? emptyState({ title: 'Nobody matches.' }) : emptyState({ title: 'Nobody found yet', body: 'Claude finds the person to email at each company that fits.',
         action: { label: 'Ask Claude to find people', icon: 'message-circle', onclick: () => askClaude('Find the person to email at each company that fits.') } }) }));
   };
@@ -321,7 +320,7 @@ PAGES.opportunities = async function () {
     { label: 'Close date', render: o => (o.overdue ? h('span', { class: 'name-cell' }, h('span', { text: fmt.day(o.close_date) }), chip('Overdue', 'amber')) : fmt.day(o.close_date)) },
     estimates ? { label: 'Hunter’s ' + (d.question || 'estimate'), render: estimateCell } : null,
   ].filter(Boolean), deals.filter(o => !only || o.overdue), { records: true, numbers: true, tall: true,
-    onRow: deals.some(o => o.account_id || o.company) ? o => openCompany(o.account_id, o.company) : null,
+    onRow: openAccount, canOpen: hasAccount,
     empty: emptyState({ title: only ? 'No open deal is past its close date.' : 'No open deals.' }) }));
   draw();
   return { prompts: ['Which open deals need attention?'], surface: 'sunken',

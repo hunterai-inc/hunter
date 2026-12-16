@@ -1021,6 +1021,35 @@ def test_people_and_opportunity_rows_open_the_company():
     assert got == ["#accounts/7", "#accounts/9"]
 
 
+def test_a_person_or_deal_row_without_an_account_stays_plain():
+    """Only a row Hunter can tie to an account opens one: the others have no hover, no focus and no click."""
+    person = {"title": None, "email": None, "email_status": None, "sendable": None, "emailed": False, "replied": False}
+    people = {"workspace": WS, "total": 2, "shown": 2, "counts": {"all": 2, "emailed": 0, "replied": 0, "not_graded": 2},
+              "people": [{**person, "id": 1, "name": "Ana Avery", "company": "Lakeview Dental", "account_id": 7},
+                         {**person, "id": 2, "name": "Bo Brooks", "company": "Brooks Optics", "account_id": None}]}
+    deal = {"stage": "Proposal", "amount": 10, "close_date": None, "overdue": False, "estimate": None}
+    deals = {"workspace": WS, "label": None, "said": None, "open": 2, "overdue": 0, "words": "w", "question": None,
+             "deals": [{**deal, "id": 8, "name": "Fleet deal 8", "account_id": 9},
+                       {**deal, "id": 9, "name": "Loose deal", "company": "Brooks Optics", "account_id": None}]}
+    got = run_scripts("""
+      js('go = h => { STATE.went = (STATE.went || []).concat([h]); }');
+      js('searchAccounts = q => { STATE.went = (STATE.went || []).concat(["search:" + q]); }');
+      const out = {};
+      for (const page of ['people', 'opportunities']) {
+        const view = await js('PAGES')[page]([]);
+        const root = document.createElement('div'); [].concat(view.body).forEach(n => root.appendChild(n));
+        const rows = root.all('tr').filter(r => r.parentNode && r.parentNode.tagName === 'TBODY');
+        out[page] = rows.map(r => ({ click: (r.className || '').includes('click'), tab: r.tabIndex }));
+        rows.forEach(r => r.click());
+      }
+      out.went = js('STATE.went');
+      return out;""", {"/api/people": people, "/api/opportunities": deals})
+    assert [r["click"] for r in got["people"]] == [True, False]
+    assert [r["click"] for r in got["opportunities"]] == [True, False]
+    assert got["people"][1]["tab"] != 0 and got["opportunities"][1]["tab"] != 0
+    assert got["went"] == ["#accounts/7", "#accounts/9"]
+
+
 def test_a_change_that_times_out_says_it_may_have_gone_through_and_reads_the_page_again():
     """Honesty I9: no answer to a run or a pause is not 'cannot reach Hunter': the change may have happened."""
     got = run_scripts("""

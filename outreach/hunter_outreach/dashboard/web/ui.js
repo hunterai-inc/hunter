@@ -306,8 +306,9 @@ function legend(items, opts) {
 // ── Tables ──
 
 // columns: [{ label, key, render(row, i), num, primary, cls }]
-// opts: { empty (text or node), onRow(row), numbers (row numbers), offset, records (grid lines), tall (44 px rows),
-//         total (in the first data column's header), sticky (first two columns) }
+// opts: { empty (text or node), onRow(row), canOpen(row) (which rows onRow opens; default every row), numbers (row
+//         numbers), offset, records (grid lines), tall (44 px rows), total (in the first data column's header),
+//         sticky (first two columns) }
 function table(allColumns, rows, opts) {
   const o = opts || {};
   if (!rows || !rows.length) return o.empty instanceof Node ? o.empty : emptyState({ title: o.empty || 'Nothing here yet.' });
@@ -328,8 +329,9 @@ function table(allColumns, rows, opts) {
       if (!missing && !(v instanceof Node)) td.setAttribute('title', String(v));
       cells.push(td);
     });
-    const tr = h('tr', { class: o.onRow ? 'click' : null }, cells);
-    if (o.onRow) {
+    const opens = !!o.onRow && (!o.canOpen || o.canOpen(r));
+    const tr = h('tr', { class: opens ? 'click' : null }, cells);
+    if (opens) {
       tr.tabIndex = 0;
       tr.addEventListener('click', event => { if (!(event.target && event.target.closest && event.target.closest('a,button,input,label'))) o.onRow(r); });
       tr.addEventListener('keydown', event => { if (event.key === 'Enter') o.onRow(r); });

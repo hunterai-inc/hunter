@@ -371,3 +371,33 @@ async def test_home_counts_the_things_that_need_the_owner_once_for_the_bell_and_
     held = sum(x["emails"] for x in n["held"])
     assert n["count"] == n["approve"] + n["replies"] + held + (1 if n["setup"] else 0)
     assert n["approve"] == 3 and n["setup"] is not None and n["count"] >= 4
+
+
+# --- Rows that open their company: each person and each deal carries the account it belongs to ----------------------
+
+
+async def test_each_person_carries_the_account_of_their_company_or_none(con, dash):
+    account, _ = await drafted(con)
+    (person,) = (await get(dash, "/api/people"))["people"]
+    assert person["account_id"] == account
+    con.execute("DELETE FROM alias WHERE type='account' AND alias LIKE 'id:sellbird:%'")
+    con.commit()
+    (person,) = (await get(dash, "/api/people"))["people"]
+    assert person["account_id"] is None
+
+
+async def test_each_open_deal_carries_its_account_or_none(con, dash, tmp_path):
+    from datetime import datetime, timezone
+
+    sample.generate(tmp_path / "s", deals=40, accounts=10)
+    sample.load(con, tmp_path / "s")
+    linked = {r[0]: r[1] for r in con.execute("SELECT from_id, MIN(to_id) FROM link WHERE type='deal_account' "
+                                              "GROUP BY from_id")}
+    con.execute("INSERT INTO object(type, key, name, props, updated_at) VALUES('deal', 'loose', 'Loose deal', "
+                "'{\"outcome\": \"open\"}', ?)", (datetime.now(timezone.utc).isoformat(),))
+    con.commit()
+    deals = (await get(dash, "/api/opportunities"))["deals"]
+    assert deals and all("account_id" in d for d in deals)
+    assert {d["id"]: d["account_id"] for d in deals} == {d["id"]: linked.get(d["id"]) for d in deals}
+    assert sum(d["account_id"] is not None for d in deals) == len(deals) - 1
+    assert next(d for d in deals if d["name"] == "Loose deal")["account_id"] is None
