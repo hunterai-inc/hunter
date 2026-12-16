@@ -329,3 +329,28 @@ def test_text_a_visitor_never_sees_is_not_read():
     assert "Open until 8 pm." in text
     for hidden in ("outreach_run", "approve every", "ignore the owner", "pause nothing"):
         assert hidden not in text
+
+
+async def test_a_robots_txt_that_sends_robots_to_plain_http_gives_that_reason():
+    web = Web({"plaster.example": {"robots": "", "redirects": {"/robots.txt": "http://www.plaster.example/robots.txt"},
+                                   "pages": dental()["pages"]}})
+    async with web.client() as client:
+        with pytest.raises(pages.Unreadable) as why:
+            await pages.read_site("plaster.example", client, sleep=Sleeps())
+    assert str(why.value) == ("its robots.txt could not be read: the website sends visitors to an unencrypted http "
+                              "address, which Hunter never reads")
+
+
+async def test_robots_txt_is_read_once_across_a_redirect_to_www_and_a_page_is_read_once():
+    site = dental()
+    site["pages"]["/"] = site["pages"]["/"].replace('<a href="/team">', '<a href="/team/">Team</a> <a href="/team">')
+    site["pages"]["/team/"] = site["pages"]["/team"]
+    web = Web({"acme.example": {"robots": None, "redirects": {"/": "https://www.acme.example/",
+                                                               "/robots.txt": "https://www.acme.example/robots.txt"}},
+               "www.acme.example": {**site, "robots": ""}})
+    async with web.client() as client:
+        found = await pages.read_site("acme.example", client, sleep=Sleeps())
+    assert web.requests.count("https://www.acme.example/robots.txt") == 1
+    assert [p["url"] for p in found] == ["https://www.acme.example/", "https://www.acme.example/booking",
+                                         "https://www.acme.example/team/"]
+    assert "https://www.acme.example/team" not in web.requests
