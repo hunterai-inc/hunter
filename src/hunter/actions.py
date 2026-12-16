@@ -89,7 +89,9 @@ def _save_needs_describe(con, target_id, inputs):
             out += f"This lowers the level you chose from {needs.LEVELS[old]} to {needs.LEVELS[level]}. "
     if level == "any":
         return "needs", out + (
-            "The level is any: they only change the order of leads that fit; they never hold cold email. Nothing is sent."
+            "The level is any: they only change the order of leads that fit, and no email waits for need evidence. A "
+            "company whose saved pages are over 30 days old has its site read again to answer them, and then its fit "
+            "is checked again in full: its email waits until those answers are recorded. Nothing is sent."
         )
     return "needs", out + (
         f"The level is {level}: cold email then goes only to companies with {needs.LEVELS[level]}: email to every "

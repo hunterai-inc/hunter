@@ -177,7 +177,8 @@ def test_old_previews_are_marked_expired_when_a_new_one_is_made(con, lead):
 
 def test_saving_need_signals_is_previewed_and_says_whether_email_waits(con):
     calm = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "offer": "AI receptionists"})
-    assert "only change the order of leads that fit" in calm["will_happen"] and "wait" not in calm["will_happen"]
+    assert "only change the order of leads that fit" in calm["will_happen"]
+    assert "no email waits for need evidence" in calm["will_happen"] and "until it qualifies" not in calm["will_happen"]
     assert "(sign of need, 3 points;" in calm["will_happen"] and "(sign of need, 1 point;" in calm["will_happen"]
     assert "(may already be met;" in calm["will_happen"] and calm["will_happen"].endswith("Nothing is sent.")
     strict = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "min_tier": "some"})
@@ -218,3 +219,12 @@ def test_the_need_preview_names_the_signals_each_company_is_read_against_again(c
     shown = actions.preview(con, "save_needs", 0, {"signals": changed})["will_happen"]
     assert ("Each company keeps its findings for the unchanged signals, and is read again for 1 new or changed "
             "signal: Does the site tell callers to leave a voicemail?") in shown
+
+
+def test_the_save_needs_preview_at_level_any_says_a_site_read_again_has_its_fit_checked_again(con):
+    said = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "min_tier": "any"})["will_happen"]
+    assert "never hold cold email" not in said
+    assert said.endswith(
+        "The level is any: they only change the order of leads that fit, and no email waits for need evidence. A "
+        "company whose saved pages are over 30 days old has its site read again to answer them, and then its fit is "
+        "checked again in full: its email waits until those answers are recorded. Nothing is sent.")

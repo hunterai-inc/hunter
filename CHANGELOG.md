@@ -54,10 +54,10 @@ still change behaviour.
   It reads the same records as the chat; approving emails, saving settings and need signals, and resuming sending go
   through the same previews and run only on Confirm in the pane, recorded as `dashboard (pane)` (approved emails are
   marked `dashboard (pane)`, never `you`). Whoever drives the pane can confirm; Claude is told never to, and
-  `outreach_dashboard` is marked consequential like `outreach_run`. Pause acts at once. It stops after two idle
-  hours, or when its token file is removed. It has been checked on macOS only; where Python has no fcntl
-  (Windows) it says it is not available on this computer yet, and every other outreach tool still loads. See
-  [Dashboard](docs/dashboard.md).
+  `outreach_dashboard` is marked consequential like `outreach_run`. Pause acts at once. It stops after two hours
+  with no signed-in request, or when its token file is removed. It has been checked on macOS only; where
+  Python has no fcntl (Windows) it says it is not available on this computer yet, and every other outreach
+  tool still loads. See [Dashboard](docs/dashboard.md).
 - Two outreach tools (twenty-one in all): `outreach_dashboard`, which starts the dashboard and returns the sign-in
   link, and `outreach_show_today`, which answers as text and, in hosts that show MCP Apps, as a card.
 - The sign-in guard, the sign-in script and the card bridge are adapted from Sellbird (AGPL-3.0-only), named file by

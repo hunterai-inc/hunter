@@ -1,7 +1,7 @@
 """Hunter's dashboard app: Starlette, served by uvicorn on 127.0.0.1 (run.serve).
 
 Every request passes auth.Guard first. The page routes read through dashboard.api, which calls the same functions the
-outreach tools call. The app exits by itself after two hours with no request.
+outreach tools call. The app exits by itself after two hours with no signed-in request.
 """
 
 from __future__ import annotations

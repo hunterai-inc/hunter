@@ -82,7 +82,7 @@ confirmed: the Sequences pages and the outreach status show every approval.
   with a proof made from that token, its own port and its id. Another program on the port, or one that passes the
   challenge on to a dashboard on another port, cannot make that proof and never sees the token.
 - Text from websites, replies, imports and Wikidata is shown as text, never run as part of the page.
-- It stops by itself after two hours with no request. Its address is in `<workspace>/outreach/dashboard.json` and
+- It stops by itself after two hours with no signed-in request. Its address is in `<workspace>/outreach/dashboard.json` and
   what it prints in `<workspace>/outreach/dashboard.log`.
 
 Like any program on your computer, it does not protect against other software already running as your user

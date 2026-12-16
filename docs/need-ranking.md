@@ -34,8 +34,9 @@ For example, for an AI receptionist offered to dental practices:
 - "book online" (met).
 
 You see the signals in a preview, each with what counts as evidence and why, and save them with a
-yes. The preview always says the level (see below). Saving them holds no email, unless you also
-choose a level.
+yes. The preview always says the level (see below). No email waits for need evidence unless you
+also choose a level; but a company whose site must be read again to answer them has its fit
+checked again in full, and its email waits for that (see "How a company is read").
 
 Saving the signals again keeps what each company was found to show for every signal whose
 question, observable and polarity are unchanged, so changing only the points or the level reads

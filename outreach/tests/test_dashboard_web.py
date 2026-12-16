@@ -110,3 +110,12 @@ def test_the_router_sets_the_sidebar_workspace_for_every_page():
         calls = text.count("setWorkspace(") - text.count("function setWorkspace(")
         expected = router.count("setWorkspace(") if path.name == "app.js" else 0
         assert calls == expected, f"{path.name} calls setWorkspace outside the router"
+
+
+def test_the_setup_note_and_the_guide_say_what_holds_email_and_when_the_dashboard_stops():
+    setup = (WEB / "setup.js").read_text()
+    assert "Saving them does not hold email unless" not in setup
+    assert ("Saving them holds no email for need evidence unless you raise the lowest tier to email, but a company "
+            "whose site must be read again has its fit checked again in full, and its email waits for that.") in setup
+    guide = (WEB.parents[3] / "docs" / "dashboard.md").read_text()
+    assert "two hours with no signed-in request" in guide and "two hours with no request" not in guide

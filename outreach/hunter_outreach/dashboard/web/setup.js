@@ -151,7 +151,7 @@ function needsEditor(d) {
     ran(await previewAndRun('save_needs', { signals: signals, min_tier: minTier.value, offer: offer.value }), 'Need signals saved.');
   }));
   return h('div', null,
-    h('p', { class: 'note', text: 'Each signal is one sign, on a company’s own website, that it has the problem your offer solves. Keep 3 to 8, at least one “need”; a “met” signal (they already have it) helps too. Saving them does not hold email unless you raise the lowest tier to email.' }),
+    h('p', { class: 'note', text: 'Each signal is one sign, on a company’s own website, that it has the problem your offer solves. Keep 3 to 8, at least one “need”; a “met” signal (they already have it) helps too. Saving them holds no email for need evidence unless you raise the lowest tier to email, but a company whose site must be read again has its fit checked again in full, and its email waits for that.' }),
     list,
     h('div', { class: 'toolbar' },
       h('button', { type: 'button', class: 'btn', text: 'Add a signal', onclick: () => addRow() }),
