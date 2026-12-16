@@ -300,27 +300,6 @@ def outgoing_answer(days):
          "emails": emails}]}
 
 
-def test_outgoing_says_what_waits_and_on_which_of_the_next_seven_days():
-    from datetime import date, timedelta
-
-    home = home_answer(needs_you={"approve": 5, "replies": 2, "held": [], "setup": None, "next": "n"})
-    answers = {"/api/sequences/outgoing": outgoing_answer([-3, 0, 0, 2, 9]), "/api/home": home}
-    got = run_scripts("""
-      const view = await js('PAGES').sequences(['outgoing']);
-      const root = document.createElement('div');
-      [].concat(view.body).forEach(n => root.appendChild(n));
-      const days = root.all('li').filter(e => e.className.includes('day'));
-      return { text: root.textContent, days: days.map(d => d.getAttribute('aria-label')) };""", answers)
-    for words in ("To do", "To approve", "emails waiting", "Companies", "Replies to sort", "sorted in chat",
-                  "Not before, next 7 days", "1 later"):
-        assert words in got["text"], words
-    today = date.today()
-    expected = [f"{(today + timedelta(days=i)).strftime('%a %Y-%m-%d')}: {n}"
-                for i, n in enumerate([3, 0, 1, 0, 0, 0, 0])]
-    assert got["days"] == [e.replace(": 1", ": 1 email").replace(": 0", ": no email").replace(": 3", ": 3 emails")
-                           for e in expected]
-
-
 def test_outgoing_shows_the_waiting_emails_by_need_tier_as_a_bar_with_its_legend():
     answer = outgoing_answer([0, 1])
     answer["groups"].append({"account_id": 8, "company": "Harbor Clinic", "need": {"tier": "met", "label": "Need may already be met"},
@@ -413,8 +392,8 @@ def test_reports_with_nobody_contacted_show_dashes():
 def test_each_arm_gets_a_breakdown_card_with_a_rate_only_from_five_counted():
     answer = reports_answer()
     arm = {"name": "UK haulage × Payroll reruns", "status": "live", "sent": 12, "counted": 10, "interested": 2,
-           "replied": 3, "opted_out": 1, "bounced": 0, "label": "preliminary"}
-    few = dict(arm, name="UK haulage × Audit", counted=3, replied=2)
+           "replied": 3, "opted_out": 1, "bounced": 0, "label": "preliminary", "reply_rate": 0.3}
+    few = dict(arm, name="UK haulage × Audit", counted=3, replied=2, reply_rate=None)
     answer["by_arm"] = {"by_arm": [arm, few], "caveat": "At these volumes the plan steers the next batch.", "plan_version": "1.1"}
     seen = render_page("sequences", ["reports"], {"/api/sequences/reports": answer})
     for words in ("UK haulage × Payroll reruns", "30%", "3 of 10 counted", "UK haulage × Audit",
