@@ -261,7 +261,8 @@ def hunter_review_fact(fact_id: int, verdict: str) -> dict:
 
     A rejected fact stays in the record and is never counted. Fact ids are listed by hunter_get. A need finding
     counts only while its quote is on its page: a confirmed sign of need never outweighs a later reading, and only a
-    confirmed "need may already be met" stands through one, which can only make email wait.
+    confirmed "need may already be met" stands through one, which can only make email wait. Rejecting a "need may
+    already be met" never by itself lets email go: that signal is not checked until the company is read for it again.
     """
     with closing(store.connect()) as con:
         fact_store.review(con, fact_id, verdict)

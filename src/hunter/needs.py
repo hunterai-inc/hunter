@@ -33,6 +33,8 @@ OFF_SITE = "page not on this company's own site"
 REJECTED = checks.QUOTE_REJECTED
 QUOTE_GONE = "its quote is no longer on a saved page of the company's own site"
 CHANGED = "the signal is new or changed since this company was last read"
+MET_REJECTED = ("a finding that the need may already be met was rejected, so email waits until this signal is "
+                "read again")
 SAME = ("question", "observable", "polarity")  # a signal with these unchanged keeps each company's finding
 ALLOWED = {"any": TIERS, "some": ("strong", "some"), "strong": ("strong",)}
 NOT_YET = "not checked against these signals yet"
@@ -166,11 +168,13 @@ def _finding(con, account_id: int, signal: dict, item: dict, saved: dict, site: 
     return {"state": value, "quote": stored["quote"] if stored else quote, "url": page["url"]}
 
 
-def _log(con, account_id: int, current: dict, results: dict, actor: str) -> None:
+def _log(con, account_id: int, current: dict, results: dict, actor: str, answered: list[str] | None = None) -> None:
+    """Log a reading against the need set. `answered` lists the signals this reading answered with a usable finding;
+    the others carry their earlier finding, or are not checked."""
     keys = ("state", "pages_read", "pages_cut", "reason")
     kept = {slug: {k: v for k, v in r.items() if k in keys} for slug, r in results.items()}
     log(con, "need_checked", actor, target=f"account:{account_id}", need_set=current["id"],
-        domain=checks._domain(con, account_id), results=kept)
+        domain=checks._domain(con, account_id), results=kept, answered=answered or [])
 
 
 def given(con, account_id: int, items: list[dict]) -> tuple[dict, dict[str, dict]]:
@@ -214,7 +218,7 @@ def record(con, account_id: int, items: list[dict], actor: str) -> dict[str, dic
     out = {s["slug"]: _finding(con, account_id, s, by_slug[s["slug"]], saved, site, own, cut, actor) for s in named}
     logged = {s["slug"]: out.get(s["slug"]) or before.get(s["slug"]) or {"state": "not_checked", "reason": NOT_ANSWERED}
               for s in current["signals"]}
-    _log(con, account_id, current, logged, actor)
+    _log(con, account_id, current, logged, actor, [slug for slug, r in out.items() if r["state"] != "not_checked"])
     con.commit()
     now_found = findings(con, account_id, current) or {}
     for s in current["signals"]:
@@ -250,12 +254,12 @@ def _reading(con, account_id: int, current: dict) -> dict | None:
 def missing(con, account_id: int, current: dict | None) -> bool:
     """True when there is a need set and this company has no reading against it on its current website, or a
     finding of its reading lost its quote (the page changed or its text expired), or a signal is new or changed
-    since it was read: then it must be read again."""
+    since it was read, or a "need may already be met" finding was rejected since: then it must be read again."""
     if not current:
         return False
     if _reading(con, account_id, current) is None:
         return True
-    return any(f.get("reason") in (QUOTE_GONE, CHANGED) for f in (findings(con, account_id, current) or {}).values())
+    return any(f.get("reason") in (QUOTE_GONE, CHANGED, MET_REJECTED) for f in (findings(con, account_id, current) or {}).values())
 
 
 def _facts(con, account_id: int, slug: str, value: str, site: str) -> tuple[list[dict], bool]:
@@ -278,6 +282,26 @@ def _facts(con, account_id: int, slug: str, value: str, site: str) -> tuple[list
     return usable, gone
 
 
+def _rejected_unread(con, account_id: int, slug: str) -> bool:
+    """Whether a "need may already be met" finding for this signal was rejected after the company was last read for
+    it. Rejecting such a finding never by itself lets email go: the signal must be read again first. A carried
+    reading, one that did not name the signal, or one whose answer for it was refused is not a new reading of it."""
+    rejected = [r["id"] for r in con.execute(
+        "SELECT id FROM fact WHERE object_id=? AND predicate=? AND status='rejected' AND (value='met' OR value LIKE 'met (%')",
+        (account_id, f"need:{slug}"))]
+    if not rejected:
+        return False
+    when = con.execute(
+        "SELECT MAX(id) n FROM event WHERE type='fact_reviewed' AND json_extract(payload, '$.verdict')='rejected'"
+        f" AND json_extract(payload, '$.fact_id') IN ({','.join('?' * len(rejected))})", rejected).fetchone()["n"]
+    if when is None:
+        return False
+    return con.execute(
+        "SELECT 1 FROM event e WHERE e.type='need_checked' AND e.id>? AND json_extract(e.payload, '$.target')=?"
+        " AND EXISTS (SELECT 1 FROM json_each(e.payload, '$.answered') j WHERE j.value=?) LIMIT 1",
+        (when, f"account:{account_id}", slug)).fetchone() is None
+
+
 def _not_seen(got: dict) -> str:
     """'not seen on N pages', counting only pages shown in full, and saying how many were shown only in part."""
     cut = len(got.get("pages_cut") or [])
@@ -295,7 +319,9 @@ def findings(con, account_id: int, current: dict | None) -> dict[str, dict] | No
     A finding counts only while its quote is still on its page of the company's own site as saved now; otherwise
     the signal is not checked, with the reason. When the latest reading saw a signal, a person's confirmed quote is
     shown first. A person's confirmed "need may already be met" also stands when a later reading misses it, so it
-    keeps the company held; a confirmed sign of need never overrides a later reading. Either way it is kept by the
+    keeps the company held; a confirmed sign of need never overrides a later reading. When a "need may already be
+    met" finding is rejected, that signal is not checked (MET_REJECTED) until the company is read for it again, so
+    rejecting never by itself lets email go. Either way it is kept by the
     signal's slug, so it also carries into a later need set that reuses the slug.
     """
     if not current:
@@ -318,6 +344,8 @@ def findings(con, account_id: int, current: dict | None) -> dict[str, dict] | No
                        else {"state": "not_checked", "reason": QUOTE_GONE if gone else REJECTED})
             elif confirmed:  # it only ever holds email
                 got = {"state": "met", "quote": confirmed["quote"], "url": confirmed["url"], "fact_id": confirmed["id"]}
+        if kind == "met" and got["state"] != "met" and _rejected_unread(con, account_id, slug):
+            got = {"state": "not_checked", "reason": MET_REJECTED}
         if got["state"] == "not_found":
             got["shown"] = _not_seen(got)
         out[slug] = got
@@ -364,6 +392,8 @@ def score(current: dict | None, got: dict | None) -> dict:
     coverage = sum(state(s) != "not_checked" for s in signals) / len(signals) if signals else 0.0
     need_checked = any(s["polarity"] == "need" and state(s) != "not_checked" for s in signals)
     name = tier(evidenced, met, coverage, need_checked)
+    if name != "met" and any((got.get(s["slug"]) or {}).get("reason") == MET_REJECTED for s in signals):
+        name = "unchecked"  # a rejected "need may already be met" holds until that signal is read again
     return {"tier": name, "label": LABELS[name], "evidenced_count": len(evidenced),
             "need_points": sum(s["points"] for s in evidenced), "coverage": round(coverage, 2), "met": met}
 

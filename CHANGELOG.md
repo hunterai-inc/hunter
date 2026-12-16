@@ -21,7 +21,9 @@ still change behaviour.
   counted per emailed company, not per person: a company is yes as soon as anyone there replied
   interested, and no only once everyone emailed there has a decided answer. A finding counts only
   while its quote is still on its page as saved now; a confirmed "need may already be met" stands
-  over a later reading that misses it, a confirmed sign of need does not. A reading records only
+  over a later reading that misses it, a confirmed sign of need does not. Rejecting a "need may
+  already be met" never by itself lets email go: that signal is not checked, and the company is Not
+  checked enough, until it is read for that signal again. A reading records only
   the signals it names. A rejected quote stays rejected for that company on every page. Saving the
   signals again keeps the level when none is given and keeps each company's findings for unchanged
   signals. A refill that must read a site again checks the fit again, and its email waits. "Not

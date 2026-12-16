@@ -69,7 +69,10 @@ changes, or its text is cleared after 90 days, the signal goes back to not check
 no longer on a saved page of the company's own site") and the company comes back to be read again.
 
 If you reject a quote, that signal goes back to not checked, and those words stay rejected for that
-company on every page. A different quote, even on the same page, can still be recorded. If you
+company on every page. A different quote, even on the same page, can still be recorded. Rejecting a
+"need may already be met" quote never by itself lets email go: the company is Not checked enough,
+and comes back to be read, until Claude reads it again for that signal and Hunter keeps the answer.
+At `some` or `strong` its email waits until then. If you
 confirm a quote, it is shown first whenever a reading sees the signal. A confirmed "need may already
 be met" also stands when a later reading misses it, so it keeps the company held at `some` or
 `strong`; a confirmed sign of need never outweighs a later reading. Either way a confirmed quote

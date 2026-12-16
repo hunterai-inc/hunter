@@ -508,3 +508,51 @@ def test_not_seen_counts_only_companies_checked_against_the_signal(con):
     assert voice["seen"] == {"decided": 8, "interested": 7, "rate": 0.875}
     assert voice["not seen"] == {"decided": 0, "interested": 0, "rate": None} and voice["not checked"] == 8
     assert voice["label"] == "insufficient data"
+
+
+def held_at_some(con, ready):
+    """A company read with two signs of need and a "need may already be met", at the level some."""
+    needs.save_set(con, NEEDS, "x", "test", min_tier="some")
+    con.commit()
+    needs.record(con, ready, [need("voicemail_language"), need("call_to_book"), need("answering_service", "met")],
+                 "test")
+    assert needs.hold_reason(con, ready) == "Need evidence below the level you chose (Need may already be met)"
+    return needs.findings(con, ready, needs.active_set(con))["answering_service"]["fact_id"]
+
+
+@pytest.mark.parametrize("confirmed_first", [True, False])
+def test_rejecting_a_met_finding_that_held_email_never_by_itself_releases_it(con, ready, confirmed_first):
+    met = held_at_some(con, ready)
+    if confirmed_first:  # the verifier's probe: confirmed, then read again without it, then rejected
+        facts.review(con, met, "confirmed")
+        needs.record(con, ready, [need("answering_service", "not_found")], "test")
+        needs.record_unread(con, ready, "couldn't read the website: 404")
+        needs.record(con, ready, [need("voicemail_language"), need("call_to_book"),
+                                  need("answering_service", "not_found")], "test")
+        assert needs.hold_reason(con, ready)
+    facts.review(con, met, "rejected")
+    current = needs.active_set(con)
+    assert needs.findings(con, ready, current)["answering_service"] == {"state": "not_checked",
+                                                                         "reason": needs.MET_REJECTED}
+    assert needs.for_account(con, ready, current)["tier"] == "unchecked"
+    assert needs.hold_reason(con, ready) == "Need evidence below the level you chose (Not checked enough)"
+    assert needs.missing(con, ready, current)  # handed out again, to be read for that signal
+
+
+def test_after_a_met_finding_is_rejected_only_a_new_reading_of_that_signal_releases_email(con, ready):
+    met = held_at_some(con, ready)
+    facts.review(con, met, "rejected")
+    needs.record(con, ready, [need("voicemail_language"), need("call_to_book")], "test")  # not that signal
+    assert needs.hold_reason(con, ready)
+    refused = needs.record(con, ready, [need("answering_service", "met")], "test")  # the rejected quote again
+    assert refused["answering_service"]["reason"] == needs.REJECTED and needs.hold_reason(con, ready)
+    needs.save_set(con, NEEDS, "x", "test", min_tier="some")  # a carried reading is not a new one
+    con.commit()
+    assert needs.hold_reason(con, ready)
+    needs.record(con, ready, [need("answering_service", "not_found")], "test")
+    current = needs.active_set(con)
+    assert needs.for_account(con, ready, current)["tier"] == "strong" and not needs.missing(con, ready, current)
+    assert needs.hold_reason(con, ready) == ""
+    with_level_any = needs.save_set(con, NEEDS, "x", "test")  # at the level any nothing waits for need evidence
+    con.commit()
+    assert with_level_any and needs.hold_reason(con, ready) == ""
