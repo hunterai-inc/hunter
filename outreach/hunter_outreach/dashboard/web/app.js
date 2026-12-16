@@ -64,25 +64,33 @@ function setNeedsYou(count) {
 }
 
 function markNav(page) {
-  document.querySelectorAll('.nav-item').forEach(a => {
-    const on = a.getAttribute('data-page') === page;
+  Object.keys(PAGE_META).forEach(key => {
+    const a = document.getElementById('nav-' + key);
+    if (!a) return;
+    const on = key === page;
     a.classList.toggle('active', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
 }
 
+function showRail(rail) {
+  const label = rail ? 'Expand sidebar' : 'Collapse sidebar';
+  const collapse = document.getElementById('collapse');
+  document.getElementById('shell').classList.toggle('rail', rail);
+  collapse.setAttribute('aria-label', label);
+  collapse.setAttribute('title', label);
+  document.getElementById('collapse-icon').setAttribute('href', rail ? '#i-panel-left-open' : '#i-panel-left');
+}
+
 function applyRail() {
   const narrow = !!(window.matchMedia && window.matchMedia(NARROW).matches);
-  const rail = narrow || recall(SIDEBAR_KEY) === 'rail';
-  document.getElementById('shell').classList.toggle('rail', rail);
-  document.getElementById('collapse').setAttribute('aria-label', rail ? 'Expand sidebar' : 'Collapse sidebar');
-  document.getElementById('collapse-icon').setAttribute('href', rail ? '#i-panel-left-open' : '#i-panel-left');
+  showRail(narrow || recall(SIDEBAR_KEY) === 'rail');
 }
 
 function toggleSidebar() {
   const rail = document.getElementById('shell').classList.contains('rail');
   remember(SIDEBAR_KEY, rail ? 'full' : 'rail');
-  if (recall(SIDEBAR_KEY) === null) document.getElementById('shell').classList.toggle('rail', !rail);   // not kept here
+  if (recall(SIDEBAR_KEY) === null) showRail(!rail);   // not kept here
   else applyRail();
 }
 
@@ -114,6 +122,12 @@ function onDisplayChanged() { if (shown) renderHeader(shown.where, shown.view); 
 
 // ── The router ──
 
+// Screen readers hear the new page's title and nothing else: a small hidden status line, not the page body.
+function announce(title) {
+  const line = document.getElementById('route-status');
+  if (line.textContent !== title) line.textContent = title;
+}
+
 function parseHash() {
   let raw = 'home';
   try { raw = decodeURIComponent(currentHash().slice(1)) || 'home'; } catch (e) { raw = 'home'; }
@@ -131,7 +145,7 @@ function signedOutView() {
 // Its own look: a card over the dotted canvas, Hunter's mark with an amber dot (here but not connected), one way on.
 function unreachableView() {
   return h('div', { class: 'empty page-empty unreachable' },
-    h('div', { class: 'unreachable-card', role: 'alert' },
+    h('div', { class: 'unreachable-card' },
       h('span', { class: 'unreachable-mark' }, brandMark(20), h('span', { class: 'unreachable-dot', 'aria-hidden': 'true' })),
       h('h2', { class: 'unreachable-title', text: UNREACHABLE_TITLE }),
       h('p', { class: 'unreachable-body', text: UNREACHABLE_WORDS }),
@@ -181,6 +195,7 @@ async function route() {
   renderHeader(where, view);
   root.className = 'page-body surface-' + (view.surface || 'sunken');
   clear(root).appendChild(view.body || h('div'));
+  announce((view.title) || PAGE_META[where.page].title);
 }
 
 // ── ⌘K ──
@@ -194,20 +209,31 @@ function paletteRows(q, companies) {
   return pages.concat(found);
 }
 
+let palette = null;   // the open ⌘K dialog, so a second ⌘K does not stack another
+
 function openPalette() {
+  if (palette && palette.dialog.parentNode) { palette.input.focus(); return; }
   closePopover();
-  const input = h('input', { type: 'text', class: 'palette-input', placeholder: 'Search pages and companies', 'aria-label': 'Search pages and companies', autocomplete: 'off', maxlength: 100 });
-  const list = h('div', { class: 'palette-list', role: 'listbox', 'aria-label': 'Results' });
-  let rows = [], active = 0, asked = 0, timer = null, companies = [], opened = null;
+  const input = h('input', { type: 'text', class: 'palette-input', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'palette-list', 'aria-autocomplete': 'list',
+    placeholder: 'Search pages and companies', 'aria-label': 'Search pages and companies', autocomplete: 'off', maxlength: 100 });
+  const list = h('div', { class: 'palette-list', id: 'palette-list', role: 'listbox', 'aria-label': 'Results' });
+  let rows = [], active = 0, asked = 0, timer = null, companies = [], loading = false, opened = null;
   const pick = r => { opened.close(); go(r.href); };
   const draw = () => {
     clear(list);
-    rows = paletteRows(String(input.value || '').trim(), companies);
-    if (!rows.length) { list.appendChild(h('p', { class: 'palette-none', text: 'No company matches “' + String(input.value || '').trim() + '”.' })); return; }
+    const q = String(input.value || '').trim();
+    rows = paletteRows(q, companies);
+    active = Math.max(0, Math.min(active, rows.length - 1));
+    if (!rows.length) {
+      input.removeAttribute('aria-activedescendant');
+      list.appendChild(h('p', { class: 'palette-none', text: loading ? 'Searching…' : 'No match for “' + q + '”.' }));
+      return;
+    }
+    input.setAttribute('aria-activedescendant', 'palette-opt-' + active);
     let group = '';
     rows.forEach((r, i) => {
       if (r.group !== group) { group = r.group; list.appendChild(h('p', { class: 'palette-group', text: group })); }
-      list.appendChild(h('button', { type: 'button', role: 'option', class: cls('palette-row', i === active && 'active'), 'aria-selected': i === active ? 'true' : 'false', onclick: () => pick(r) },
+      list.appendChild(h('button', { type: 'button', id: 'palette-opt-' + i, role: 'option', tabindex: '-1', class: cls('palette-row', i === active && 'active'), 'aria-selected': i === active ? 'true' : 'false', onclick: () => pick(r) },
         r.icon ? h('span', { class: 'nav-tile', 'data-page': r.page }, icon(r.icon, 16)) : avatar(r.label),
         h('span', { class: 'palette-label', text: r.label }), r.sub ? h('span', { class: 'palette-sub', text: r.sub }) : null,
         h('span', { class: 'grow' }), r.group === 'Companies' ? needChip(r.need) : null));
@@ -216,18 +242,26 @@ function openPalette() {
   const search = () => {
     const q = String(input.value || '').trim().slice(0, 100);
     const mine = ++asked;
-    if (!q) { companies = []; draw(); return; }
+    if (!q) { companies = []; loading = false; draw(); return; }
     readPage('accounts', { q: q, limit: 8 })
-      .then(d => { if (mine === asked) { companies = d.leads || []; active = 0; draw(); } })
-      .catch(() => { if (mine === asked) { companies = []; draw(); } });
+      .then(d => { if (mine === asked) { companies = d.leads || []; loading = false; active = 0; draw(); } })
+      .catch(() => { if (mine === asked) { companies = []; loading = false; draw(); } });
   };
-  input.addEventListener('input', () => { active = 0; draw(); clearTimeout(timer); timer = setTimeout(search, 200); });
+  input.addEventListener('input', () => {
+    active = 0;
+    companies = [];   // the old query's companies are stale the moment the text changes
+    loading = String(input.value || '').trim() !== '';
+    draw();
+    clearTimeout(timer);
+    timer = setTimeout(search, 200);
+  });
   input.addEventListener('keydown', event => {
     if (event.key === 'ArrowDown') { event.preventDefault(); active = Math.min(active + 1, rows.length - 1); draw(); }
     else if (event.key === 'ArrowUp') { event.preventDefault(); active = Math.max(active - 1, 0); draw(); }
     else if (event.key === 'Enter' && rows[active]) { event.preventDefault(); pick(rows[active]); }
   });
   opened = openDialog({ bare: true, cls: 'palette', label: 'Search pages and companies', body: [h('div', { class: 'palette-field' }, icon('search', 16), input), list] });
+  palette = { dialog: opened.dialog, input: input };
   draw();
   input.focus();
 }

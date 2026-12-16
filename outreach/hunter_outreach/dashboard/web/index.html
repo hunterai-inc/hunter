@@ -24,17 +24,17 @@
       <span class="grow">Search</span><span class="kbd" id="kbd-mod">⌘</span><span class="kbd">K</span>
     </button>
     <nav class="nav" aria-label="Pages">
-      <a class="nav-item" href="#home" data-page="home" title="Home"><span class="nav-tile"><svg class="i i-18" width="18" height="18" aria-hidden="true" focusable="false"><use href="#i-house"/></svg></span><span class="nav-label">Home</span></a>
-      <a class="nav-item" href="#outbound" data-page="outbound" title="Outbound"><span class="nav-tile"><svg class="i i-18" width="18" height="18" aria-hidden="true" focusable="false"><use href="#i-radar"/></svg></span><span class="nav-label">Outbound</span></a>
-      <a class="nav-item" href="#sequences/outgoing" data-page="sequences" title="Sequences"><span class="nav-tile"><svg class="i i-18" width="18" height="18" aria-hidden="true" focusable="false"><use href="#i-send"/></svg></span><span class="nav-label">Sequences</span></a>
+      <a class="nav-item" id="nav-home" href="#home" data-page="home" title="Home"><span class="nav-tile"><svg class="i i-18" width="18" height="18" aria-hidden="true" focusable="false"><use href="#i-house"/></svg></span><span class="nav-label">Home</span></a>
+      <a class="nav-item" id="nav-outbound" href="#outbound" data-page="outbound" title="Outbound"><span class="nav-tile"><svg class="i i-18" width="18" height="18" aria-hidden="true" focusable="false"><use href="#i-radar"/></svg></span><span class="nav-label">Outbound</span></a>
+      <a class="nav-item" id="nav-sequences" href="#sequences/outgoing" data-page="sequences" title="Sequences"><span class="nav-tile"><svg class="i i-18" width="18" height="18" aria-hidden="true" focusable="false"><use href="#i-send"/></svg></span><span class="nav-label">Sequences</span></a>
       <hr class="nav-divider">
-      <a class="nav-item" href="#accounts" data-page="accounts" title="Accounts"><span class="nav-tile"><svg class="i i-18" width="18" height="18" aria-hidden="true" focusable="false"><use href="#i-briefcase-business"/></svg></span><span class="nav-label">Accounts</span></a>
-      <a class="nav-item" href="#people" data-page="people" title="People"><span class="nav-tile"><svg class="i i-18" width="18" height="18" aria-hidden="true" focusable="false"><use href="#i-users"/></svg></span><span class="nav-label">People</span></a>
-      <a class="nav-item" href="#opportunities" data-page="opportunities" title="Opportunities"><span class="nav-tile"><svg class="i i-18" width="18" height="18" aria-hidden="true" focusable="false"><use href="#i-circle-dollar-sign"/></svg></span><span class="nav-label">Opportunities</span></a>
+      <a class="nav-item" id="nav-accounts" href="#accounts" data-page="accounts" title="Accounts"><span class="nav-tile"><svg class="i i-18" width="18" height="18" aria-hidden="true" focusable="false"><use href="#i-briefcase-business"/></svg></span><span class="nav-label">Accounts</span></a>
+      <a class="nav-item" id="nav-people" href="#people" data-page="people" title="People"><span class="nav-tile"><svg class="i i-18" width="18" height="18" aria-hidden="true" focusable="false"><use href="#i-users"/></svg></span><span class="nav-label">People</span></a>
+      <a class="nav-item" id="nav-opportunities" href="#opportunities" data-page="opportunities" title="Opportunities"><span class="nav-tile"><svg class="i i-18" width="18" height="18" aria-hidden="true" focusable="false"><use href="#i-circle-dollar-sign"/></svg></span><span class="nav-label">Opportunities</span></a>
     </nav>
     <div class="side-spacer"></div>
     <nav class="nav bottom" aria-label="Setup">
-      <a class="nav-item" href="#setup" data-page="setup" title="Setup"><span class="nav-tile"><svg class="i i-18" width="18" height="18" aria-hidden="true" focusable="false"><use href="#i-sliders-horizontal"/></svg></span><span class="nav-label">Setup</span></a>
+      <a class="nav-item" id="nav-setup" href="#setup" data-page="setup" title="Setup"><span class="nav-tile"><svg class="i i-18" width="18" height="18" aria-hidden="true" focusable="false"><use href="#i-sliders-horizontal"/></svg></span><span class="nav-label">Setup</span></a>
     </nav>
     <div class="side-foot">
       <span class="ws-avatar" id="ws-avatar" aria-hidden="true">H</span>
@@ -50,7 +50,8 @@
       <div class="page-actions" id="page-actions"></div>
     </header>
     <div class="page-bar" id="page-bar"></div>
-    <div class="page-body surface-app" id="page" aria-live="polite"></div>
+    <div class="page-body surface-app" id="page"></div>
+    <div class="visually-hidden" id="route-status" role="status" aria-live="polite"></div>
   </main>
 </div>
 <div class="toasts" id="toasts" role="region" aria-label="Messages"></div>

@@ -16,7 +16,7 @@ SPEC_DARK = {
     "--bg-chip": "#3A3835", "--bg-kbd": "#232120", "--bg-track": "#46423E", "--bg-toggle-off": "#5C5852",
     "--bg-scrim": "rgb(12 11 10 / 0.6)", "--line": "#3A3836", "--line-soft": "#343230", "--line-strong": "#575350",
     "--line-input": "#4F4D49", "--line-divider": "#3A3836", "--text-1": "#F5F3F0", "--text-2": "#B5B1AD",
-    "--text-3": "#9D9996", "--text-4": "#8E8A85", "--icon": "#6F6B67", "--icon-hover": "#B5B1AD",
+    "--text-3": "#9D9996", "--text-4": "#8E8A85", "--icon": "#85817C", "--icon-hover": "#B5B1AD",
     "--accent": "#4882CE", "--accent-text": "#6E9BD8", "--accent-tint": "#2D3038", "--accent-tint-line": "#354051",
     "--accent-strong": "#3D74BF", "--dot-green": "#3FCF6B", "--dot-amber": "#FBBD0A", "--dot-red": "#F04A50",
     "--dot-blue": "#4BA3FF", "--dot-violet": "#C27DFF", "--dot-grey": "#8E8981",
@@ -62,6 +62,29 @@ def test_text_stays_readable_in_both_themes():
         assert contrast(theme["--text-3"], theme["--bg-raised"]) >= 4.5
         assert contrast(theme["--text-2"], theme["--bg-sunken"]) >= 4.5
         assert contrast(theme["--text-1"], theme["--bg-app"]) >= 7
+        assert contrast(theme["--amber-text"], theme["--bg-app"]) >= 4.5   # "Demo — invented data"
+        assert contrast(theme["--icon"], theme["--bg-bar"]) >= 3   # non-text icons
+
+
+def test_placeholders_clear_4_5_to_1_in_the_light_theme_and_3_to_1_in_the_dark_one():
+    # Chosen: light --text-4 carries meaning (the Search label and its kbd hint), so it gets the full 4.5; the dark
+    # value is the visual spec's and stays at the 3:1 that placeholders need.
+    dark, light = themes()
+    for bg in ("--bg-bar", "--bg-raised"):
+        assert contrast(light["--text-4"], light[bg]) >= 4.5, bg
+        assert contrast(dark["--text-4"], dark[bg]) >= 3, bg
+
+
+def test_the_panel_edge_is_one_hairline_not_a_border_plus_a_ring():
+    for theme in themes():
+        assert "0 0 0 1px" not in theme["--shadow-panel"]
+    css = (WEB / "app.css").read_text()
+    assert re.search(r"\.panel \{[^}]*border: 1px solid", css)
+
+
+def test_the_brand_row_is_not_lifted_above_the_page_header():
+    brand = re.search(r"^\.brand \{([^}]*)\}", (WEB / "app.css").read_text(), re.M).group(1)
+    assert "margin-top" not in brand
 
 
 def test_the_sprite_holds_the_icons_the_dashboard_names_and_its_licence_ships():
@@ -82,7 +105,7 @@ def test_the_sprite_holds_the_icons_the_dashboard_names_and_its_licence_ships():
 
 def test_the_sidebar_has_the_seven_pages_and_nothing_hunter_does_not_have():
     html = (WEB / "index.html").read_text()
-    items = re.findall(r'<a class="nav-item" href="(#[^"]+)" data-page="([a-z]+)"', html)
+    items = re.findall(r'<a class="nav-item" id="nav-[a-z]+" href="(#[^"]+)" data-page="([a-z]+)"', html)
     assert [page for _, page in items] == ["home", "outbound", "sequences", "accounts", "people", "opportunities", "setup"]
     for word in ("Chat", "Automations", "Meetings", "Templates", "Add widget"):
         assert word not in html, word
@@ -93,8 +116,9 @@ def test_the_sidebar_has_the_seven_pages_and_nothing_hunter_does_not_have():
 
 def test_no_file_names_the_product_the_look_was_measured_from():
     files = list(WEB.glob("*.js")) + list(WEB.glob("*.css")) + [WEB / "index.html"]
+    word = "".join(chr(c) for c in (114, 111, 120))   # built from character codes: this file never spells it either
     for path in files:
-        assert not re.search(r"\brox\b", path.read_text(), re.I), path.name
+        assert not re.search(r"\b" + word + r"\b", path.read_text(), re.I), path.name
 
 
 @needs_node
@@ -202,3 +226,98 @@ def test_the_view_that_cannot_reach_hunter_has_its_own_look_and_one_way_on():
     assert "unreachable" in got["cls"].split()
     assert got["buttons"] == ["Try again", "Ask Claude to open it in the browser pane"]
     assert "This view cannot reach Hunter here" in got["text"]
+
+
+def test_route_changes_are_announced_by_one_small_status_line_not_by_the_whole_page():
+    html = (WEB / "index.html").read_text()
+    assert 'id="page"' in html and "aria-live" not in re.search(r'<div[^>]*id="page"[^>]*>', html).group(0)
+    status = re.search(r'<[a-z]+[^>]*id="route-status"[^>]*>', html).group(0)
+    assert 'role="status"' in status and "visually-hidden" in status and 'aria-live="polite"' in status
+    assert re.search(r"\.visually-hidden \{[^}]*clip", (WEB / "app.css").read_text())
+    assert "role: 'alert'" not in (WEB / "app.js").read_text()
+
+
+@needs_node
+def test_the_status_line_says_the_new_page_title_only():
+    seen = render_shell({"/api/home": home_answer()},
+                        after="document.body.appendChild(document.createTextNode('STATUS=' + document.getElementById('route-status').textContent + ';'));")
+    assert "STATUS=Home;" in seen["toasts"]
+
+
+@needs_node
+def test_the_collapse_button_keeps_its_title_label_and_icon_in_step_where_the_choice_is_kept_and_where_not():
+    after = ("const b = document.getElementById('collapse'); const say = k => document.body.appendChild(document.createTextNode(k + '=' + [b.getAttribute('title'), b.getAttribute('aria-label'), document.getElementById('collapse-icon').getAttribute('href')].join('|') + ';'));"
+             "say('A'); b.click(); say('B'); b.click(); say('C');")
+    for before in ("", "storage.throws = true;"):
+        got = render_shell({"/api/home": home_answer()}, before=before, after=after)["toasts"]
+        assert "A=Collapse sidebar|Collapse sidebar|#i-panel-left;" in got, before
+        assert "B=Expand sidebar|Expand sidebar|#i-panel-left-open;" in got, before
+        assert "C=Collapse sidebar|Collapse sidebar|#i-panel-left;" in got, before
+
+
+@needs_node
+def test_command_k_again_while_the_palette_is_open_does_not_open_a_second_one():
+    got = render_shell({"/api/home": home_answer()}, after="""docSays('keydown', { key: 'k', metaKey: true });
+      docSays('keydown', { key: 'k', ctrlKey: true });
+      const n = document.body.childNodes.filter(c => c.tagName === 'DIALOG').length;
+      document.body.appendChild(document.createTextNode('DIALOGS=' + n + ';'));""")
+    assert "DIALOGS=1;" in got["toasts"]
+
+
+@needs_node
+def test_the_palette_names_its_active_row_says_no_match_correctly_and_drops_stale_companies():
+    accounts = {"workspace": WS, "leads": [{"account_id": 7, "name": "Lakeview Dental", "domain": "lakeview.example",
+                                            "need": {"tier": "strong"}}],
+                "counts": {}, "tier_counts": {}, "total": 1, "offset": 0, "limit": 8, "need_set": True,
+                "need_signals": 3, "need_met_signals": 0, "fits": [], "tiers": []}
+    got = render_shell({"/api/home": home_answer(), "/api/accounts": accounts}, after="""docSays('keydown', { key: 'k', metaKey: true });
+      const input = document.body.find(e => e.tagName === 'INPUT' && e.className === 'palette-input');
+      const out = [];
+      const act = () => { const a = input.getAttribute('aria-activedescendant'); const row = a && document.body.find(e => e.getAttribute && e.getAttribute('id') === a);
+        return [a, row && row.getAttribute('aria-selected')]; };
+      out.push(act());
+      input.dispatch('keydown', { key: 'ArrowDown' });
+      out.push(act());
+      input.value = 'Lake'; input.dispatch('input'); await settle(260);
+      out.push(document.body.textContent.includes('Lakeview Dental'));
+      input.value = 'Lakex'; input.dispatch('input');
+      out.push(document.body.textContent.includes('Lakeview Dental'));
+      input.value = 'zzzz'; input.dispatch('input'); await settle(5);
+      out.push(document.body.textContent);
+      document.body.appendChild(document.createTextNode('PAL=' + JSON.stringify(out) + 'END'));""")
+    pal = json_of(got["toasts"], "PAL=")
+    assert pal[0][0] and pal[0][1] == "true" and pal[1][0] != pal[0][0] and pal[1][1] == "true"
+    assert pal[2] is True and pal[3] is False   # the old company is gone the moment the query changes
+    assert "No page or company matches “zzzz”" not in pal[4] and "No match for “zzzz”" not in pal[4]   # still looking
+    assert "Searching" in pal[4]
+
+
+def json_of(text, key):
+    import json
+
+    return json.loads(text.split(key, 1)[1].split("]END", 1)[0] + "]")
+
+
+@needs_node
+def test_the_palette_says_no_match_only_after_the_search_came_back_empty():
+    empty = {"workspace": WS, "leads": [], "counts": {}, "tier_counts": {}, "total": 0, "offset": 0, "limit": 8,
+             "need_set": True, "need_signals": 0, "need_met_signals": 0, "fits": [], "tiers": []}
+    got = render_shell({"/api/home": home_answer(), "/api/accounts": empty}, after="""docSays('keydown', { key: 'k', metaKey: true });
+      const input = document.body.find(e => e.tagName === 'INPUT' && e.className === 'palette-input');
+      input.value = 'zzzz'; input.dispatch('input'); await settle(260);""")
+    assert "No match for “zzzz”" in got["toasts"] and "No company matches" not in got["toasts"]
+
+
+def test_the_shell_looks_its_nav_items_up_by_id():
+    app = (WEB / "app.js").read_text()
+    assert "querySelectorAll" not in app and "querySelector(" not in app
+    html = (WEB / "index.html").read_text()
+    for page in ("home", "outbound", "sequences", "accounts", "people", "opportunities", "setup"):
+        assert f'id="nav-{page}"' in html, page
+
+
+@needs_node
+def test_the_active_page_is_marked_on_its_nav_item_alone():
+    got = render_shell({"/api/home": home_answer()}, after="""const say = id => document.getElementById(id).getAttribute('aria-current');
+      document.body.appendChild(document.createTextNode('NAV=' + [say('nav-home'), say('nav-outbound'), say('nav-setup')].join('|') + ';'));""")
+    assert "NAV=page||;" in got["toasts"]
