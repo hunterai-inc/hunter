@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import subprocess
 import sys
 
 from mcp import ClientSession, StdioServerParameters
@@ -43,7 +44,13 @@ def test_the_outreach_server_speaks_mcp_over_stdio(tmp_path):
     assert "save_outreach_settings" in body(out["status"])["next"]
     assert out["unknown"].is_error and "not an outreach action" in out["unknown"].content[0].text
     assert body(out["run"])["done"] == "save_outreach_settings"
-    assert body(out["after"])["setup"]["settings"] and "Connect Gmail" in body(out["after"])["next"]
+    # The next step depends on this computer: with a keychain, connect Gmail; without one (Linux CI), say so plainly.
+    from hunter_outreach import keychain
+
+    probe = subprocess.run([sys.executable, "-c", "from hunter_outreach import keychain; print(keychain.available())"],
+                           env={**env, "HUNTER_HOME": str(tmp_path / "probe")}, capture_output=True, text=True, check=True)
+    expected = "Connect Gmail" if probe.stdout.strip() == "True" else keychain.UNAVAILABLE
+    assert body(out["after"])["setup"]["settings"] and expected in body(out["after"])["next"]
     assert body(out["paused"])["paused"]
 
 
