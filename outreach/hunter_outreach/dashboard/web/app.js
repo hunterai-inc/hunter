@@ -169,6 +169,8 @@ async function route() {
   const root = document.getElementById('page');
   const progress = document.getElementById('progress');
   const again = !!(shown && shown.where.page === where.page && root.firstChild);
+  // Another page or tab opens at its top; the same one read again (a search, a change) keeps the owner's place.
+  const moved = !(shown && shown.where.page === where.page && shown.where.parts.join('/') === where.parts.join('/'));
   if (again) { root.classList.add('dimmed'); progress.hidden = false; }
   const seen = { workspace: null };
   reading = seen;
@@ -188,13 +190,14 @@ async function route() {
   clearTimeout(slow);
   if (since) { const left = 300 - (Date.now() - since); if (left > 0) await new Promise(r => setTimeout(r, left)); }
   if (mine !== renders) return;
-  if (view instanceof Node) view = { body: h('div', { class: 'legacy' }, view) };   // a page not rebuilt yet
+  if (view instanceof Node) view = { body: view };
   progress.hidden = true;
   setWorkspace(seen.workspace);
   shown = { where: where, view: view };
   renderHeader(where, view);
   root.className = 'page-body surface-' + (view.surface || 'sunken');
   clear(root).appendChild(view.body || h('div'));
+  if (moved) root.scrollTop = 0;
   announce((view.title) || PAGE_META[where.page].title);
 }
 

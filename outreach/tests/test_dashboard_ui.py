@@ -321,3 +321,30 @@ def test_the_active_page_is_marked_on_its_nav_item_alone():
     got = render_shell({"/api/home": home_answer()}, after="""const say = id => document.getElementById(id).getAttribute('aria-current');
       document.body.appendChild(document.createTextNode('NAV=' + [say('nav-home'), say('nav-outbound'), say('nav-setup')].join('|') + ';'));""")
     assert "NAV=page||;" in got["toasts"]
+
+
+def test_the_old_helpers_are_gone_and_every_icon_in_the_sprite_is_used():
+    ui = (WEB / "ui.js").read_text()
+    for name in ("widget", "empty", "tag", "tierTag", "fitTag", "stat", "rowsList", "row"):
+        assert f"function {name}(" not in ui, name
+    icons = {i[2:] for i in re.findall(r'<symbol id="(i-[a-z0-9-]+)"', (WEB / "icons.svg").read_text())}
+    sources = "\n".join(p.read_text() for p in sorted(WEB.glob("*.js"))) + (WEB / "index.html").read_text()
+    for name in sorted(icons):
+        assert f"'{name}'" in sources or f"#i-{name}" in sources, f"{name} is in the sprite but nothing uses it"
+
+
+def test_the_legacy_wrapper_and_its_styles_are_gone():
+    assert "legacy" not in (WEB / "app.js").read_text()
+    assert ".legacy" not in (WEB / "app.css").read_text()
+
+
+@needs_node
+async def test_another_page_or_tab_opens_at_its_top_and_a_reload_keeps_the_place(con, tmp_path):
+    answers, _ = await real_answers(con, tmp_path)
+    after = """const page = document.getElementById('page');
+      const say = w => document.body.appendChild(document.createTextNode(w + '=' + page.scrollTop + ';'));
+      page.scrollTop = 400; await js('route()'); say('SAME');
+      window.location.hash = '#setup/needs'; await js('route()'); say('TAB');
+      page.scrollTop = 400; window.location.hash = '#home'; await js('route()'); say('PAGE');"""
+    seen = render_shell(answers, before="window.location.hash = '#setup/sending';", after=after)
+    assert "SAME=400;" in seen["toasts"] and "TAB=0;" in seen["toasts"] and "PAGE=0;" in seen["toasts"]

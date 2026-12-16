@@ -768,3 +768,125 @@ def test_the_palette_opens_a_company_s_account_and_offers_to_search_accounts_for
     search = render_shell({"/api/home": home_answer(), "/api/accounts": accounts}, "app",
                           after=where + pick % json.dumps("Search Accounts for"))
     assert "WHERE=#accounts;Q=Lake;" in search["toasts"]
+
+
+async def test_setup_opens_on_the_checklist_with_the_next_step_to_do_in_chat(con, tmp_path):
+    answers, _ = await real_answers(con, tmp_path)
+    seen = render_page("setup", [], answers)
+    tabs = [href for _, href in seen["links"] if href and href.startswith("#setup/")]
+    assert tabs[:4] == ["#setup/checklist", "#setup/sending", "#setup/needs", "#setup/checks"]
+    for words in ("Get ready to send", "steps done", "Sending settings", "Connect Gmail", "Do this in chat",
+                  "Before you send cold email", "Pause sending"):
+        assert words in seen["text"], words
+    assert seen["prompts"] == ["Connect Gmail", "Check my sending domain", "Set up my fit checks", "Make a plan"]
+
+
+async def test_saving_the_sending_settings_previews_then_runs_on_confirm(con, tmp_path):
+    answers, _ = await real_answers(con, tmp_path)
+    answers["/api/preview"] = {"preview_id": "4-abc", "action": "save_outreach_settings",
+                               "will_happen": "This saves the outreach settings.", "data_note": "n"}
+    answers["/api/run"] = {"done": "save_outreach_settings"}
+    got = run_scripts("""
+      const view = await js('PAGES').setup(['sending']);
+      const form = view.body.find(e => e.tagName === 'FORM');
+      const labels = form.all('label').map(l => l.textContent);
+      form.dispatch('submit'); await settle(40);
+      const dialog = document.body.find(e => e.tagName === 'DIALOG');
+      const text = dialog.textContent;
+      dialog.find(e => e.tagName === 'BUTTON' && e.textContent === 'Confirm').click(); await settle(40);
+      return { labels, text, toasts: document.getElementById('toasts').textContent,
+               posts: calls.filter(c => c[2] === 'POST').map(c => [c[1], c[3]]) };""", answers)
+    assert "Sender name" in got["labels"] and "May ask a company’s mail server whether an address exists" in got["labels"]
+    assert "This saves the outreach settings." in got["text"]
+    (preview, sent), (run, ran_body) = got["posts"]
+    assert preview == "/api/preview" and sent["action"] == "save_outreach_settings"
+    assert sent["inputs"]["sender_name"] == "Sam Rivera" and sent["inputs"]["daily_limit"] == 20
+    assert sent["inputs"]["smtp_check"] is True
+    assert run == "/api/run" and ran_body == {"preview_id": "4-abc", "action": "save_outreach_settings"}
+    assert "Settings saved." in got["toasts"]
+
+
+async def test_need_signals_edit_as_cards_and_keep_their_explanation(con, tmp_path):
+    answers, _ = await real_answers(con, tmp_path)
+    got = run_scripts("""
+      const view = await js('PAGES').setup(['needs']);
+      const before = view.body.all('section').length;
+      view.body.find(e => e.tagName === 'BUTTON' && e.textContent === 'Add a signal').click();
+      return { text: view.body.textContent, removes: view.body.all('button').filter(b => b.getAttribute('aria-label') === 'Remove signal').length };""",
+                      answers)
+    assert "Saving them holds no email for need evidence unless you raise the lowest tier to email" in got["text"]
+    for words in ("Short name", "Question about their website", "Lowest tier to email", "Preview and save"):
+        assert words in got["text"], words
+    assert got["removes"] == 1
+
+
+async def test_fit_checks_say_that_changing_them_pauses_cold_email(con, tmp_path):
+    answers, _ = await real_answers(con, tmp_path)
+    seen = render_page("setup", ["checks"], answers)
+    assert ["Check", "Role", "From"] in seen["tables"]
+    assert "changing them pauses cold email until every company is checked again" in seen["text"]
+
+
+async def test_an_empty_daily_limit_asks_for_one_and_previews_nothing(con, tmp_path):
+    answers, _ = await real_answers(con, tmp_path)
+    got = run_scripts("""
+      const view = await js('PAGES').setup(['sending']);
+      const form = view.body.find(e => e.tagName === 'FORM');
+      form.find(e => e.getAttribute('id') === 'f-daily_limit').value = '  ';
+      form.dispatch('submit'); await settle(40);
+      return { toasts: document.getElementById('toasts').textContent, form: form.textContent,
+               dialogs: document.body.all('dialog').length, posts: calls.filter(c => c[2] === 'POST').length };""", answers)
+    assert "Enter a daily limit" in got["toasts"] + got["form"]
+    assert got["posts"] == 0 and got["dialogs"] == 0
+
+
+async def test_the_sending_tab_shows_gmail_the_domain_and_the_do_not_contact_list(con, tmp_path):
+    answers, _ = await real_answers(con, tmp_path)
+    setup = answers["/api/setup"]
+    setup["gmail"]["connected"] = False
+    setup["settings"]["do_not_contact"] = ["rival.example", "no@one.example"]
+    seen = render_page("setup", ["sending"], answers)
+    for words in ("Sending is on", "Not connected", "Connect Gmail in chat", "Connecting Gmail stays in chat",
+                  "rival.example", "no@one.example", "Goes at the foot of every email",
+                  "The list only grows unless you name an entry here", "Sending domain", "Check it in chat"):
+        assert words in seen["text"], words
+    asked = run_scripts("""
+      await js('startBridge()');
+      const view = await js('PAGES').setup(['sending']);
+      view.body.find(e => e.tagName === 'BUTTON' && e.textContent === 'Connect Gmail in chat').click(); await settle(20);
+      return sent.filter(m => m.method === 'ui/message').map(m => m.params.content[0].text);""", answers, transport="app")
+    assert asked == ["Connect Gmail."]
+
+
+def signal(**changes):
+    base = {"slug": "voicemail_language", "question": "Does the site ask callers to leave a message?",
+            "observable": "Words such as leave a message", "polarity": "need", "points": 2,
+            "why": "Callers are sent to voicemail instead of a person."}
+    return dict(base, **changes)
+
+
+async def test_need_signals_are_checked_as_the_brain_checks_them_before_any_preview(con, tmp_path):
+    answers, _ = await real_answers(con, tmp_path)
+
+    def save(signals):
+        answers["/api/setup"]["needs"] = {"signals": signals, "min_tier": "any", "offer": "An answering service."}
+        return run_scripts("""
+          const view = await js('PAGES').setup(['needs']);
+          view.body.find(e => e.tagName === 'BUTTON' && e.textContent === 'Preview and save').click(); await settle(40);
+          return { toasts: document.getElementById('toasts').textContent, posts: calls.filter(c => c[2] === 'POST').map(c => c[3]) };""",
+                           answers)
+
+    two = save([signal(), signal(slug="no_booking")])
+    assert "A need set has 3 to 8 need signals; this one has 2." in two["toasts"] and two["posts"] == []
+    bad_slug = save([signal(slug="Bad Slug"), signal(slug="b_one"), signal(slug="c_one")])
+    assert "'Bad Slug' is not a usable id" in bad_slug["toasts"] and bad_slug["posts"] == []
+    no_mark = save([signal(question="Does the site ask callers to leave a message"), signal(slug="b_one"), signal(slug="c_one")])
+    assert "needs a question a website can answer, ending with '?'" in no_mark["toasts"] and no_mark["posts"] == []
+    only_met = save([signal(polarity="met", points=0), signal(slug="b_one", polarity="met", points=0),
+                     signal(slug="c_one", polarity="met", points=0)])
+    assert "At least one need signal must be a sign of need" in only_met["toasts"] and only_met["posts"] == []
+    answers["/api/preview"] = {"preview_id": "5-n", "action": "save_needs", "will_happen": "The level is any.", "data_note": "n"}
+    good = save([signal(), signal(slug="b_one"), signal(slug="c_one", polarity="met", points=0)])
+    sent = good["posts"][0]
+    assert sent["action"] == "save_needs" and [s["points"] for s in sent["inputs"]["signals"]] == [2, 2, 0]
+    assert sent["inputs"]["min_tier"] == "any" and sent["inputs"]["offer"] == "An answering service."

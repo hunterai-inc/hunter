@@ -488,16 +488,3 @@ function skeleton(kind) {
   if (kind === 'table') return h('div', { class: 'sk-table' }, Array.from({ length: 8 }, () => h('div', { class: 'sk-row' }, bar('w60'), bar('w40'), bar('w30'))));
   return h('div', { class: 'sk-cards' }, Array.from({ length: 4 }, () => h('div', { class: 'sk-card' }, bar('t'), bar('n'), bar('c'))));
 }
-
-// ── Old helpers, kept only until every page is rebuilt (Task 7 removes them) ──
-
-function widget(title, body, opts) { return widgetCard({ title: title, body: body, right: opts && opts.action }); }
-function empty(text) { return emptyState({ title: text }); }
-function tag(text, tone) { return chip(text, { good: 'green', warn: 'amber', bad: 'red', accent: 'blue' }[tone] || null); }
-function tierTag(need) { return needChip(need); }
-function fitTag(fit) { return fitChip(fit); }
-function stat(label, value, sub, tone) { return statCard({ title: label, value: value, caption: sub, tone: tone === 'warn' ? 'amber' : null }); }
-function rowsList(items) { return h('ul', { class: 'rows' }, items); }
-function row(label, value, href) {
-  return h('li', null, href ? h('a', { href: href, text: label }) : h('span', { text: label }), h('span', { class: 'count', text: value }));
-}
