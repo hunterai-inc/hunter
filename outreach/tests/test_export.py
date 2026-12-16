@@ -365,8 +365,9 @@ async def test_the_tool_s_results_imported_later_are_linked_to_the_plan_and_arm(
     _, arm = await planned_draft(con)
     await run_export(con, export.preview(con, {"plan_id": 1, "layout": "instantly", "folder": str(out_folder(tmp_path))}))
     results = tmp_path / "instantly-results.csv"
+    day = platforms.exported(con)["ana@haulier1.example"][0]["day"]  # the log's UTC day, not the machine's local date
     results.write_text("Email,Campaign,Lead Status,Last Contacted\n"
-                       f"ana@haulier1.example,Plan 1 haulage,Interested,{export.today()}\n")
+                       f"ana@haulier1.example,Plan 1 haulage,Interested,{day}\n")
     platforms.import_outbound(con, results)
     row = next(h for h in platforms.history(con) if h["email"] == "ana@haulier1.example")
     assert row["via_export"] == {"tool": "instantly", "plan": 1, "version": 1, "arm": arm["id"]}
