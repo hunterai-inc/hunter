@@ -104,6 +104,9 @@ function takeInitial(name, params) {
   return first.data;
 }
 
+// Once the first page is drawn the tool's data is spent, used or not: a later visit to its page reads it fresh.
+function initialDrawn() { if (HUNTER.initial) HUNTER.initial.used = true; }
+
 async function call(name, params) {
   const into = reading;   // taken before the first await, so an older render's late answer lands in its own record
   const p = params || {};

@@ -24,11 +24,6 @@ function homeStats(t) {
       tone: t.overdue.count > 0 ? 'amber' : null, menu: toDeals }));
 }
 
-// How many things wait for the owner: emails to approve, replies to sort, held emails, and a missing setup step.
-function waitingCount(n) {
-  return (Number(n.approve) || 0) + (Number(n.replies) || 0) + (n.held || []).reduce((a, x) => a + (Number(x.emails) || 0), 0) + (n.setup ? 1 : 0);
-}
-
 function needsYou(n) {
   const rows = [];
   if (n.approve) rows.push({ icon: 'mail-check', label: 'Emails waiting for your approval', count: n.approve, href: '#sequences/outgoing' });
@@ -40,7 +35,7 @@ function needsYou(n) {
       r.count === null ? h('span', { class: 'list-count muted', text: 'to do' }) : h('span', { class: 'list-count num', text: fmt.num(r.count) }),
       icon('chevron-right', 14))))
     : emptyState({ title: 'Nothing waits for you', body: 'Approvals, replies and held emails show up here.' });
-  return widgetCard({ cls: 'needs-you', icon: 'inbox', title: 'Needs you', badge: rows.length, flush: true, body: body, footnote: n.next });
+  return widgetCard({ cls: 'needs-you', icon: 'inbox', title: 'Needs you', badge: Number(n.count) || 0, flush: true, body: body, footnote: n.next });
 }
 
 function todayCard(td) {
@@ -50,7 +45,7 @@ function todayCard(td) {
   return widgetCard({ cls: 'today', icon: 'calendar-clock', title: 'Today', body: [
     td.paused ? caveat('Sending is paused: ' + td.paused) : null,
     sending
-      ? h('div', { class: 'today-bar' }, h('p', { class: 'group-label', text: 'Sent today' }),
+      ? h('div', { class: 'today-bar' },
         segBar([{ label: 'Sent today', count: td.sent, dot: 'blue' }], hasLimit ? td.limit : td.sent, { title: 'Sent today' }),
         h('p', { class: 'caption num', text: hasLimit ? 'Sent ' + fmt.num(td.sent) + ' of ' + fmt.num(td.limit) + ' allowed today' : 'Sent ' + fmt.num(td.sent) + ' today' }))
       : h('p', { class: 'caption', text: 'Nothing is sent until the sending settings are saved.' }),
@@ -96,7 +91,7 @@ function leadsCard(leads) {
 PAGES.home = async function () {
   const d = await readPage('home');
   const n = d.needs_you;
-  setNeedsYou(waitingCount(n));
+  setNeedsYou(n.count);   // the API's one count, the same number as the Needs you badge
   return {
     prompts: HOME_PROMPTS, surface: 'app', bar: workspacePills(d.workspace),
     body: h('div', { class: 'home' }, homeStats(d.tiles),

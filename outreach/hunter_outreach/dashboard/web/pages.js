@@ -31,7 +31,13 @@ function composer(p) {
     askClaude(words).then(ok => { if (ok) { area.value = ''; update(); } });
   };
   area.addEventListener('input', update);
-  area.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submit(); } });
+  // Enter sends; Shift+Enter breaks a line; an Enter that ends an input method's composition (Japanese, Chinese…) is
+  // the composition's, never a send.
+  area.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    submit();
+  });
   sendIt.addEventListener('click', submit);
   const facts = (iconName, label, body) => {
     const b = h('button', { type: 'button', class: 'composer-chip' }, icon(iconName, 16), h('span', { text: label }), icon('chevron-down', 14));
@@ -204,7 +210,7 @@ function pauseResume(paused) {
   pause.addEventListener('click', () => busy(pause, async () => {
     const done = await call('hunter_app_pause', { reason: 'Paused from the dashboard' });
     toast('Sending is paused on the “' + done.workspace + '” workspace. Nothing is sent until you resume.', 'good');
-    route();
+    changed();
   }));
   return pause;
 }

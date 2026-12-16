@@ -215,12 +215,19 @@ def insights(con) -> dict:
             "closed": found.get("closed", 0), "note": found.get("note")}
 
 
+def needs_you_count(n: dict) -> int:
+    """How many things need the owner: each email to approve, each reply to sort, each held email, and a missing
+    setup step. The bell and the Needs you badge both show this one number."""
+    return (n["approve"] + n["replies"] + sum(int(x.get("emails") or 0) for x in n["held"] or [])
+            + (1 if n["setup"] else 0))
+
+
 async def home(con) -> dict:
     status = await report.status(con)
+    n = {"approve": status["emails"]["drafted"], "replies": len(replies.pending(con, limit=500)),
+         "held": status["held"], "setup": _missing_step(status["setup"]), "next": report.owner_next(con, status)}
     return {"tiles": tiles(con),
-            "needs_you": {"approve": status["emails"]["drafted"], "replies": len(replies.pending(con, limit=500)),
-                          "held": status["held"], "setup": _missing_step(status["setup"]),
-                          "next": report.owner_next(con, status)},
+            "needs_you": {**n, "count": needs_you_count(n)},
             "today": await _today(con, status), "top_leads": top_leads(con), "insights": insights(con),
             "data_note": actions.DATA_NOTE}
 
@@ -337,8 +344,7 @@ def accounts(con, fit: str = "", tier: str = "", q: str = "", offset: int = 0, l
     return {"leads": [{**r, "last_checked": checked.get(r["account_id"])} for r in rows[offset:offset + limit]],
             "counts": ranked["counts"], "tier_counts": {t: counted.get(t, 0) for t in TIERS}, "total": len(rows),
             "offset": offset, "limit": limit, "need_set": need_set is not None,
-            # the denominator of "N of M need signs seen": need signs only; a met sign is counted on its own
-            "need_signals": sum(s["polarity"] == "need" for s in (need_set or {}).get("signals") or []),
+            "need_signals": _need_signals(con),
             "need_met_signals": sum(s["polarity"] == "met" for s in (need_set or {}).get("signals") or []),
             "fits": list(checks.FITS), "tiers": [{"key": t, "label": TIER_LABELS[t]} for t in TIERS]}
 
@@ -372,14 +378,20 @@ def account(con, account_id: int) -> dict:
     found = _person_found(con)
     blank = {"email_status": None, "sendable": None, "reason": None}
     row = next((r for r in checks.rank(con, "", 1_000_000, 0)["leads"] if r["account_id"] == account_id), {})
-    return {**detail, "need": row.get("need"), "must_met": row.get("must_met"), "nice_met": row.get("nice_met"),
-            "last_checked": _last_checked(con).get(account_id),
+    return {**detail, "need": row.get("need"), "need_signals": _need_signals(con), "must_met": row.get("must_met"),
+            "nice_met": row.get("nice_met"), "last_checked": _last_checked(con).get(account_id),
             "people": [{"id": p["id"], "name": _name(p), "title": p["title"], "email": p["email"],
                         **blank, **found.get(str(p["id"]), {})} for p in people],
             "emails": emails, "replies": got, "data_note": actions.DATA_NOTE}
 
 
+def _need_signals(con) -> int:
+    """The denominator of "N of M need signs seen": the active set's need signs; a met sign is counted on its own."""
+    return sum(s["polarity"] == "need" for s in (needs.active_set(con) or {}).get("signals") or [])
+
+
 def people_list(con, limit: int = 500) -> dict:
+    """The newest people, and each filter's count over everyone, not only over the people shown."""
     rows = list(_people().values())
     found = _person_found(con)
     emailed = {str(json.loads(r[0]).get("prospect")) for r in con.execute("SELECT payload FROM event WHERE "
@@ -387,10 +399,13 @@ def people_list(con, limit: int = 500) -> dict:
     replied = {str(json.loads(r[0]).get("target", "")).split(":", 1)[-1] for r in con.execute(
         "SELECT payload FROM event WHERE type='outreach_reply'")}
     blank = {"email_status": None, "sendable": None, "reason": None}
-    shown = [{"id": p["id"], "name": _name(p), "company": p["company"], "title": p["title"], "email": p["email"],
-              **blank, **found.get(str(p["id"]), {}), "emailed": str(p["id"]) in emailed,
-              "replied": str(p["id"]) in replied} for p in rows[:limit]]
-    return {"people": shown, "total": len(rows), "shown": len(shown)}
+    everyone = [{"id": p["id"], "name": _name(p), "company": p["company"], "title": p["title"], "email": p["email"],
+                 **blank, **found.get(str(p["id"]), {}), "emailed": str(p["id"]) in emailed,
+                 "replied": str(p["id"]) in replied} for p in rows]
+    shown = everyone[:max(int(limit), 0)]
+    counts = {"all": len(everyone), "emailed": sum(p["emailed"] for p in everyone),
+              "replied": sum(p["replied"] for p in everyone), "ungraded": sum(not p["email_status"] for p in everyone)}
+    return {"people": shown, "total": len(rows), "shown": len(shown), "counts": counts}
 
 
 def opportunities(con) -> dict:
@@ -401,8 +416,9 @@ def opportunities(con) -> dict:
     by_id = {str(e["id"]): {k: e.get(k) for k in ESTIMATE_KEYS} for e in est.get("estimates") or []}
     deals = [{**{k: d[k] for k in ("id", "name", "stage", "amount", "close_date")}, "overdue": _overdue(d, today),
               "estimate": by_id.get(str(d["id"]))} for d in _deals(con) if d["outcome"] == "open"]
-    return {"deals": deals, "label": est.get("label"), "said": est.get("said"),
-            "words": est.get("words") or predict.ESTIMATE_WORDS, "question": est.get("question")}
+    # counted here over every open deal, so the page never counts the rows it was sent
+    return {"deals": deals, "open": len(deals), "overdue": sum(d["overdue"] for d in deals), "label": est.get("label"),
+            "said": est.get("said"), "words": est.get("words") or predict.ESTIMATE_WORDS, "question": est.get("question")}
 
 
 # --- Setup ---------------------------------------------------------------------------------------------------

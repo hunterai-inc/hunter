@@ -38,11 +38,12 @@ function domainBody(d) {
   return [head, table([{ label: 'Record', render: r => r.name }, { label: 'Result', render: r => chip(r.status, r.status === 'ok' ? 'green' : 'amber') }], x.results)];
 }
 
-// The daily limit as the whole number typed, or an Error that says what to type. An empty box is never 0.
+// The daily limit as the whole number typed, or an Error that says what to type. An empty box is never 0, and only
+// digits are a whole number: "1e1", "20.0" or "+20" are refused, never read as 10 or 20.
 function dailyLimit(input, most) {
   const typed = String(input.value === null || input.value === undefined ? '' : input.value).trim();
   if (!typed) throw new Error('Enter a daily limit: a whole number from 1 to ' + most + '.');
-  const n = Number(typed);
+  const n = /^[0-9]+$/.test(typed) ? Number(typed) : NaN;
   if (!Number.isInteger(n) || n < 1 || n > most) throw new Error('The daily limit must be a whole number from 1 to ' + most + '.');
   return n;
 }
@@ -69,7 +70,9 @@ function settingsCard(d) {
   const help = words => h('p', { class: 'help', text: words });
   const limitError = h('p', { class: 'help field-error', id: id('daily_limit-error'), role: 'alert', hidden: true });
   f.daily_limit.setAttribute('aria-describedby', id('daily_limit-error'));
-  const listed = (s.do_not_contact || []).length ? h('div', { class: 'chips' }, s.do_not_contact.map(x => chip(x))) : h('span', { class: 'missing chips', text: 'Nobody yet.' });
+  const dnc = { role: 'group', 'aria-labelledby': id('dnc-label') };
+  const listed = (s.do_not_contact || []).length ? h('div', Object.assign({ class: 'chips' }, dnc), s.do_not_contact.map(x => chip(x)))
+    : h('span', Object.assign({ class: 'missing chips', text: 'Nobody yet.' }, dnc));
   const save = button({ variant: 'primary', label: 'Preview and save' });
   save.setAttribute('type', 'submit');
   const form = h('form', { class: 'settings-form', novalidate: true },
@@ -84,7 +87,7 @@ function settingsCard(d) {
       label('signature', 'Signature'), signature,
       label('smtp_check', 'May ask a company’s mail server whether an address exists'),
       h('div', { class: 'toggle-cell' }, smtp.el, help('When this is on, a company’s mail server sees your address. The preview says whether it is on.')),
-      h('span', { class: 'form-label', text: 'Do not contact' }), listed,
+      h('span', { class: 'form-label', id: id('dnc-label'), text: 'Do not contact' }), listed,
       label('dnc-add', 'Add to do not contact'), add,
       label('dnc-remove', 'Take off do not contact'), h('div', null, remove, help('The list only grows unless you name an entry here; the preview names each one it would take off.'))),
     h('div', { class: 'form-foot' }, save));
@@ -138,24 +141,44 @@ const NEED_RULES = { min: 3, max: 8, question: 150, texts: { observable: [10, 20
 const SLUG = /^[a-z][a-z0-9_]{1,39}$/;
 const squash = v => String(v === null || v === undefined ? '' : v).split(/\s+/).filter(Boolean).join(' ');
 
+// The first mistake as { words, at, field }: `at` is the signal's place in the list and `field` the box it concerns,
+// both null for a mistake in the set as a whole. null when there is none.
 function needsProblem(signals) {
   const r = NEED_RULES;
-  if (signals.length < r.min || signals.length > r.max) return 'A need set has ' + r.min + ' to ' + r.max + ' need signals; this one has ' + signals.length + '.';
+  const wrong = (words, at, field) => ({ words: words, at: at === undefined ? null : at, field: field || null });
+  if (signals.length < r.min || signals.length > r.max) return wrong('A need set has ' + r.min + ' to ' + r.max + ' need signals; this one has ' + signals.length + '.');
   const seen = new Set();
-  for (const s of signals) {
-    if (!SLUG.test(s.slug)) return '\'' + s.slug + '\' is not a usable id: lower-case letters, digits and _, starting with a letter.';
-    if (seen.has(s.slug)) return 'Two need signals use the id \'' + s.slug + '\'.';
-    if (s.question.length < 10 || !s.question.endsWith('?')) return 'Need signal \'' + s.slug + '\' needs a question a website can answer, ending with \'?\'.';
-    if (s.question.length > r.question) return 'Need signal \'' + s.slug + '\' has a question over ' + r.question + ' characters.';
+  for (const [at, s] of signals.entries()) {
+    if (!SLUG.test(s.slug)) return wrong('\'' + s.slug + '\' is not a usable id: lower-case letters, digits and _, starting with a letter.', at, 'slug');
+    if (seen.has(s.slug)) return wrong('Two need signals use the id \'' + s.slug + '\'.', at, 'slug');
+    if (s.question.length < 10 || !s.question.endsWith('?')) return wrong('Need signal \'' + s.slug + '\' needs a question a website can answer, ending with \'?\'.', at, 'question');
+    if (s.question.length > r.question) return wrong('Need signal \'' + s.slug + '\' has a question over ' + r.question + ' characters.', at, 'question');
     for (const [key, [low, high]] of Object.entries(r.texts)) {
-      if (s[key].length < low || s[key].length > high) return 'Need signal \'' + s.slug + '\' needs ' + key + ' of ' + low + ' to ' + high + ' characters.';
+      if (s[key].length < low || s[key].length > high) return wrong('Need signal \'' + s.slug + '\' needs ' + key + ' of ' + low + ' to ' + high + ' characters.', at, key);
     }
-    if (s.polarity === 'need' && ![1, 2, 3].includes(s.points)) return 'Need signal \'' + s.slug + '\' is a sign of need, so give it points 1, 2 or 3.';
-    if (s.polarity === 'met' && s.points !== 0) return 'Need signal \'' + s.slug + '\' says the need may already be met, so it has 0 points.';
+    if (s.polarity === 'need' && ![1, 2, 3].includes(s.points)) return wrong('Need signal \'' + s.slug + '\' is a sign of need, so give it points 1, 2 or 3.', at, 'points');
+    if (s.polarity === 'met' && s.points !== 0) return wrong('Need signal \'' + s.slug + '\' says the need may already be met, so it has 0 points.', at, 'points');
     seen.add(s.slug);
   }
-  if (!signals.some(s => s.polarity === 'need')) return 'At least one need signal must be a sign of need, not only a sign that it is met.';
+  if (!signals.some(s => s.polarity === 'need')) return wrong('At least one need signal must be a sign of need, not only a sign that it is met.');
   return null;
+}
+
+// A mistake said under the box it concerns, tied to it (aria-describedby, aria-invalid), never only in a toast that
+// could sit over the Preview and save button. Typing in the box clears it.
+let fieldErrors = 0;
+
+function fieldError(control) {
+  const said = h('p', { class: 'help field-error', id: 'field-error-' + (++fieldErrors), role: 'alert', hidden: true });
+  const show = words => {
+    said.textContent = words || '';
+    said.hidden = !words;
+    if (words) { control.setAttribute('aria-invalid', 'true'); control.setAttribute('aria-describedby', said.getAttribute('id')); }
+    else { control.removeAttribute('aria-invalid'); control.removeAttribute('aria-describedby'); }
+  };
+  control.addEventListener('input', () => show(''));
+  control.addEventListener('change', () => show(''));
+  return { el: said, show: show };
 }
 
 function selectField(options, value, label) {
@@ -165,7 +188,13 @@ function selectField(options, value, label) {
 
 function signalCard(sig) {
   const box = h('section', { class: 'signal' });
-  const field = (words, el, wide) => h('label', { class: cls('signal-field', wide && 'wide') }, h('span', { class: 'signal-label', text: words }), el);
+  const errors = {};
+  const field = (words, el, wide, key) => {
+    const control = el.tagName === 'SPAN' ? el.firstChild : el;   // a select sits in its chevron wrapper
+    errors[key] = fieldError(control);
+    errors[key].control = control;
+    return h('div', { class: cls('signal-field', wide && 'wide') }, h('label', null, h('span', { class: 'signal-label', text: words }), el), errors[key].el);
+  };
   const slug = h('input', { class: 'field', value: sig.slug || '', maxlength: 40, placeholder: 'voicemail_language' });
   const polarity = selectField(POLARITIES, sig.polarity || 'need');
   const points = selectField(POINTS, String(sig.points === undefined ? 2 : sig.points));
@@ -176,13 +205,17 @@ function signalCard(sig) {
     if (polarity.input.value === 'met') points.input.value = '0';
     else if (points.input.value === '0') points.input.value = '2';
   });
+  box.showProblem = (key, words) => {
+    Object.values(errors).forEach(e => e.show(''));
+    if (key && errors[key]) { errors[key].show(words); errors[key].control.focus(); }
+  };
   box.readSignal = () => ({ slug: String(slug.value || '').trim(), question: squash(question.value),
     observable: squash(observable.value), polarity: polarity.input.value, points: Number(points.input.value), why: squash(why.value) });
   const remove = button({ variant: 'icon', icon: 'trash-2', label: 'Remove signal', cls: 'signal-remove', onclick: () => box.remove() });
   return append(box, h('div', { class: 'signal-grid' },
-    field('Short name', slug), field('Kind', polarity.el), field('Points', points.el), remove,
-    field('Question about their website', question, true), field('What on the site counts as evidence', observable, true),
-    field('Why it suggests the need', why, true)));
+    field('Short name', slug, false, 'slug'), field('Kind', polarity.el, false, 'polarity'), field('Points', points.el, false, 'points'), remove,
+    field('Question about their website', question, true, 'question'), field('What on the site counts as evidence', observable, true, 'observable'),
+    field('Why it suggests the need', why, true, 'why')));
 }
 
 function needsTab(d) {
@@ -192,18 +225,30 @@ function needsTab(d) {
   (set.signals || []).forEach(addRow);
   const minTier = selectField(d.min_tiers.map(t => [t.key, t.label]), set.min_tier || 'any', 'Lowest need tier to email');
   const offer = h('input', { class: 'field', value: set.offer || '', maxlength: 300, 'aria-label': 'Your offer' });
+  const add = button({ icon: 'plus', label: 'Add a signal', onclick: () => addRow() });
+  // A mistake in the set as a whole (how many, none a sign of need) is said under the list, tied to Add a signal.
+  const setError = h('p', { class: 'help field-error', id: 'needs-error', role: 'alert', hidden: true });
+  const showSetError = words => {
+    setError.textContent = words || '';
+    setError.hidden = !words;
+    if (words) add.setAttribute('aria-describedby', 'needs-error'); else add.removeAttribute('aria-describedby');
+  };
   const save = button({ variant: 'primary', label: 'Preview and save' });
   save.addEventListener('click', () => busy(save, async () => {
-    const signals = Array.from(list.childNodes).map(box => box.readSignal());
+    const boxes = Array.from(list.childNodes);
+    const signals = boxes.map(box => box.readSignal());
     const problem = needsProblem(signals);
-    if (problem) throw new Error(problem);
+    boxes.forEach(box => box.showProblem(null));
+    showSetError('');
+    if (problem && problem.at !== null && boxes[problem.at]) { boxes[problem.at].showProblem(problem.field, problem.words); return; }
+    if (problem) { showSetError(problem.words); add.focus(); return; }
     ran(await previewAndRun('save_needs', { signals: signals, min_tier: minTier.input.value, offer: offer.value }), 'Need signals saved.');
   }));
   return widgetCard({ icon: 'target', title: 'Need signals', badge: (set.signals || []).length, footnote: NEEDS_NOTE, body: h('div', { class: 'setup-stack' },
     (set.signals || []).length ? null : h('p', { class: 'muted', text: 'No need signals are saved yet. Add 3 to 8, or ask Claude to suggest them from your own site.' }),
-    list,
-    h('div', { class: 'signal-tools' }, button({ icon: 'plus', label: 'Add a signal', onclick: () => addRow() }), h('span', { class: 'grow' }),
-      h('label', { class: 'inline-field wide' }, h('span', { class: 'signal-label', text: 'Offer' }), offer),
+    list, setError,
+    h('label', { class: 'offer-field' }, h('span', { class: 'signal-label', text: 'Offer' }), offer),
+    h('div', { class: 'signal-tools' }, add, h('span', { class: 'grow' }),
       h('label', { class: 'inline-field' }, h('span', { class: 'signal-label', text: 'Lowest tier to email' }), minTier.el), save)) });
 }
 

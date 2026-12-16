@@ -50,9 +50,26 @@ function needStrip(d) {
   const counts = d.tier_counts || {};
   const inView = TIER_ORDER.reduce((a, t) => a + (counts[t] || 0), 0);
   const items = TIER_ORDER.map(t => ({ key: t, label: TIER_LABELS[t], count: counts[t] || 0, dot: TIER_DOTS[t] }));
-  return h('div', { class: 'need-strip' }, segBar(items, inView, { compact: true, title: 'Need tiers' }),
-    legend(items, { onPick: it => { STATE.tier = it.key; STATE.offset = 0; route(); } }),
+  const picks = legend(items, { onPick: it => { STATE.tier = it.key; STATE.offset = 0; STATE.refocus = 'tier:' + it.key; route(); } });
+  picks.childNodes.forEach((li, i) => keepFocus(li.firstChild, 'tier:' + items[i].key));
+  return h('div', { class: 'need-strip' }, segBar(items, inView, { compact: true, title: 'Need tiers' }), picks,
     h('span', { class: 'bar-note num', text: 'of ' + plural(inView, 'company', 'companies') + (STATE.fit ? ' in this fit view' : '') }));
+}
+
+// After a change that reads the page again, focus goes back to the control the owner used (STATE.refocus names it).
+function keepFocus(el, key) {
+  if (el && STATE.refocus === key) { STATE.refocus = ''; setTimeout(() => el.focus(), 0); }
+  return el;
+}
+
+// The Columns menu: each column a checkbox item. Toggling one draws the table again here, with no new read, and the
+// menu stays open with focus on the item, so several columns can be hidden in one go.
+function columnsMenu(anchor, hidden, redraw) {
+  openMenu(anchor, OPTIONAL_COLUMNS.map(([key, label]) => ({ label: label, checked: !hidden.has(key), onclick: on => {
+    if (on) hidden.delete(key); else hidden.add(key);
+    remember(COLUMNS_KEY, JSON.stringify(Array.from(hidden)));
+    redraw();
+  } })));
 }
 
 PAGES.accounts = async function (parts) {
@@ -64,12 +81,13 @@ PAGES.accounts = async function (parts) {
   const filtered = !!(STATE.q || STATE.fit || STATE.tier);
   const reload = () => { STATE.offset = 0; route(); };
   const hidden = hiddenColumns();
+  const holder = h('div', { class: 'table-host' });
   const columns = button({ icon: 'columns-3', label: 'Columns', size: 'sm' });
-  columns.addEventListener('click', () => openMenu(columns, OPTIONAL_COLUMNS.map(([key, label]) => ({ label: label, icon: hidden.has(key) ? null : 'check',
-    onclick: () => { if (hidden.has(key)) hidden.delete(key); else hidden.add(key); remember(COLUMNS_KEY, JSON.stringify(Array.from(hidden))); route(); } }))));
+  columns.setAttribute('aria-haspopup', 'menu');
   const need = menuButton({ label: 'Need', value: STATE.tier,
     options: [{ key: '', label: 'Every need tier' }].concat(TIER_ORDER.map(t => ({ key: t, label: TIER_LABELS[t], count: (d.tier_counts || {})[t] || 0 }))),
-    onPick: key => { STATE.tier = key; reload(); } });
+    onPick: key => { STATE.tier = key; STATE.refocus = 'need'; reload(); } });
+  keepFocus(need.classList.contains('split-chip') ? need.firstChild : need, 'need');
   const bar = h('div', null,
     filterBar({ left: [searchInput({ placeholder: 'Search…', label: 'Search companies', value: STATE.q, refocus: refocus,
       onSearch: v => { STATE.q = v; STATE.searching = true; reload(); } }), need, columns],
@@ -78,11 +96,13 @@ PAGES.accounts = async function (parts) {
       onclick: () => { STATE.fit = key; reload(); } }))),
     needStrip(d));
   const clearAll = () => { Object.assign(STATE, { q: '', fit: '', tier: '', offset: 0 }); route(); };
-  const body = table(accountColumns(d.need_signals || 0, hidden), d.leads, {
+  const draw = () => clear(holder).appendChild(table(accountColumns(d.need_signals || 0, hidden), d.leads, {
     numbers: true, records: true, sticky: true, total: d.total, offset: d.offset, onRow: r => go('#accounts/' + r.account_id),
     empty: filtered ? emptyState({ title: 'No company matches these filters.', action: { label: 'Clear filters', icon: 'x', onclick: clearAll } })
-      : emptyState({ title: 'No companies yet', body: 'Ask Claude to find companies for the plan.', action: { label: 'Ask Claude to find companies', icon: 'message-circle', onclick: () => askClaude(FIND_PROMPT) } }) });
-  return { prompts: ACCOUNT_PROMPTS, surface: 'raised', bar: bar, body: body,
+      : emptyState({ title: 'No companies yet', body: 'Ask Claude to find companies for the plan.', action: { label: 'Ask Claude to find companies', icon: 'message-circle', onclick: () => askClaude(FIND_PROMPT) } }) }));
+  columns.addEventListener('click', () => columnsMenu(columns, hidden, draw));
+  draw();
+  return { prompts: ACCOUNT_PROMPTS, surface: 'raised', bar: bar, body: holder,
     actions: [button({ icon: 'radar', label: 'Find companies', onclick: () => askClaude(FIND_PROMPT) })] };
 };
 
@@ -176,7 +196,7 @@ function timeline(items) {
 }
 
 function accountRail(d) {
-  const total = (d.needs || []).filter(f => f.polarity !== 'met').length;
+  const total = Number(d.need_signals) || 0;   // the API's count of need signs saved: a met sign is never in it
   const seen = (d.need && d.need.evidenced_count) || 0;
   return h('aside', { class: 'account-rail' },
     widgetCard({ title: 'Details', body: kv([['Domain', d.domain], ['Fit', fitChip(d.fit)], ['Need tier', needChip(d.need)],
@@ -223,8 +243,7 @@ PAGES.people = async function () {
   const rows = d.people || [];
   let words = '', only = '';
   const holder = h('div', { class: 'table-host' });
-  const n = { emailed: rows.filter(p => p.emailed).length, replied: rows.filter(p => p.replied).length,
-    ungraded: rows.filter(p => !p.email_status).length };
+  const n = d.counts || {};   // over everyone, counted by Hunter: the rows here may be only the newest
   const keep = p => (only !== 'emailed' || p.emailed) && (only !== 'replied' || p.replied) && (only !== 'ungraded' || !p.email_status)
     && (!words || [p.name, p.company, p.email].some(x => String(x || '').toLowerCase().includes(words.toLowerCase())));
   const draw = () => clear(holder).appendChild(table(PEOPLE_COLUMNS, rows.filter(keep), { numbers: true, records: true, sticky: true,
@@ -234,7 +253,7 @@ PAGES.people = async function () {
   draw();
   return { prompts: ['Find the person to email at each company that fits.'], surface: 'raised', body: holder,
     bar: filterBar({ left: [searchInput({ placeholder: 'Search…', label: 'Search people', onSearch: v => { words = v; draw(); } }),
-      chipGroup([{ key: '', label: 'All', count: d.shown }, { key: 'emailed', label: 'Emailed', count: n.emailed },
+      chipGroup([{ key: '', label: 'All', count: n.all }, { key: 'emailed', label: 'Emailed', count: n.emailed },
         { key: 'replied', label: 'Replied', count: n.replied }, { key: 'ungraded', label: 'Not graded', count: n.ungraded }], '', key => { only = key; draw(); })],
     right: h('span', { class: 'bar-note num', text: scope }) }) };
 };
@@ -251,7 +270,7 @@ function estimateCell(o) {
 PAGES.opportunities = async function () {
   const d = await readPage('opportunities');
   const deals = d.deals || [];
-  const overdue = deals.filter(o => o.overdue).length;
+  const open = Number(d.open) || 0, overdue = Number(d.overdue) || 0;   // counted by Hunter, not from the rows here
   let only = '';
   const holder = h('div', { class: 'table-host' });
   const draw = () => clear(holder).appendChild(table([
@@ -264,9 +283,9 @@ PAGES.opportunities = async function () {
     empty: emptyState({ title: only ? 'No open deal is past its close date.' : 'No open deals.' }) }));
   draw();
   return { prompts: ['Which open deals need attention?'], surface: 'sunken',
-    bar: filterBar({ left: chipGroup([{ key: '', label: 'All', count: deals.length }, { key: 'overdue', label: 'Overdue', count: overdue }], '', k => { only = k; draw(); }) }),
+    bar: filterBar({ left: chipGroup([{ key: '', label: 'All', count: open }, { key: 'overdue', label: 'Overdue', count: overdue }], '', k => { only = k; draw(); }) }),
     body: h('div', { class: 'opps' },
-      h('div', { class: 'opps-band' }, statCard({ title: 'Open deals', value: fmt.num(deals.length), caption: 'deals not won or lost yet' }),
-        statCard({ title: 'Overdue', value: fmt.num(overdue) + ' of ' + fmt.num(deals.length), caption: 'open deals past their close date', tone: overdue ? 'amber' : null })),
+      h('div', { class: 'opps-band' }, statCard({ title: 'Open deals', value: fmt.num(open), caption: 'deals not won or lost yet' }),
+        statCard({ title: 'Overdue', value: fmt.num(overdue) + ' of ' + fmt.num(open), caption: 'open deals past their close date', tone: overdue ? 'amber' : null })),
       h('div', { class: 'opps-notes' }, d.said ? caveat(d.said) : null, footnote(d.words)), holder) };
 };

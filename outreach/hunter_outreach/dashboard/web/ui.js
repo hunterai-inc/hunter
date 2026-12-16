@@ -402,10 +402,27 @@ function popover(anchor, content, opts) {
   return box;
 }
 
-// items: [{ label, icon, onclick }]
+// items: [{ label, icon, onclick, checked }]. An item with `checked` (true or false) is a checkbox that says whether it is
+// on; choosing it calls onclick(on) and leaves the menu open with focus on it, so several can be changed in one go.
 function openMenu(anchor, items) {
-  const list = h('div', { class: 'menu', role: 'menu' }, items.map(it => h('button', { type: 'button', class: 'menu-item', role: 'menuitem',
-    onclick: () => { closePopover(); it.onclick(); } }, it.icon ? icon(it.icon, 14) : h('span', { class: 'i i-14' }), h('span', { text: it.label }))));
+  const blank = () => h('span', { class: 'i i-14' });
+  const mark = on => (on ? icon('check', 14) : blank());
+  const list = h('div', { class: 'menu', role: 'menu' }, items.map(it => {
+    const box = typeof it.checked === 'boolean';
+    const b = h('button', { type: 'button', class: 'menu-item', role: box ? 'menuitemcheckbox' : 'menuitem', 'aria-checked': box ? String(it.checked) : null },
+      box ? mark(it.checked) : it.icon ? icon(it.icon, 14) : blank(), h('span', { text: it.label }));
+    b.addEventListener('click', () => {
+      if (!box) { closePopover(); it.onclick(); return; }
+      const on = b.getAttribute('aria-checked') !== 'true';
+      b.setAttribute('aria-checked', String(on));
+      const old = b.firstChild;
+      b.insertBefore(mark(on), old);
+      b.removeChild(old);
+      it.onclick(on);
+      b.focus();
+    });
+    return b;
+  }));
   popover(anchor, list, { role: 'presentation' });
   if (list.firstChild) list.firstChild.focus();
 }

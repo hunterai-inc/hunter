@@ -489,9 +489,9 @@ select.field { appearance: none; padding-right: 30px; }
 @container panel (max-width: 899px) { .todo { grid-template-columns: repeat(3, minmax(0, 1fr)); } .todo-week { grid-column: 1 / -1; } }
 
 /* Accounts, one account, People, Opportunities */
-.need-strip { min-height: 40px; flex: none; display: flex; align-items: center; gap: 14px; padding: 6px 14px; overflow-x: auto; background: var(--bg-sunken); border-bottom: 1px solid var(--line); }
+.need-strip { min-height: 40px; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 14px; background: var(--bg-sunken); border-bottom: 1px solid var(--line); }
 .need-strip > .caveat { flex: 1 1 auto; }
-.need-strip > .legend { flex: none; flex-wrap: nowrap; }
+.need-strip > .legend { flex: 0 1 auto; min-width: 0; }
 .need-strip .legend-item { white-space: nowrap; }
 .account-band { height: 64px; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: var(--bg-sunken); border-bottom: 1px solid var(--line); }
 .account-band .cell-two { line-height: normal; }
@@ -558,7 +558,10 @@ ul.plain { margin: 0; padding-left: 18px; color: var(--text-2); }
 .field-error { color: var(--danger-text); }
 .field[aria-invalid="true"] { border-color: var(--dot-red); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 5px; }
-.form-foot { position: sticky; bottom: 0; z-index: 1; height: 56px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 16px; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-lg) var(--r-lg); background: var(--bg-raised); }
+/* Stuck 12 px above the panel's edge, as at the end of the page, with the card's edge of its own; a band of the
+   page's colour under it hides what scrolls past. */
+.form-foot { position: sticky; bottom: 12px; z-index: 1; height: 56px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 0 -1px -1px; padding: 0 16px; border: 1px solid var(--line); border-radius: 0 0 var(--r-lg) var(--r-lg); background: var(--bg-raised); }
+.form-foot::after { content: ''; position: absolute; left: -2px; right: -2px; top: calc(100% + 1px); height: 12px; background: var(--bg-sunken); pointer-events: none; }
 @container panel (max-width: 719px) { .form-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; } .form-grid > label, .form-label { padding-top: 8px; } }
 .signals { display: flex; flex-direction: column; gap: 12px; }
 .signal { padding: 12px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-raised); }
@@ -566,9 +569,12 @@ ul.plain { margin: 0; padding-left: 18px; color: var(--text-2); }
 .signal-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)) auto; gap: 10px 12px; }
 .signal-remove { grid-column: 7; align-self: end; }
 .signal-field { grid-column: span 2; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.signal-field > label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.signal-field > .field-error { margin: 0; }
 .signal-field.wide { grid-column: 1 / -1; }
 .signal-label { font: 400 12px/16px var(--sans); color: var(--text-3); }
 .signal-tools { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
 .inline-field { display: flex; flex-direction: column; gap: 4px; min-width: 200px; }
-.inline-field.wide { flex: 0 1 320px; }
+.offer-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.signals + .field-error { margin: 0; }
 @container panel (max-width: 719px) { .signal-grid { grid-template-columns: minmax(0, 1fr) auto; } .signal-field { grid-column: 1; } .signal-field.wide { grid-column: 1 / -1; } .signal-remove { grid-column: 2; grid-row: 1; } .signal-tools > .grow { display: none; } }

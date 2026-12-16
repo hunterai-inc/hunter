@@ -16,8 +16,8 @@ PAGES = {
     "/api/sequences/reports": {"contacted", "rates", "by_arm", "by_angle", "need_results", "caveat", "rate_note"},
     "/api/accounts": {"leads", "counts", "tier_counts", "total", "offset", "limit", "need_set", "need_signals", "fits",
                       "tiers"},
-    "/api/people": {"people", "total", "shown"},
-    "/api/opportunities": {"deals", "label", "said", "words", "question"},
+    "/api/people": {"people", "total", "shown", "counts"},
+    "/api/opportunities": {"deals", "open", "overdue", "label", "said", "words", "question"},
     "/api/setup": {"steps", "next", "checklist", "settings", "defaults", "max_daily", "gmail", "domain", "needs", "tiers",
                    "min_tiers", "checks", "paused", "sender"},
 }
@@ -314,3 +314,59 @@ async def test_one_account_carries_its_must_and_nice_counts_and_when_it_was_last
     assert one["must_met"] == row["must_met"] and one["nice_met"] == row["nice_met"]
     assert one["last_checked"] == row["last_checked"] and one["last_checked"]
     assert one["need"] == row["need"]
+
+
+# --- Final wave: every count shown comes from here, over the whole set, not from the rows a page got -----------------
+
+
+async def test_people_count_each_chip_over_everyone_not_only_the_people_shown(con):
+    from hunter.store import log
+
+    from hunter_outreach.dashboard import api
+
+    await drafted(con)
+    body = api.people_list(con)
+    assert body["counts"] == {"all": 1, "emailed": 0, "replied": 0, "ungraded": 0}
+    person = body["people"][0]["id"]
+    log(con, "outreach_sent", "hunter", target=f"prospect:{person}", prospect=person)
+    reply_event(con, person)
+    none_shown = api.people_list(con, limit=0)
+    assert none_shown["people"] == [] and none_shown["shown"] == 0 and none_shown["total"] == 1
+    assert none_shown["counts"] == {"all": 1, "emailed": 1, "replied": 1, "ungraded": 0}
+
+
+async def test_opportunities_count_the_open_and_the_overdue_deals(con, dash, tmp_path):
+    from datetime import date
+
+    sample.generate(tmp_path / "s", deals=40, accounts=10)
+    sample.load(con, tmp_path / "s")
+    body = await get(dash, "/api/opportunities")
+    today = date.today().isoformat()
+    still = count(con, "SELECT COUNT(*) FROM object WHERE type='deal' AND COALESCE(json_extract(props, '$.outcome'), "
+                       "'open')='open'")
+    late = count(con, "SELECT COUNT(*) FROM object WHERE type='deal' AND COALESCE(json_extract(props, '$.outcome'), "
+                      f"'open')='open' AND substr(json_extract(props, '$.close_date'), 1, 10) < '{today}'")
+    assert body["open"] == still and body["overdue"] == late
+    assert body["overdue"] == sum(d["overdue"] for d in body["deals"])
+
+
+async def test_one_account_carries_how_many_need_signals_the_active_set_has(con, dash):
+    from conftest import NEEDS
+
+    from hunter import needs
+
+    account, _ = await drafted(con)
+    assert (await get(dash, f"/api/accounts/{account}"))["need_signals"] == 0
+    needs.save_set(con, NEEDS, "AI receptionists for dental practices", "test")
+    con.commit()
+    body = await get(dash, f"/api/accounts/{account}")
+    assert body["need_signals"] == sum(s["polarity"] == "need" for s in NEEDS) == 3
+
+
+async def test_home_counts_the_things_that_need_the_owner_once_for_the_bell_and_the_badge(con, dash):
+    await drafted(con)
+    reply_event(con, "p-waiting")
+    n = (await get(dash, "/api/home"))["needs_you"]
+    held = sum(x["emails"] for x in n["held"])
+    assert n["count"] == n["approve"] + n["replies"] + held + (1 if n["setup"] else 0)
+    assert n["approve"] == 3 and n["setup"] is not None and n["count"] >= 4

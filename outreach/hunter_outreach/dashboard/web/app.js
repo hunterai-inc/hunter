@@ -13,7 +13,8 @@ const PAGE_META = {
   opportunities: { title: 'Opportunities', icon: 'circle-dollar-sign', href: '#opportunities' },
   setup: { title: 'Setup', icon: 'sliders-horizontal', href: '#setup' },
 };
-const STATE = { q: '', fit: '', tier: '', offset: 0, searching: false };
+// refocus: the control to focus again once the page is drawn after the owner used it (records.js keepFocus)
+const STATE = { q: '', fit: '', tier: '', offset: 0, searching: false, refocus: '' };
 const SIDEBAR_KEY = 'hunter.sidebar';
 const NARROW = '(max-width: 899px)';
 const BROWSER_ASK = 'Open the Hunter dashboard in the browser pane.';
@@ -40,7 +41,18 @@ function ran(result, goodWords) {
   if (then && then.error) toast('It was done, but the step after it failed: ' + (then.note || then.error), 'bad');
   else if (then && then.skipped && then.skipped.length) toast(then.next || goodWords, 'bad');
   else toast(goodWords, 'good');
+  changed();
+}
+
+// After any change (a Confirm, a pause): the page is read again, and so is the bell, whatever page this is. Home sets
+// the bell itself when it is drawn.
+function changed() {
   route();
+  if (parseHash().page !== 'home') refreshBell();
+}
+
+function refreshBell() {
+  return readPage('home').then(d => setNeedsYou(d && d.needs_you ? d.needs_you.count : 0)).catch(() => {});
 }
 
 // ── The sidebar ──
@@ -187,7 +199,9 @@ async function route() {
   } catch (err) {
     view = errorView(err);
   }
+  STATE.refocus = '';   // a control the page drew took it; any other is gone
   clearTimeout(slow);
+  initialDrawn();
   if (since) { const left = 300 - (Date.now() - since); if (left > 0) await new Promise(r => setTimeout(r, left)); }
   if (mine !== renders) return;
   if (view instanceof Node) view = { body: view };
@@ -280,13 +294,15 @@ function openPalette() {
 
 // ── Start ──
 
-// Inside Claude a link to a page moves within the view, and an outside link asks the host to open it.
+// Inside Claude a link to a page moves within the view, and any other link asks the host to open it (every outside
+// link is target=_blank today; this keeps a plain one from navigating the sandboxed frame).
 function onLinkClick(event) {
   const a = event.target && event.target.closest ? event.target.closest('a[href]') : null;
   if (!a || HUNTER.mode !== 'app') return;
   const href = a.getAttribute('href') || '';
-  if (href.startsWith('#')) { event.preventDefault(); go(href); }
-  else if (a.getAttribute('target') === '_blank') { event.preventDefault(); openLink(href); }
+  event.preventDefault();   // nothing may move the view's own frame
+  if (href.startsWith('#')) go(href);
+  else openLink(href);       // the host opens http(s) links only; anything else goes nowhere
 }
 
 async function boot() {

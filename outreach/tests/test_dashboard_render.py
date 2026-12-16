@@ -79,12 +79,12 @@ def test_home_rings_the_bell_only_when_something_needs_the_owner():
           return { dot: document.getElementById('bell-dot').hidden, label: document.getElementById('bell').getAttribute('aria-label') };""",
                            {"/api/home": home_answer(needs_you=needs_you)})
 
-    nothing = {"approve": 0, "replies": 0, "held": [], "setup": None, "next": "Nothing to do."}
-    assert bell(home_answer()["needs_you"]) == {"dot": False, "label": "5 things need you"}   # 3 to approve, 2 held
+    nothing = {"approve": 0, "replies": 0, "held": [], "setup": None, "next": "Nothing to do.", "count": 0}
+    assert bell(home_answer()["needs_you"]) == {"dot": False, "label": "5 things need you"}   # the API's count
     assert bell(nothing) == {"dot": True, "label": "Nothing needs you"}
-    assert bell(dict(nothing, setup={"key": "settings", "label": "Sending settings", "where": "Here."})) == \
+    assert bell(dict(nothing, setup={"key": "settings", "label": "Sending settings", "where": "Here."}, count=1)) == \
         {"dot": False, "label": "1 thing needs you"}
-    assert bell(dict(nothing, replies=2)) == {"dot": False, "label": "2 things need you"}
+    assert bell(dict(nothing, replies=2, count=2)) == {"dot": False, "label": "2 things need you"}
 
 
 NEED_RESULTS = {
@@ -717,7 +717,7 @@ async def test_people_counts_its_chips_over_the_rows_it_shows(con, tmp_path):
 
 
 def test_opportunities_never_show_a_chance_without_its_interval_tier_and_label():
-    answer = {"workspace": WS, "label": "preliminary", "said": "Estimates come from 7 decided deals.",
+    answer = {"workspace": WS, "label": "preliminary", "said": "Estimates come from 7 decided deals.", "open": 2, "overdue": 1,
               "words": "An estimated chance is a share of similar past deals that were won.", "question": "chance of winning",
               "deals": [{"id": 8, "name": "Fleet deal 8", "stage": "Proposal", "amount": 10400, "close_date": "2026-12-01",
                          "overdue": True, "estimate": {"shown": "estimated chance about 35% (90% interval 20% to 50%)",
@@ -873,18 +873,20 @@ async def test_need_signals_are_checked_as_the_brain_checks_them_before_any_prev
         return run_scripts("""
           const view = await js('PAGES').setup(['needs']);
           view.body.find(e => e.tagName === 'BUTTON' && e.textContent === 'Preview and save').click(); await settle(40);
-          return { toasts: document.getElementById('toasts').textContent, posts: calls.filter(c => c[2] === 'POST').map(c => c[3]) };""",
+          return { said: view.body.all('p').filter(e => e.getAttribute('role') === 'alert' && !e.hidden).map(e => e.textContent).join(' '),
+                   posts: calls.filter(c => c[2] === 'POST').map(c => c[3]) };""",
                            answers)
 
+    # said beside the field or the list it concerns (test_dashboard_final_wave.py), never only in a toast
     two = save([signal(), signal(slug="no_booking")])
-    assert "A need set has 3 to 8 need signals; this one has 2." in two["toasts"] and two["posts"] == []
+    assert "A need set has 3 to 8 need signals; this one has 2." in two["said"] and two["posts"] == []
     bad_slug = save([signal(slug="Bad Slug"), signal(slug="b_one"), signal(slug="c_one")])
-    assert "'Bad Slug' is not a usable id" in bad_slug["toasts"] and bad_slug["posts"] == []
+    assert "'Bad Slug' is not a usable id" in bad_slug["said"] and bad_slug["posts"] == []
     no_mark = save([signal(question="Does the site ask callers to leave a message"), signal(slug="b_one"), signal(slug="c_one")])
-    assert "needs a question a website can answer, ending with '?'" in no_mark["toasts"] and no_mark["posts"] == []
+    assert "needs a question a website can answer, ending with '?'" in no_mark["said"] and no_mark["posts"] == []
     only_met = save([signal(polarity="met", points=0), signal(slug="b_one", polarity="met", points=0),
                      signal(slug="c_one", polarity="met", points=0)])
-    assert "At least one need signal must be a sign of need" in only_met["toasts"] and only_met["posts"] == []
+    assert "At least one need signal must be a sign of need" in only_met["said"] and only_met["posts"] == []
     answers["/api/preview"] = {"preview_id": "5-n", "action": "save_needs", "will_happen": "The level is any.", "data_note": "n"}
     good = save([signal(), signal(slug="b_one"), signal(slug="c_one", polarity="met", points=0)])
     sent = good["posts"][0]
