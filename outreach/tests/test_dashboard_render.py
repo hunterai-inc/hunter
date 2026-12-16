@@ -5,7 +5,7 @@ node."""
 import json
 
 import pytest
-from dashboard_js import ALL_PAGES, NODE, WS, WEB, home_answer, real_answers, render_page, render_shell, run_js
+from dashboard_js import ALL_PAGES, NODE, WS, WEB, home_answer, real_answers, render_page, render_shell, run_js, run_scripts
 
 pytestmark = pytest.mark.skipif(not NODE, reason="node is not installed")
 
@@ -161,9 +161,85 @@ def test_inside_claude_the_view_opens_on_the_page_the_tool_named_without_reading
 def test_a_host_that_never_passes_a_call_on_says_so_and_offers_the_browser_pane():
     seen = render_shell({}, "app", before="host.silent = true;",
                         ready="js('HUNTER.timeouts.read = 30; HUNTER.timeouts.initial = 10;');",
-                        after="await settle(80); const b = document.getElementById('page').find(e => e.tagName === 'BUTTON'); if (b) b.click(); await settle(20);")
+                        after="await settle(80); const b = document.getElementById('page').all('button').find(x => x.textContent.startsWith('Ask Claude')); if (b) b.click(); await settle(20);")
     assert "This view cannot reach Hunter here" in seen["page"]
     assert seen["messages"] == [BROWSER_ASK]
+
+
+TRY_AGAIN = "const b = document.getElementById('page').all('button').find(x => x.textContent === 'Try again'); b.click(); await settle(60);"
+
+
+def test_the_cannot_reach_view_has_a_try_again_that_reads_the_same_page_once_the_host_answers():
+    seen = render_shell({"/api/home": home_answer()}, "app", before="host.silent = true;",
+                        ready="js('HUNTER.timeouts.read = 30; HUNTER.timeouts.initial = 10;');",
+                        after="await settle(80); host.silent = false; " + TRY_AGAIN)
+    assert "This view cannot reach Hunter here" not in seen["page"]
+    assert "Home" in seen["title"]
+    assert [c[2]["name"] for c in seen["calls"] if c[0] == "tool"] == ["home", "home"]
+
+
+def test_one_host_error_or_one_slow_read_does_not_cut_off_the_rest_of_the_session():
+    got = run_scripts("""
+      js('HUNTER.timeouts.read = 30');
+      await js('startBridge()');
+      const outcome = async () => { try { await js('readPage')('home'); return 'ok'; } catch (e) { return e.constructor.name; } };
+      const real = host.answer;
+      host.answer = m => m.method === 'tools/call' ? { jsonrpc: '2.0', id: m.id, error: { code: -32603, message: 'busy' } } : real(m);
+      const afterError = await outcome(); const flagError = js('HUNTER.unreachable');
+      host.answer = real; host.silent = true;
+      const afterSilence = await outcome(); const flagSilence = js('HUNTER.unreachable');
+      host.silent = false;
+      const next = await outcome();
+      return { afterError, flagError, afterSilence, flagSilence, next, flag: js('HUNTER.unreachable') };""",
+                      {"/api/home": home_answer()}, "app")
+    assert got == {"afterError": "Unreachable", "flagError": True, "afterSilence": "Unreachable", "flagSilence": True,
+                   "next": "ok", "flag": False}
+
+
+def test_a_call_that_is_answered_leaves_no_give_up_timer_behind():
+    got = run_scripts("""
+      await js('startBridge()');
+      const before = live.size;
+      await js('readPage')('home');
+      return { before, after: live.size };""", {"/api/home": home_answer()}, "app",
+                      before="""const live = new Set(); const real = context.setTimeout;
+                      context.setTimeout = (f, ms) => { const t = real(() => { live.delete(t); f(); }, ms); if (ms >= 1000) live.add(t); return t; };
+                      const realClear = context.clearTimeout; context.clearTimeout = t => { live.delete(t); realClear(t); };""")
+    assert got["after"] == got["before"]
+
+
+def test_the_bridge_ignores_what_is_not_an_answer_from_the_host_to_one_of_its_calls():
+    got = run_scripts("""
+      await js('startBridge()');
+      host.silent = true;
+      const good = { jsonrpc: '2.0', result: { structuredContent: { ok: 'yes' } } };
+      const bad = {
+        'a foreign source': [Object.assign({ id: 0 }, good), { origin: 'elsewhere' }],
+        'an unknown id': [Object.assign({ id: 9999 }, good)],
+        'a string id': [Object.assign({ id: 0 }, good, { id: '0' })],
+        'no data': [null], 'text': ['hello'], 'a number': [42], 'a list': [[1, 2]],
+        'a wrong version': [Object.assign({ id: 0 }, good, { jsonrpc: '1.0' })],
+      };
+      const out = {};
+      for (const [what, [msg, source]] of Object.entries(bad)) {
+        const read = js('readPage')('home').then(v => ({ got: v }), e => ({ failed: e.constructor.name }));
+        const id = js('rpcId');
+        if (msg && typeof msg === 'object' && !Array.isArray(msg) && 'id' in msg && msg.id !== 9999) msg.id = typeof msg.id === 'string' ? String(id) : id;
+        hostSays(msg, source);
+        await settle(5);
+        const kept = id in js('pending');
+        hostSays(Object.assign({ id: id }, good));
+        out[what] = { kept, then: await read };
+      }
+      return out;""", {}, "app")
+    for what, seen in got.items():
+        assert seen == {"kept": True, "then": {"got": {"ok": "yes"}}}, what
+
+
+def test_a_signed_out_pane_shows_the_signed_out_view_not_the_cannot_reach_view():
+    seen = render_shell({}, "fetch", before="context.authFetch = async () => ({ status: 401, ok: false, json: async () => ({}) });")
+    assert "This tab is not signed in" in seen["page"]
+    assert "cannot reach Hunter" not in seen["page"]
 
 
 def test_the_view_follows_the_host_theme_and_the_pane_defaults_to_dark():

@@ -135,7 +135,8 @@ function unreachableView() {
       h('span', { class: 'unreachable-mark' }, brandMark(20), h('span', { class: 'unreachable-dot', 'aria-hidden': 'true' })),
       h('h2', { class: 'unreachable-title', text: UNREACHABLE_TITLE }),
       h('p', { class: 'unreachable-body', text: UNREACHABLE_WORDS }),
-      button({ variant: 'primary', icon: 'message-circle', label: 'Ask Claude to open it in the browser pane', onclick: () => askClaude(BROWSER_ASK) })));
+      button({ variant: 'primary', label: 'Try again', onclick: () => route() }),
+      button({ variant: 'secondary', icon: 'message-circle', label: 'Ask Claude to open it in the browser pane', onclick: () => askClaude(BROWSER_ASK) })));
 }
 
 function errorView(err) {

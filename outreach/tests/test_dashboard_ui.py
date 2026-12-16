@@ -200,5 +200,5 @@ def test_the_view_that_cannot_reach_hunter_has_its_own_look_and_one_way_on():
       const v = js('unreachableView')();
       return { cls: v.className, buttons: v.all('button').map(b => b.textContent), text: v.textContent };""")
     assert "unreachable" in got["cls"].split()
-    assert got["buttons"] == ["Ask Claude to open it in the browser pane"]
+    assert got["buttons"] == ["Try again", "Ask Claude to open it in the browser pane"]
     assert "This view cannot reach Hunter here" in got["text"]

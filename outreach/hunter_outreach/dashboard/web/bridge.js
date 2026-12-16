@@ -8,7 +8,7 @@ const HUNTER = {
   host: {},            // the host context: theme, displayMode, availableDisplayModes, containerDimensions
   initial: null,       // outreach_dashboard's structuredContent: { view, page, name, params, data, version }
   where: '',           // the page shown inside Claude, as '#accounts/12' (a view does not rely on its own URL)
-  unreachable: false,  // set once the host did not pass a tool call on to Hunter
+  unreachable: false,  // the last tool call got no answer or an error from the host; the next one that works clears it
   started: false,      // the host answered ui/initialize and was told we are initialized
   timeouts: { read: 10000, change: 45000, host: 8000, initial: 1500 },
 };
@@ -72,8 +72,8 @@ function rpc(method, params, wait) {
   const id = ++rpcId;
   send({ jsonrpc: '2.0', id: id, method: method, params: params || {} });
   return new Promise(resolve => {
-    pending[id] = resolve;
-    setTimeout(() => { if (pending[id]) { delete pending[id]; resolve({ timedOut: true }); } }, wait || HUNTER.timeouts.host);
+    const giveUp = setTimeout(() => { if (pending[id]) { delete pending[id]; resolve({ timedOut: true }); } }, wait || HUNTER.timeouts.host);
+    pending[id] = answer => { clearTimeout(giveUp); resolve(answer); };
   });
 }
 
@@ -85,10 +85,10 @@ function toolText(result) {
 }
 
 async function viaBridge(name, p) {
-  if (HUNTER.unreachable) throw new Unreachable('unreachable');
   const wait = name === 'hunter_app_page' ? HUNTER.timeouts.read : HUNTER.timeouts.change;
   const answer = await rpc('tools/call', { name: name, arguments: p }, wait);
   if (answer.timedOut || answer.error) { HUNTER.unreachable = true; throw new Unreachable('unreachable'); }
+  HUNTER.unreachable = false;   // the host passed this one on, so it can be reached
   const result = answer.result || {};
   if (result.isError) throw new Error(toolText(result).replace(/^Error executing tool [\w-]+: /, '') || 'Hunter could not do that.');
   if (result.structuredContent && typeof result.structuredContent === 'object') return result.structuredContent;
@@ -124,9 +124,10 @@ function onHostMessage(event) {
   if (event.source !== window.parent) return;
   const m = event.data;
   if (!m || m.jsonrpc !== '2.0') return;
-  if (m.id !== undefined && m.method === undefined) {   // an answer to one of ours
-    const done = pending[m.id];
-    if (done) { delete pending[m.id]; done(m.error ? { error: m.error } : { result: m.result || {} }); }
+  if (m.id !== undefined && m.method === undefined) {   // an answer to one of ours: a number we sent, once
+    const done = typeof m.id === 'number' ? pending[m.id] : null;
+    const result = m.result && typeof m.result === 'object' && !Array.isArray(m.result) ? m.result : {};
+    if (done) { delete pending[m.id]; done(m.error ? { error: m.error } : { result: result }); }
     return;
   }
   if (m.method === 'ui/notifications/tool-result') {

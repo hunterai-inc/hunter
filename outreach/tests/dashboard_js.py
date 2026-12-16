@@ -150,16 +150,14 @@ const window = {
   matchMedia: () => ({ matches: false, addEventListener() {} }),
   localStorage: storage,
 };
-function hostSays(data) { (winListeners.message || []).slice().forEach(f => f({ source: window.parent, data: data })); }
+function hostSays(data, source) { (winListeners.message || []).slice().forEach(f => f({ source: source === undefined ? window.parent : source, data: data })); }
 window.parent = { postMessage(m) {
   sent.push(m);
   const reply = host.answer ? host.answer(m) : undefined;
   if (reply) setTimeout(() => hostSays(reply), 0);
 } };
 const navigator = { platform: 'MacIntel', clipboard: { writeText: async t => { copied.push(t); } } };
-// A long timer (a toast's seven seconds, a call's give-up time) must not keep node alive once the page is done.
-function later(f, ms) { const t = setTimeout(f, ms); if (ms > 1000 && t.unref) t.unref(); return t; }
-const context = vm.createContext({ document, window, navigator, Node: FakeNode, console, setTimeout: later, clearTimeout,
+const context = vm.createContext({ document, window, navigator, Node: FakeNode, console, setTimeout, clearTimeout,
   setInterval, clearInterval, Promise, URLSearchParams, JSON, Object, Array, String, Number, Math, Error, Set, Map,
   Date, RegExp, encodeURIComponent, decodeURIComponent, history: { replaceState() {} },
   requestAnimationFrame: f => setTimeout(f, 0) });
@@ -214,7 +212,9 @@ function report(root) {
 }
 """.replace("%PATHS%", json.dumps(PATHS))
 
-FAIL = "})().catch(e => { console.error(e && e.stack || e); process.exit(1); });"
+# A toast's seven-second removal timer must not hold node open once the page is drawn: leave when stdout has drained.
+FAIL = ("})().then(() => process.stdout.write('', () => process.exit(0)), "
+        "e => { console.error(e && e.stack || e); process.exit(1); });")
 
 
 def run_js(body: str):
