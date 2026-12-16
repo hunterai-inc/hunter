@@ -19,11 +19,11 @@ from hunter import store
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from .. import registry
-from . import api, auth
+from . import api, auth, bundle
 
 WEB = Path(__file__).resolve().parent / "web"
 IDLE_SECONDS = 2 * 3600
@@ -152,13 +152,7 @@ async def _read_async(fn, *args):
         return {**(await fn(con, *args)), "workspace": api.workspace(con)}
 
 
-def _whole(value, default: int = 0) -> int:
-    if value in (None, ""):
-        return default
-    try:
-        return int(value)
-    except ValueError:
-        raise ValueError("offset and limit are whole numbers.") from None
+_whole = api.whole
 
 
 @answer
@@ -285,7 +279,7 @@ def create_app(*, token_path: Path, instance: str, panes: auth.PaneSessions | No
     tokens = auth.TokenStore(token_path, on_change=stop)
 
     async def index(request: Request) -> Response:
-        return FileResponse(WEB / "index.html", media_type=TYPES[".html"])
+        return HTMLResponse(bundle.shell_html(), media_type=TYPES[".html"])
 
     async def favicon(request: Request) -> Response:
         return FileResponse(WEB / "favicon.svg", media_type=TYPES[".svg"])

@@ -725,7 +725,7 @@ def test_without_fcntl_every_tool_loads_and_the_dashboard_says_it_is_not_availab
     done = subprocess.run([sys.executable, "-c", NO_FCNTL], capture_output=True, text=True, env=env, timeout=120)
     assert done.returncode == 0, done.stderr[-2000:]
     got = json.loads(done.stdout.strip().splitlines()[-1])
-    assert len(got["tools"]) == 21 and "outreach_dashboard" in got["tools"] and "next" in got["status"]
+    assert len(got["tools"]) == 25 and "outreach_dashboard" in got["tools"] and "next" in got["status"]
     assert got["dashboard"] == got["command"] == run.NOT_AVAILABLE
     assert run.NOT_AVAILABLE == ("Hunter's dashboard is not available on this computer yet: it has been checked on "
                                  "macOS only. Every other part of Hunter works here.")

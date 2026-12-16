@@ -19,7 +19,11 @@ FIELDS = ("id", "to_email", "subject", "body", "send_at")
 # Who approved an email, in the outreach records. Chat's yes is the owner's ('you', Sellbird's own mark). A
 # dashboard pane may be driven by the owner or by Claude, so its approvals are marked as the pane's, never as 'you'.
 PANE_ACTOR = "dashboard (pane)"
-APPROVERS = ("you", PANE_ACTOR)
+# The dashboard view inside Claude: a click there reaches Hunter as an app-only tool call, which a host that follows
+# MCP Apps never lets the model make. Hunter still cannot prove who clicked, so it is not 'you' either.
+APP_ACTOR = "dashboard (in Claude)"
+DASHBOARD_ACTORS = (PANE_ACTOR, APP_ACTOR)
+APPROVERS = ("you", *DASHBOARD_ACTORS)
 
 
 def fingerprint(item: dict) -> str:
@@ -233,14 +237,14 @@ def preview(con, item_ids=None, include=()) -> dict:
 
 async def _approve(st, item_id: str, actor) -> int:
     """Mark one email approved, only while it still waits for review. Chat's approval is Sellbird's own
-    (approved_by='you'); the dashboard pane's is marked as the pane's, in the same single update."""
-    if actor != PANE_ACTOR:
+    (approved_by='you'); a dashboard's is marked with the dashboard's own actor, in the same single update."""
+    if actor not in DASHBOARD_ACTORS:
         return await st.approve_outbox(item_id)
     async with st._connect() as db:
         cursor = await db.execute(
             "UPDATE outbox SET status='approved', approved_by=?, error='', updated_at=? WHERE id=? AND "
             "status='pending_review'",
-            (PANE_ACTOR, datetime.now(timezone.utc).replace(tzinfo=None).isoformat(), item_id))
+            (actor, datetime.now(timezone.utc).replace(tzinfo=None).isoformat(), item_id))
         await db.commit()
         return cursor.rowcount
 

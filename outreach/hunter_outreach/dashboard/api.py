@@ -7,6 +7,7 @@ agree. Text from websites, replies, imports and Wikidata is returned as data; th
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from contextlib import closing
 from datetime import date, datetime, timezone
@@ -43,12 +44,36 @@ PATTERN_KEYS = ("dimension", "value", "won", "lost", "n", "win_rate", "rest_win_
 SEARCH_KEYS = ("provider", "segment", "found", "new_companies", "known_companies", "added", "known", "skipped", "file",
                "error")
 ESTIMATE_KEYS = ("estimate", "interval", "shown", "tier", "tier_name", "label")
+VIEW_PAGES = ("home", "outbound", "outgoing", "held", "replies", "reports", "accounts", "account", "people",
+              "opportunities", "setup")
+# Claude takes at most 100,000 characters from a view's tool call; keep a margin for the envelope.
+APP_RESULT_CHARS = 90_000
+TOO_LARGE = ("That is too large to show inside Claude. Ask Claude to open the dashboard in your browser pane, where "
+             "it fits.")
+TOO_LARGE_BATCH = ("That batch is too large to show inside Claude in one dialog. Select fewer emails and approve them "
+                   "in parts.")
 
 
 def workspace(con) -> dict:
     name = store.active_workspace()
     demo = name == "demo" or ingest.is_demo(con)
     return {"name": name, "demo": demo, "label": DEMO_LABEL if demo else ""}
+
+
+def whole(value, default: int = 0) -> int:
+    if value in (None, ""):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValueError("offset and limit are whole numbers.") from None
+
+
+def _account_id(value) -> int:
+    text = str(value if value is not None else "").strip()
+    if not re.fullmatch(r"[0-9]{1,12}", text):
+        raise ValueError("An account id is a whole number.")
+    return int(text)
 
 
 # --- shared reads ---------------------------------------------------------------------------------------------
@@ -443,7 +468,7 @@ def previewed_action(con, preview_id: str) -> str | None:
     return json.loads(row["payload"]).get("action") if row else None
 
 
-async def run(con, preview_id: str, action: str | None = None) -> dict:
+async def run(con, preview_id: str, action: str | None = None, actor: str = ACTOR) -> dict:
     """Run a preview the owner confirmed, as the owner. Only previews of the four dashboard actions; and when the
     page names the action it previewed, the preview must be for that action."""
     _same_workspace()
@@ -454,13 +479,76 @@ async def run(con, preview_id: str, action: str | None = None) -> dict:
         raise ValueError(f"The dashboard runs only previews of {', '.join(ALLOWED)}. Ask Claude to run that one in chat.")
     if action is not None and action != found:
         raise ValueError("That preview was made for another action. Preview it again here.")
-    return await registry.run(con, preview_id, ACTOR)
+    return await registry.run(con, preview_id, actor)
 
 
-async def pause(reason: str = "") -> dict:
+async def pause(reason: str = "", actor: str = ACTOR) -> dict:
     """Stop every send at once, on the workspace the sender sends from, as outreach_pause does."""
     workspace_ = login.sender_workspace() or store.active_workspace()
     with closing(store.connect(workspace_)) as con:
         st = await sb.state(workspace_)
-        await sender.pause(con, st, " ".join(str(reason or "").split())[:200] or "Paused from the dashboard", actor=ACTOR)
+        await sender.pause(con, st, " ".join(str(reason or "").split())[:200] or "Paused from the dashboard", actor=actor)
     return {"paused": True, "workspace": workspace_}
+
+
+# --- The view inside Claude: one entry for every page, under the host's size limit -------------------------------
+
+_READS = {"outbound": outbound, "outgoing": outgoing, "held": held, "replies": replies_tab, "reports": reports,
+          "people": people_list, "opportunities": opportunities}
+
+
+async def page(con, name: str, params=None) -> dict:
+    """What GET /api/<page> answers, by page name, with the workspace it describes: the same functions, so the view
+    inside Claude and the browser pane show the same thing."""
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        raise ValueError("The params must be an object.")
+    if name == "home":
+        out = await home(con)
+    elif name == "setup":
+        out = await setup_page(con)
+    elif name == "accounts":
+        out = accounts(con, str(params.get("fit") or ""), str(params.get("tier") or ""), str(params.get("q") or ""),
+                       whole(params.get("offset")), whole(params.get("limit"), PAGE_SIZE))
+    elif name == "account":
+        out = account(con, _account_id(params.get("id")))
+    elif name in _READS:
+        out = _READS[name](con)
+    else:
+        raise ValueError(f"'{name}' is not a dashboard page. Use one of: {', '.join(VIEW_PAGES)}.")
+    return {**out, "workspace": workspace(con)}
+
+
+def _size(data) -> int:
+    return len(json.dumps(data, ensure_ascii=False, default=str))
+
+
+def for_view(data: dict, limit: int = APP_RESULT_CHARS, too_large: str = TOO_LARGE) -> dict:
+    """Data as plain JSON for the view inside Claude, under the host's limit. A company's saved pages are cut, all to
+    the same length, each saying where, before anything is refused."""
+    plain = json.loads(json.dumps(data, ensure_ascii=False, default=str))
+    if _size(plain) <= limit:
+        return plain
+    found = plain.get("pages") if isinstance(plain, dict) else None
+    if isinstance(found, list) and found:
+        texts = [str(p.get("text") or "") for p in found]
+        cuts = [p.get("text_cut_at") for p in found]
+
+        def cut(n: int) -> None:
+            for p, text, was in zip(found, texts, cuts):
+                p["text"] = text[:n]
+                p["text_cut_at"] = n if len(text) > n else was
+
+        low, high = 0, max(len(t) for t in texts)
+        while low < high:
+            mid = (low + high + 1) // 2
+            cut(mid)
+            if _size(plain) <= limit:
+                low = mid
+            else:
+                high = mid - 1
+        cut(low)
+        if _size(plain) <= limit:
+            return plain
+    raise ValueError(too_large)
