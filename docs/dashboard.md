@@ -3,6 +3,9 @@
 Hunter's dashboard shows outreach and your deals in one place, beside the chat. It runs on this computer only,
 reads the same records the chat reads, and changes nothing until you press **Confirm**.
 
+It has been checked on macOS only. Where Python has no POSIX file locks (Windows), Claude says the dashboard is not
+available on this computer yet, and every other outreach tool still works.
+
 ## Opening it
 
 Say "open the Hunter dashboard" (or "show me my leads", "let me approve the emails"). Claude calls

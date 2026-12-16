@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import fcntl
 import json
 import sys
 import time
@@ -18,10 +17,16 @@ from hunter import store
 from . import sb
 
 INTERVAL = 60
+NO_SENDER_HERE = "The background sender works on macOS only in this version."
 
 
 def lock():
-    """An exclusive lock on this workspace's sender, or None when another sender holds it."""
+    """An exclusive lock on this workspace's sender, or None when another sender holds it. fcntl is imported here,
+    not at the top, so that the MCP server, which starts through this module, loads where it is missing."""
+    try:
+        import fcntl
+    except ImportError:
+        raise SystemExit(NO_SENDER_HERE) from None
     file = sb.folder() / "sender.lock"
     file.parent.mkdir(parents=True, exist_ok=True)
     handle = file.open("w")
@@ -91,6 +96,8 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "dashboard":
         from .dashboard import run
 
+        if not run.available():
+            raise SystemExit(run.NOT_AVAILABLE)
         if args.stop:
             print("Hunter's dashboard stopped." if run.stop() else "No dashboard was running for this workspace.")
         elif args.port:

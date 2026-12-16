@@ -684,3 +684,48 @@ def test_the_log_is_cut_back_when_it_grows_too_large(con):
 
 def test_a_link_can_open_the_held_view():
     assert run.link({"url": "http://127.0.0.1:5577"}, "c" * 43, "sequences/held").endswith("&page=sequences/held")
+
+
+NO_FCNTL = r"""
+import asyncio, builtins, json, sys
+
+real = builtins.__import__
+
+
+def blocked(name, globals=None, locals=None, fromlist=(), level=0):
+    # As on Windows: no fcntl for Hunter's own modules. (Python's subprocess imports it on macOS, so only Hunter's
+    # imports are blocked, not the module itself.)
+    if name == "fcntl" and str((globals or {}).get("__name__", "")).startswith("hunter"):
+        raise ModuleNotFoundError("No module named 'fcntl'", name="fcntl")
+    return real(name, globals, locals, fromlist, level)
+
+
+builtins.__import__ = blocked
+from mcp.server.mcpserver.exceptions import ToolError
+
+from hunter_outreach import cli, mcp_server  # cli is how the plugin starts the server
+
+out = {"tools": sorted(t.name for t in asyncio.run(mcp_server.server.list_tools()))}
+out["status"] = sorted(asyncio.run(mcp_server.outreach_status()))
+try:
+    asyncio.run(mcp_server.outreach_dashboard())
+except ToolError as error:
+    out["dashboard"] = str(error)
+try:
+    cli.main(["dashboard"])
+except SystemExit as stop:
+    out["command"] = str(stop.code)
+print(json.dumps(out))
+"""
+
+
+def test_without_fcntl_every_tool_loads_and_the_dashboard_says_it_is_not_available_here(tmp_path):
+    env = {k: v for k, v in os.environ.items() if k != "HUNTER_WORKSPACE"}
+    env.update(HUNTER_HOME=str(tmp_path / "home"), SELLBIRD_HOME=str(tmp_path / "sellbird"))
+    done = subprocess.run([sys.executable, "-c", NO_FCNTL], capture_output=True, text=True, env=env, timeout=120)
+    assert done.returncode == 0, done.stderr[-2000:]
+    got = json.loads(done.stdout.strip().splitlines()[-1])
+    assert len(got["tools"]) == 21 and "outreach_dashboard" in got["tools"] and "next" in got["status"]
+    assert got["dashboard"] == got["command"] == run.NOT_AVAILABLE
+    assert run.NOT_AVAILABLE == ("Hunter's dashboard is not available on this computer yet: it has been checked on "
+                                 "macOS only. Every other part of Hunter works here.")

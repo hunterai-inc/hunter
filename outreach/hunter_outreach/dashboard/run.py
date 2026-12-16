@@ -11,11 +11,13 @@ One dashboard per workspace: a running dashboard holds an exclusive flock on <wo
 its whole life, with its process id written in it, so a second one exits at once and --stop can find the holder even
 when the address file is gone. ensure() serialises on <workspace>/outreach/dashboard-start.lock, so two opens at once
 start one dashboard, and it never starts another while one holds the lock.
+
+The locks are POSIX file locks (fcntl), imported only when a lock is taken. Where Python has no fcntl (Windows),
+everything else in outreach still loads, and the dashboard says plainly that it is not available on this computer.
 """
 
 from __future__ import annotations
 
-import fcntl
 import hmac
 import json
 import os
@@ -45,6 +47,8 @@ ALREADY_RUNNING = ("Hunter's dashboard is already running for this workspace. As
                    "stopped.")
 PAGE = re.compile(r"^(home|outbound|sequences(/(outgoing|held|replies|reports))?|accounts(/[0-9]{1,12})?|people|"
                   r"opportunities|setup)$")
+NOT_AVAILABLE = ("Hunter's dashboard is not available on this computer yet: it has been checked on macOS only. "
+                 "Every other part of Hunter works here.")
 OPEN_ADVICE = ("Open this link in your browser pane: it opens Hunter's dashboard there, already signed in. It works "
                "once, within two minutes, on this computer only. Never paste it anywhere else. Confirm, Approve and "
                "Resume in the dashboard are the owner's clicks, never yours.")
@@ -70,6 +74,25 @@ def start_lock_file() -> Path:
     return sb.folder() / "dashboard-start.lock"
 
 
+def _locks():
+    """The fcntl module, imported here and not at the top so that outreach loads where it is missing; or ValueError
+    with NOT_AVAILABLE there."""
+    try:
+        import fcntl
+    except ImportError:
+        raise ValueError(NOT_AVAILABLE) from None
+    return fcntl
+
+
+def available() -> bool:
+    """Whether this computer has the file locks the dashboard needs."""
+    try:
+        _locks()
+    except ValueError:
+        return False
+    return True
+
+
 def _open_lock(path: Path, flags: int = os.O_RDWR | os.O_CREAT) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o600)
@@ -79,6 +102,7 @@ def hold(tries: int = 5) -> int | None:
     """Take this workspace's dashboard lock for this process and write its id there: the open file, kept for the
     process's life, or None when another dashboard holds it. A few quick tries, because holder() takes the lock for
     an instant to look."""
+    fcntl = _locks()
     fd = _open_lock(lock_file())
     for attempt in range(tries):
         try:
@@ -97,6 +121,7 @@ def hold(tries: int = 5) -> int | None:
 def holder() -> int | None:
     """The process id of the dashboard that holds this workspace's lock (0 when it has not written it yet), or None
     when no dashboard holds it."""
+    fcntl = _locks()
     try:
         fd = _open_lock(lock_file(), os.O_RDONLY)
     except FileNotFoundError:
@@ -116,6 +141,7 @@ def holder() -> int | None:
 @contextmanager
 def _starting():
     """One open at a time per workspace: a second caller waits here until the first has its dashboard."""
+    fcntl = _locks()
     fd = _open_lock(start_lock_file())
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
