@@ -22,19 +22,47 @@ KEY_NAMES = (
 MAX_KEY = 300
 
 
+UNAVAILABLE = ("This computer has no keychain Hunter can use, so Gmail can't be connected and no keys can be saved here. "
+               "Nothing will send from this computer. Use a Mac, or a computer with a desktop keychain such as "
+               "GNOME Keyring or KWallet.")
+_ERRORS = (keyring.errors.KeyringError, keyring.errors.InitError, keyring.errors.NoKeyringError)
+
+
+class Unavailable(ValueError):
+    """The computer has no usable keychain. The message is plain words for the owner."""
+
+    def __init__(self):
+        super().__init__(UNAVAILABLE)
+
+
+def available() -> bool:
+    """True when the keychain can be read. A computer with no keychain, or a locked one, counts as unavailable."""
+    try:
+        keyring.get_password(SERVICE, "availability-check")
+        return True
+    except _ERRORS:
+        return False
+
+
 def get(name: str) -> str | None:
-    return keyring.get_password(SERVICE, name)
+    try:
+        return keyring.get_password(SERVICE, name)
+    except _ERRORS:
+        return None
 
 
 def put(name: str, value: str) -> None:
-    keyring.set_password(SERVICE, name, value)
+    try:
+        keyring.set_password(SERVICE, name, value)
+    except _ERRORS:
+        raise Unavailable() from None
 
 
 def forget(name: str) -> None:
     try:
         keyring.delete_password(SERVICE, name)
-    except keyring.errors.PasswordDeleteError:
-        pass
+    except _ERRORS:
+        pass  # PasswordDeleteError is a KeyringError: nothing stored, or no keychain, so nothing to forget
 
 
 class Tokens:

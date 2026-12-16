@@ -18,7 +18,7 @@ SETTINGS = {"sender_name": "Sam Rivera", "address": "sam@owner.example",
 
 
 def test_the_outreach_server_speaks_mcp_over_stdio(tmp_path):
-    env = {k: v for k, v in os.environ.items() if k != "HUNTER_WORKSPACE"}
+    env = {k: v for k, v in os.environ.items() if k not in ("HUNTER_WORKSPACE", "PYTHON_KEYRING_BACKEND")}
 
     async def scenario():
         params = StdioServerParameters(command=sys.executable, args=["-m", "hunter_outreach", "mcp"],

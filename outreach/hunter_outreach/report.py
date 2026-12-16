@@ -12,7 +12,7 @@ from datetime import datetime
 from hunter import analyze, checks, platforms
 from hunter.store import log
 
-from . import allocate, login, plan, sb, settings, setup, target
+from . import allocate, keychain, login, plan, sb, settings, setup, target
 
 
 def _count(con, type_: str) -> int:
@@ -106,8 +106,10 @@ async def status(con) -> dict:
              "target": target.current(con) is not None or plan.current(con) is not None,
              "checks": checks.active_set(con) is not None,
              "sender_started": (sender_state := login.state()) == "current", "sender_stale": sender_state == "stale"}
+    no_keychain = bool(s) and not keychain.available()  # settings come first; then Gmail needs a keychain
     return {
-        "setup": ready, "paused": await st.get_setting("sending_paused") or None,
+        "setup": ready, "keychain": keychain.UNAVAILABLE if no_keychain else None,
+        "paused": await st.get_setting("sending_paused") or None,
         "emails": {"drafted": counts["pending_review"], "approved_waiting": counts["approved"], "sent": counts["sent"],
                    "cancelled": counts["cancelled"], "failed": counts["failed"], "outcome_unknown": counts["sending"]},
         "held": [{"reason": reason, "emails": n} for reason, n in held.most_common()],
@@ -117,7 +119,7 @@ async def status(con) -> dict:
             "SELECT payload FROM event WHERE type='outreach_unsubscribe_unmatched' ORDER BY id DESC LIMIT 20")],
         # shown until Gmail is connected, so it is still there when Claude reads the status after saving settings
         "checklist": None if ready["gmail"] else {"items": list(setup.CHECKLIST), "note": setup.NOT_ADVICE},
-        "next": _next(con, s, ready, counts),
+        "next": keychain.UNAVAILABLE if no_keychain else _next(con, s, ready, counts),
     }
 
 
