@@ -267,7 +267,7 @@ async def test_the_confirm_dialog_shows_every_email_in_full_the_left_out_and_the
                             split=split, caveat="At these volumes the plan steers the next batch.")
     got = run_scripts(APPROVE_FLOW + "return dialog.textContent;", answers, transport="app")
     for words in ("This approves 1 email.", "Every email in this batch (1)", "Email 1 to ana@lakeview.example at Lakeview Dental",
-                  "UK haulage × Audit", "Earliest send 2026-12-16 09:00", "Subject 1", "THE END", "Left out",
+                  "UK haulage × Audit", "Earliest send: 2026-12-16 09:00", "Subject 1", "THE END", "Left out",
                   "bo@harbor.example: Not sendable", "How this batch splits between the plan’s groups", "Live", "50%",
                   "At these volumes the plan steers the next batch."):
         assert words in got, words
@@ -469,8 +469,21 @@ def test_inside_claude_the_view_opens_on_the_page_the_tool_named_without_reading
     seen = render_shell({}, "app", before=f"host.first = {json.dumps(first)};")
     assert "Accounts" in seen["title"] or "Lakeview Dental" in seen["title"]
     assert "Lakeview Dental" in seen["text"]  # title, actions, bar and page together
-    assert not [c for c in seen["calls"] if c[0] == "tool"]
+    # the account is not read again; Home is read once, for the bell only
+    assert [c[2] for c in seen["calls"] if c[0] == "tool"] in ([], [{"name": "home", "params": {}}])
     assert seen["sent"][:2] == ["ui/initialize", "ui/notifications/initialized"]
+
+
+def test_a_view_opened_on_another_page_than_home_rings_the_bell_from_the_start():
+    """Fable minor 3: the bell had no dot until Home was drawn; opened on Sequences it now reads Home's count once."""
+    people = {"workspace": WS, "people": [], "total": 0, "shown": 0, "counts": {}}
+    first = {"view": "dashboard", "page": "people", "name": "people", "params": {}, "data": people}
+    seen = run_scripts(f"""
+      host.first = {json.dumps(first)};
+      await js('boot()'); await settle(40);
+      return {{ dot: document.getElementById('bell-dot').hidden, label: document.getElementById('bell').getAttribute('aria-label'),
+               title: document.getElementById('title').textContent }};""", {"/api/home": home_answer()}, transport="app")
+    assert seen == {"dot": False, "label": "5 things need you", "title": "People"}
 
 
 def test_a_host_that_never_passes_a_call_on_says_so_and_offers_the_browser_pane():

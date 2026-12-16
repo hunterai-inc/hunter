@@ -127,6 +127,14 @@ def daily_cap(s: dict, today: date) -> int:
     return ramp.daily_cap(s["daily_limit"], today)
 
 
+def _day(text: str) -> str:
+    """'2026-11-01' as the dashboard says a day: 'Sun 01 Nov 2026'."""
+    try:
+        return date.fromisoformat(str(text)).strftime("%a %d %b %Y")
+    except ValueError:
+        return str(text)
+
+
 def _describe(con, target_id, inputs):
     s = validate(con, inputs)
     _, removed = do_not_contact_change(con, inputs, s["postal_address"], s["opt_out_line"])
@@ -136,7 +144,8 @@ def _describe(con, target_id, inputs):
              "Amounts show as plain numbers, with no currency.")
     return "outreach:settings", (
         f"This saves the outreach settings. Emails go from {s['sender_name']} <{s['address']}>, at most "
-        f"{s['daily_limit']} a day, starting at {RAMP_START} a day from {s['ramp_start']} and rising by {RAMP_STEP} "
+        f"{s['daily_limit']} a day, starting at {RAMP_START} a day from {_day(s['ramp_start'])} and rising by "
+        f"{RAMP_STEP} "
         f"each day, between {s['hours_start']} and {s['hours_end']} on weekdays in each recipient's time zone. "
         f"Every email ends with {s['postal_address']} and the line \"{s['opt_out_line']}\". "
         f"{gone}Never emailed: {len(s['do_not_contact'])} addresses or domains on your do-not-contact list. "

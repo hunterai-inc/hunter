@@ -36,7 +36,8 @@ def sender_time(send_at, zone):
     """The not-before time exactly as the batch preview words it (batch._local), without its trailing clause."""
     from hunter_outreach import batch
 
-    return batch._local(send_at, ZoneInfo(zone)).split(", or ")[0]
+    before = datetime(2000, 1, 1, tzinfo=timezone.utc)   # as it reads while the time is still to come
+    return batch._local(send_at, ZoneInfo(zone), now=before).split(", or ")[0]
 
 
 OPEN_DRAWER = """
@@ -57,8 +58,10 @@ def test_outgoing_shows_not_before_in_the_owner_s_zone_as_the_confirm_dialog_doe
       return { cells, drawer: root.find(e => e.tagName === 'ASIDE').textContent };""", answers)
     shown = sender_time(send_at, CHICAGO)
     assert shown == "Tue 01 Dec 2026, 09:00 CST"
-    # in the table a time that has passed says the email goes once approved; the drawer keeps the time with its zone
+    # in the table a time that has passed says the email goes once approved; the drawer says so too, in the same
+    # words as the confirm dialog (batch._local), and keeps the time with its zone (Fable minor 4)
     assert "As soon as approved" in got["cells"] and shown in got["drawer"]
+    assert "As soon as approved, in the recipient's working hours (its earliest time, " + shown + ", has passed)" in got["drawer"]
     assert "15:00" not in got["drawer"] and "15:00" not in " ".join(got["cells"])
 
 

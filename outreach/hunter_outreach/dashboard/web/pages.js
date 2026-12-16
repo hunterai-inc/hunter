@@ -227,6 +227,15 @@ function earliest(ts, zone) {
   return p.weekday + ' ' + Number(p.day) + ' ' + p.month + ', ' + p.hour + ':' + p.minute;
 }
 
+// The drawer's earliest send, in the confirm dialog's words (batch._local): a time already passed says the email goes
+// once approved, and keeps the time it had.
+function earliestLong(ts, step, zone) {
+  const at = instant(ts);
+  const stamp = zoned(ts, zone);
+  if (!at || at.getTime() > Date.now()) return stamp;
+  return 'As soon as approved' + (Number(step) > 1 ? ' and after the email before it' : '') + ", in the recipient's working hours (its earliest time, " + stamp + ', has passed)';
+}
+
 function zoneName(zone) { return zoneParts(new Date(), zone).timeZoneName; }
 
 const MONTHS = { Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06', Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12' };
@@ -350,7 +359,7 @@ function batchDetails(shown) {
   shown.emails.forEach(e => parts.push(h('div', { class: 'mail-card' },
     h('div', { class: 'mail-meta' }, h('span', { text: 'Email ' + e.step + ' to ' + e.to + (e.company ? ' at ' + e.company : '') }),
       e.arm ? chip(e.arm) : null, e.also_contacted && e.also_contacted.length ? chip('Another tool already emailed this person', 'amber') : null,
-      h('span', { text: 'Earliest send ' + e.not_before })),
+      h('span', { text: 'Earliest send: ' + e.not_before })),
     h('p', { class: 'mail-subject', text: e.subject }), h('div', { class: 'mail-body', text: e.body }))));
   if (shown.left_out && shown.left_out.length) {
     parts.push(h('p', { class: 'group-label', text: 'Left out' }), h('div', { class: 'list' }, shown.left_out.map(x => h('div', { class: 'list-row static', text: x.to + ': ' + x.reason }))));
@@ -397,7 +406,7 @@ function emailDetails(g, e, zone) {
   const draw = (x, loading) => append(clear(box), [
     h('p', { class: 'mail-subject', text: x.subject }),
     kv([['To', x.person ? x.person + ' <' + x.to + '>' : x.to], ['Need', needChip(g.need)], x.arm_name ? ['Plan group', x.arm_name] : null,
-      x.angle ? ['Angle', x.angle] : null, ['Earliest send', zoned(x.send_at, zone)]]),
+      x.angle ? ['Angle', x.angle] : null, ['Earliest send', earliestLong(x.send_at, x.step, zone)]]),
     h('div', { class: cls('mail-body', loading && 'loading'), text: x.body !== undefined && x.body !== null ? x.body : (x.preview || '') + (x.preview ? '…' : '') })]);
   draw(e, e.body === undefined);
   if (e.body === undefined) {

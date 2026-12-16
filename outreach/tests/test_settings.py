@@ -91,3 +91,9 @@ def test_the_preview_names_the_size_of_the_do_not_contact_list(con):
     save_settings(con, do_not_contact=["rival.example", "a@b.example"])
     shown = actions.preview(con, "save_outreach_settings", 0, SETTINGS)
     assert "Never emailed: 2 addresses or domains" in shown["will_happen"]
+
+
+def test_the_settings_preview_says_the_ramp_s_first_day_as_a_day_not_a_key(con):
+    """Fable minor 4: "from Sun 01 Nov 2026", the dashboard's date style, not "from 2026-11-01"."""
+    shown = actions.preview(con, "save_outreach_settings", 0, SETTINGS)
+    assert "a day from Sun 01 Nov 2026 and rising" in shown["will_happen"] and "2026-11-01" not in shown["will_happen"]

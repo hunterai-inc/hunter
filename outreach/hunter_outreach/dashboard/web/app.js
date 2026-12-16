@@ -51,7 +51,7 @@ function ran(result, goodWords) {
 }
 
 // After any change (a Confirm, a pause): the page is read again, and so is the bell, whatever page this is. Home sets
-// the bell itself when it is drawn.
+// the bell itself when it is drawn; boot reads it for any other first page.
 function changed() {
   route();
   if (parseHash().page !== 'home') refreshBell();
@@ -354,7 +354,10 @@ async function boot() {
     const scheme = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)');
     if (scheme && scheme.addEventListener) scheme.addEventListener('change', applyHost);
   }
-  return route();
+  const shown = route();
+  // Home sets the bell when it is drawn; opened on any other page, the bell reads Home's count once from the start.
+  if (parseHash().page !== 'home') refreshBell();
+  return shown;
 }
 
 document.addEventListener('DOMContentLoaded', () => { boot(); });

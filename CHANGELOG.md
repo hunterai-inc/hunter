@@ -61,7 +61,10 @@ still change behaviour.
   have gone through. Check this page before you try again." and reads the page again.
 - Times in the owner's sending zone. Dates read like "16 Dec", in the zone saved in the sending settings, chosen
   from a list of time zones. Outgoing heads its column "Earliest send" with the zone named once, and a time already
-  passed reads "As soon as approved". Its "Scheduled, next 7 days" strip starts with "Due now": emails whose
+  passed reads "As soon as approved", and the email's sheet and the approval preview say the same: "As soon as
+  approved, in the recipient's working hours (its earliest time, Tue 01 Dec 2026, 09:00 CST, has passed)". The
+  settings preview gives the ramp's first day as "Sun 01 Nov 2026". Its "Scheduled, next 7 days" strip starts with
+  "Due now": emails whose
   earliest time is today or has passed. A follow-up still waits for the email before it.
 - At most 50 emails in one dashboard approval, in the pane and in the view. With more selected, Approve keeps its
   count, is marked unavailable (with a tooltip) and says why when clicked, and a line under the filter bar, which
@@ -85,8 +88,8 @@ still change behaviour.
   such page, so its row stays plain. A link to a company without a page says "Hunter has no page for this company."
   instead of naming Sellbird and an id.
 - One count for the bell and the Needs you badge (`needs_you.count`): each email to approve, each reply to sort,
-  each held email, and 1 for a missing setup step. The bell opens Home with Needs you in view, and is read again
-  after any change.
+  each held email, and 1 for a missing setup step. The bell opens Home with Needs you in view, is read once when
+  the view opens on any other page than Home, and is read again after any change.
 - Setup takes the daily limit as digits only: "1e1", "20.0", "0x14" and "+20" are refused before any preview,
   never read as 10 or 20. A mistake in a need signal is said beside its field.
 - Need ranking. After the fit checks, Claude drafts 3 to 8 need signals from your own site: signs

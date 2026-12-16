@@ -130,9 +130,15 @@ def _apply(con, target_id, inputs, actor):
     return {"approved": {r["id"]: fingerprint(r) for r in _check(inputs)}}
 
 
-def _local(send_at: str, zone: ZoneInfo) -> str:
-    when = datetime.fromisoformat(send_at).replace(tzinfo=timezone.utc).astimezone(zone)
-    return when.strftime("%a %d %b %Y, %H:%M %Z") + ", or the recipient's next working hours after it"
+def _local(send_at: str, zone: ZoneInfo, step: int = 1, now: datetime | None = None) -> str:
+    """An email's earliest send in the owner's zone. A time already passed reads as the dashboard's table says it: the
+    email goes once approved (a follow-up after the email before it), with the time it had."""
+    at = datetime.fromisoformat(send_at).replace(tzinfo=timezone.utc)
+    stamp = at.astimezone(zone).strftime("%a %d %b %Y, %H:%M %Z")
+    if at <= (now or datetime.now(timezone.utc)):
+        after = " and after the email before it" if int(step or 1) > 1 else ""
+        return f"As soon as approved{after}, in the recipient's working hours (its earliest time, {stamp}, has passed)"
+    return stamp + ", or the recipient's next working hours after it"
 
 
 def _plan_inputs(con, v: dict, rows: list[dict], inputs: dict) -> None:
@@ -234,7 +240,7 @@ def preview(con, item_ids=None, include=(), origin: str | None = None) -> dict:
         emails.append({"id": r["id"], "step": r["step"], "to": r["to_email"],
                        "person": " ".join(filter(None, [who.get("first_name"), who.get("last_name")])) or None,
                        "company": who.get("company"), "subject": r["subject"], "body": r["body"],
-                       "not_before": _local(r["send_at"], zone), "angle": why.get("angle"),
+                       "not_before": _local(r["send_at"], zone, r["step"]), "angle": why.get("angle"),
                        "sources": why.get("sources", []), "arm": bound.get(r["id"]),
                        "also_contacted": elsewhere.get(sendcheck.canonical(r["to_email"]), [])})
     if v and rows:
