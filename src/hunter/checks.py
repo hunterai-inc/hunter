@@ -216,15 +216,33 @@ def lead_state(con, account_id: int) -> str:
     return {"release_lead": "released", "cancel_lead": "cancelled"}[last[1]] if last else ""
 
 
-def recheck_pending(con, account_id: int) -> bool:
+def recheck_asked(con, account_id: int) -> bool:
+    """True while the owner's recheck_lead waits for a new reading: the site is read again for it."""
     asked = _last_action(con, account_id, ("recheck_lead",))
-    if not asked:
-        return False
-    done = con.execute(
+    return bool(asked) and asked[0] > _last_reading(con, account_id)
+
+
+def recheck_pending(con, account_id: int) -> bool:
+    """True while the fit reading waits to be made again: the owner asked for a recheck, or the pages it stood on
+    were read again (pages_reread) to fill in need signals. Its answers do not count until then."""
+    marks = [a[0] for a in (_last_action(con, account_id, ("recheck_lead",)),) if a]
+    reread = con.execute("SELECT MAX(id) FROM event WHERE type='pages_reread' AND json_extract(payload, '$.target')=?",
+                         (f"account:{account_id}",)).fetchone()[0]
+    marks += [reread] if reread else []
+    return bool(marks) and max(marks) > _last_reading(con, account_id)
+
+
+def _last_reading(con, account_id: int) -> int:
+    return con.execute(
         "SELECT MAX(id) FROM event WHERE type='lead_checked' AND json_extract(payload, '$.target')=?",
         (f"account:{account_id}",),
-    ).fetchone()[0]
-    return not done or asked[0] > done
+    ).fetchone()[0] or 0
+
+
+def pages_reread(con, account_id: int) -> None:
+    """The pages a fit reading stood on were read again: the reading waits to be made again (recheck_pending).
+    Does not commit."""
+    log(con, "pages_reread", "hunter", target=f"account:{account_id}")
 
 
 def carry_readings(con, old_id: int, new_id: int) -> int:

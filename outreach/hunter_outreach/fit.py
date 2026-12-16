@@ -41,8 +41,8 @@ def _all_unclear(con, account: int, current: dict, reason: str) -> None:
 
 
 def _unread(con, account: int, current: dict, need_set: dict | None, reason: str, fit_missing: bool) -> None:
-    """Record a company whose site gave nothing to read. Its checks become unclear only when they were missing:
-    a fit reading already made is never overwritten by a refill of need signals."""
+    """Record a company whose site gave nothing to read. Its checks become unclear only when they were missing (or
+    the pages they stood on were just replaced): a fit reading is never overwritten when the site could not be read."""
     if fit_missing:
         _all_unclear(con, account, current, reason)
     if need_set:
@@ -54,26 +54,33 @@ def _fresh(saved: list[dict], domain: str) -> list[dict]:
     return [p for p in saved if p["text"] and (p["fetched_at"] or "") >= cutoff and checks.on_site(p["url"], domain)]
 
 
-async def _read(con, lead: dict, current: dict, need_set: dict | None, fit_missing: bool, web, sleep) -> bool:
-    """Make sure the company's pages are saved. False when it was recorded as unread instead."""
+async def _read(con, lead: dict, current: dict, need_set: dict | None, fit_missing: bool, web, sleep) -> str:
+    """Make sure the company's pages are saved: 'reused' when fresh pages were kept, 'read' when the site was read
+    again, '' when it was recorded as unread instead.
+
+    Reading the site again to fill in need signals replaces the pages its fit answers stood on, so the fit is asked
+    again too, and its email waits until it is answered (checks.pages_reread).
+    """
     account, domain = lead["account_id"], ingest.norm_domain(lead["domain"])
     if not checks.own_site(domain):
         _unread(con, account, current, need_set, checks.NO_SITE, fit_missing)
-        return False
-    if not checks.recheck_pending(con, account) and _fresh(checks.pages(con, account), domain):
-        return True
+        return ""
+    if not checks.recheck_asked(con, account) and _fresh(checks.pages(con, account), domain):
+        return "reused"
     try:
         found = await pages.read_site(domain, web, sleep=sleep)
     except pages.Unreadable as why:
         _unread(con, account, current, need_set, f"couldn't read the website: {why}", fit_missing)
-        return False
+        return ""
     for page in found:
         checks.save_page(con, account, page["url"], page["text"])
+    if not fit_missing:
+        checks.pages_reread(con, account)
     con.commit()
     if not any(p["text"].strip() for p in found):
-        _unread(con, account, current, need_set, NO_TEXT, fit_missing)
-        return False
-    return True
+        _unread(con, account, current, need_set, NO_TEXT, True)
+        return ""
+    return "read"
 
 
 async def next_company(con, *, http=None, sleep=asyncio.sleep) -> dict:
@@ -98,8 +105,10 @@ async def next_company(con, *, http=None, sleep=asyncio.sleep) -> dict:
             if tried >= READS_PER_CALL:
                 return {"more": True, "next": "Some websites could not be read. Call outreach_next_company again."}
             tried += 1
-            if not await _read(con, lead, current, need_set, fit_missing, web, sleep):
+            got = await _read(con, lead, current, need_set, fit_missing, web, sleep)
+            if not got:
                 continue
+            fit_missing = fit_missing or got == "read"  # pages replaced: the fit is asked again with the signals
             detail = checks.lead_detail(con, account)
             out = {"account_id": account, "name": lead["name"], "domain": lead["domain"],
                    "offer": current.get("offer", ""), "pages": detail["pages"], "note": checks.PAGE_NOTE}

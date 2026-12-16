@@ -129,3 +129,31 @@ async def test_filling_in_needs_never_overwrites_a_fit_reading_when_the_site_can
     found = needs.findings(con, account, needs.active_set(con))
     assert {f["state"] for f in found.values()} == {"not_checked"}
     assert all(f["reason"].startswith(("couldn't read the website", fit.NO_TEXT)) for f in found.values())
+
+
+async def test_a_need_refill_that_reads_the_site_again_is_a_full_recheck_and_email_waits(con):
+    company, account = await add_company(con)
+    save_checks(con)
+    await fit.next_company(con, http=Web({"lakeview.example": dental()}).client(), sleep=Sleeps())
+    checks.record_answers(con, account, [
+        {"slug": "phone_only_booking", "answer": "yes", "quote": BOOKING, "url": "https://lakeview.example/booking"},
+        {"slug": "several_dentists", "answer": "yes", "quote": TEAM, "url": "https://lakeview.example/team"}], "agent")
+    assert checks.gate(con, company) == ("send", "")
+    con.execute("UPDATE source_record SET source_ts='2026-01-01T00:00:00Z' WHERE kind='web_page'")  # read long ago
+    con.commit()
+    save_needs(con)
+    web = Web({"lakeview.example": dental(phone_only=False)})  # the practice added online booking since
+    out = await fit.next_company(con, http=web.client(), sleep=Sleeps())
+    assert web.requests and out["account_id"] == account
+    assert [c["slug"] for c in out["checks"]] == [c["slug"] for c in CHECKS] and out["next"] == fit.NEXT_BOTH
+    assert checks.gate(con, company) == ("hold", "Waiting to be checked")
+    needs.record(con, account, [{"slug": s["slug"], "state": "not_found"} for s in NEEDS], "agent")
+    assert checks.gate(con, company) == ("hold", "Waiting to be checked")  # needs alone do not release it
+    again = await fit.next_company(con, http=web.client(), sleep=Sleeps())
+    assert again["account_id"] == account and "checks" in again
+    assert len(web.requests) == len(set(web.requests))  # the pages just read are not read a second time
+    page = next(p["url"] for p in again["pages"] if "Book online any time" in p["text"])
+    checks.record_answers(con, account, [{"slug": "phone_only_booking", "answer": "no",
+                                          "quote": "Book online any time with our online booking.", "url": page}],
+                          "agent")
+    assert checks.gate(con, company)[0] == "hold" and checks.gate(con, company)[1].startswith("Doesn't fit")
