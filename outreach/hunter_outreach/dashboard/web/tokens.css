@@ -1,0 +1,69 @@
+/* Hunter's dashboard tokens. Dark is the default and is the visual spec's scale; [data-theme="light"] is the same
+   scale on warm paper, chosen when the host (or the browser) asks for light. Components use these names only. */
+@font-face { font-family: "Geist"; font-style: normal; font-weight: 100 900; font-display: swap; src: url(/static/fonts/geist.woff2) format("woff2"); }
+@font-face { font-family: "Geist Mono"; font-style: normal; font-weight: 100 900; font-display: swap; src: url(/static/fonts/geist-mono.woff2) format("woff2"); }
+
+:root {
+  --r-xs:4px; --r-sm:6px; --r-md:8px; --r-lg:12px; --r-xl:14px; --r-full:999px;
+  --sans:"Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --ease:cubic-bezier(.2,0,0,1); --t-fast:120ms; --t-med:180ms;
+}
+
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --bg-app:#1E1C1A; --bg-sunken:#232120; --bg-bar:#292726; --bg-raised:#2E2C28; --bg-hover:#343230; --bg-active-nav:#2E2C28; --bg-nav-hover:#2E2C28;
+  --bg-button:#46423E; --bg-button-hover:#4F4B47; --bg-chip:#3A3835; --bg-kbd:#232120; --bg-track:#46423E; --bg-toggle-off:#5C5852;
+  --bg-scrim:rgb(12 11 10 / 0.6);
+  --line:#3A3836; --line-soft:#343230; --line-strong:#575350; --line-input:#4F4D49; --line-divider:#3A3836; --line-panel:#33312D; --line-kbd:#42403E;
+  --text-1:#F5F3F0; --text-2:#B5B1AD; --text-3:#9D9996; --text-4:#8E8A85; --text-empty:#D6D3CF; --icon:#6F6B67; --icon-hover:#B5B1AD; --brand:#8A8580;
+  --accent:#4882CE; --accent-text:#6E9BD8; --accent-tint:#2D3038; --accent-tint-line:#354051; --accent-strong:#3D74BF; --accent-strong-line:#4A80CC; --on-accent:#FFFFFF;
+  --dot-green:#3FCF6B; --dot-amber:#FBBD0A; --dot-red:#F04A50; --dot-blue:#4BA3FF; --dot-violet:#C27DFF; --dot-grey:#8E8981;
+  --ghost:#3A3835; --ghost-line:#4A4744; --ghost-hover:#43403D;
+  --danger-line:#6A3A3B; --danger-text:#F2A3A6; --danger-hover:#4A3333;
+  --chip-hover:#43403D; --badge:rgb(255 255 255 / 0.06); --badge-selected:rgb(72 130 206 / 0.18); --row-selected:rgb(72 130 206 / 0.08);
+  --dots:rgb(255 255 255 / 0.05); --shimmer:rgb(255 255 255 / 0.03); --skeleton:#2E2C28; --skeleton-raised:#343230;
+  --caveat-fill:rgb(251 189 10 / 0.08); --caveat-line:rgb(251 189 10 / 0.22); --error-fill:rgb(240 74 80 / 0.08); --error-line:rgb(240 74 80 / 0.25);
+  --avatar-1:#3B3A52; --avatar-2:#3A4A44; --avatar-3:#4F3A3E; --avatar-4:#4A4230; --avatar-5:#33465A; --avatar-6:#46394F;
+  --shadow-panel:-1px 0 0 0 rgb(0 0 0 / 0.25), 0 0 0 1px #33312D;
+  --shadow-nav-active:0 1px 0 0 rgb(0 0 0 / 0.35);
+  --shadow-button:0 1px 1px rgb(0 0 0 / 0.25), inset 0 1px 0 rgb(255 255 255 / 0.04);
+  --shadow-pop:0 8px 24px rgb(0 0 0 / 0.45), 0 0 0 1px #3A3836;
+  --focus-ring:0 0 0 3px rgb(72 130 206 / 0.28);
+  --home:#F5D90A; --home-tile:#343127; --home-line:#484435; --home-nav:#3A352B;
+  --outbound:#3D8BF2; --outbound-tile:#2B2C30; --outbound-line:#3A4250; --outbound-nav:#363A3F;
+  --sequences:#6E70F5; --sequences-tile:#2C2B30; --sequences-line:#3E3D52; --sequences-nav:#37363B;
+  --accounts:#E6559A; --accounts-tile:#37292B; --accounts-line:#55343F; --accounts-nav:#453236;
+  --people:#2DBFA5; --people-tile:#29302D; --people-line:#344A44; --people-nav:#2F3A36;
+  --opportunities:#F08A3C; --opportunities-tile:#362D26; --opportunities-line:#54402F; --opportunities-nav:#42352B;
+  --setup:#B5B1AD; --setup-tile:#302E2C; --setup-line:#45423F; --setup-nav:#3A3836;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-app:#F3F1EE; --bg-sunken:#F7F6F4; --bg-bar:#FBFAF9; --bg-raised:#FFFFFF; --bg-hover:#F0EEEB; --bg-active-nav:#FFFFFF; --bg-nav-hover:#EAE7E3;
+  --bg-button:#FFFFFF; --bg-button-hover:#F5F3F0; --bg-chip:#EFECE8; --bg-kbd:#F3F1EE; --bg-track:#E4E0DB; --bg-toggle-off:#CFCAC4;
+  --bg-scrim:rgb(30 28 26 / 0.35);
+  --line:#E4E0DB; --line-soft:#ECE9E5; --line-strong:#D2CDC7; --line-input:#D2CDC7; --line-divider:#E4E0DB; --line-panel:#E0DCD6; --line-kbd:#DAD5CF;
+  --text-1:#1E1C1A; --text-2:#4A4643; --text-3:#6B6763; --text-4:#8A8580; --text-empty:#3A3836; --icon:#8A8580; --icon-hover:#4A4643; --brand:#6B6763;
+  --accent:#3D74BF; --accent-text:#2F64AE; --accent-tint:#EAF1FA; --accent-tint-line:#C9DAF0; --accent-strong:#3D74BF; --accent-strong-line:#3568AE; --on-accent:#FFFFFF;
+  --dot-green:#1E9E4A; --dot-amber:#D49A00; --dot-red:#D9363E; --dot-blue:#2F80E0; --dot-violet:#9550D6; --dot-grey:#8E8981;
+  --ghost:#F3F1EE; --ghost-line:#DAD5CF; --ghost-hover:#ECE9E5;
+  --danger-line:#E6B4B6; --danger-text:#B3262D; --danger-hover:#FBECEC;
+  --chip-hover:#E6E2DD; --badge:rgb(30 28 26 / 0.06); --badge-selected:rgb(61 116 191 / 0.14); --row-selected:rgb(61 116 191 / 0.07);
+  --dots:rgb(30 28 26 / 0.07); --shimmer:rgb(30 28 26 / 0.04); --skeleton:#EFECE8; --skeleton-raised:#F3F1EE;
+  --caveat-fill:rgb(212 154 0 / 0.08); --caveat-line:rgb(212 154 0 / 0.30); --error-fill:rgb(217 54 62 / 0.06); --error-line:rgb(217 54 62 / 0.25);
+  --avatar-1:#E4E3F2; --avatar-2:#DDEBE5; --avatar-3:#F2E0E3; --avatar-4:#F0E8D2; --avatar-5:#DCE7F3; --avatar-6:#EBE0F0;
+  --shadow-panel:0 0 0 1px #E0DCD6;
+  --shadow-nav-active:0 1px 0 0 rgb(30 28 26 / 0.08), 0 0 0 1px #E4E0DB;
+  --shadow-button:0 1px 1px rgb(30 28 26 / 0.06);
+  --shadow-pop:0 8px 24px rgb(30 28 26 / 0.14), 0 0 0 1px #E4E0DB;
+  --focus-ring:0 0 0 3px rgb(61 116 191 / 0.25);
+  --home:#A88C00; --home-tile:color-mix(in oklab, #A88C00 12%, #FFFFFF); --home-line:color-mix(in oklab, #A88C00 26%, #FFFFFF); --home-nav:color-mix(in oklab, #A88C00 16%, #FFFFFF);
+  --outbound:#2F74D0; --outbound-tile:color-mix(in oklab, #2F74D0 12%, #FFFFFF); --outbound-line:color-mix(in oklab, #2F74D0 26%, #FFFFFF); --outbound-nav:color-mix(in oklab, #2F74D0 16%, #FFFFFF);
+  --sequences:#5557E0; --sequences-tile:color-mix(in oklab, #5557E0 12%, #FFFFFF); --sequences-line:color-mix(in oklab, #5557E0 26%, #FFFFFF); --sequences-nav:color-mix(in oklab, #5557E0 16%, #FFFFFF);
+  --accounts:#CC3F83; --accounts-tile:color-mix(in oklab, #CC3F83 12%, #FFFFFF); --accounts-line:color-mix(in oklab, #CC3F83 26%, #FFFFFF); --accounts-nav:color-mix(in oklab, #CC3F83 16%, #FFFFFF);
+  --people:#1E9C86; --people-tile:color-mix(in oklab, #1E9C86 12%, #FFFFFF); --people-line:color-mix(in oklab, #1E9C86 26%, #FFFFFF); --people-nav:color-mix(in oklab, #1E9C86 16%, #FFFFFF);
+  --opportunities:#D06E22; --opportunities-tile:color-mix(in oklab, #D06E22 12%, #FFFFFF); --opportunities-line:color-mix(in oklab, #D06E22 26%, #FFFFFF); --opportunities-nav:color-mix(in oklab, #D06E22 16%, #FFFFFF);
+  --setup:#6B6763; --setup-tile:color-mix(in oklab, #6B6763 12%, #FFFFFF); --setup-line:color-mix(in oklab, #6B6763 26%, #FFFFFF); --setup-nav:color-mix(in oklab, #6B6763 16%, #FFFFFF);
+}

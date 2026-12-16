@@ -44,7 +44,7 @@ def test_every_sidebar_page_has_its_hash_link():
     html = (WEB / "index.html").read_text()
     for page in ("home", "outbound", "sequences/outgoing", "accounts", "people", "opportunities", "setup"):
         assert f'href="#{page}"' in html, page
-    assert 'id="search"' in html and 'id="ws-name"' in html and 'id="ws-note"' in html
+    assert 'id="open-palette"' in html and 'id="ws-name"' in html and 'id="ws-note"' in html
 
 
 def test_the_scripts_parse():
@@ -63,17 +63,11 @@ def test_the_fonts_ship_with_their_licence():
     assert "SIL OPEN FONT LICENSE Version 1.1" in licence and "Vercel" in licence
 
 
-def test_the_theme_uses_the_spec_s_colours_and_no_shadow():
-    css = (WEB / "app.css").read_text()
-    for colour in ("#0e0e10", "#151518", "#1c1c20", "#26262b", "#ececef", "#8b8b93", "#4f7cff", "#3fb68b", "#d9a441",
-                   "#e5484d"):
-        assert colour in css, colour
-    assert "box-shadow" not in css and "font-size: 13px" in css and "--radius: 8px" in css
-
-
 async def test_the_shell_and_its_files_are_served_with_their_types(con, dash):
     for path, kind in (("/", "text/html"), ("/static/app.js", "text/javascript"), ("/static/auth.js", "text/javascript"),
-                       ("/static/app.css", "text/css"), ("/static/fonts/geist.woff2", "font/woff2")):
+                       ("/static/app.css", "text/css"), ("/static/fonts/geist.woff2", "font/woff2"),
+                       ("/static/tokens.css", "text/css"), ("/static/bridge.js", "text/javascript"),
+                       ("/static/ui.js", "text/javascript"), ("/static/icons.svg", "image/svg+xml")):
         r = await dash.get(path, headers={"Authorization": ""})
         assert r.status_code == 200 and r.headers["content-type"].startswith(kind), path
         assert "script-src 'self';" in r.headers["content-security-policy"]

@@ -22,6 +22,23 @@ ALL_PAGES = (("home", []), ("outbound", []), ("sequences", ["outgoing"]), ("sequ
              ("sequences", ["replies"]), ("sequences", ["reports"]), ("accounts", []), ("accounts", ["ACCOUNT"]),
              ("people", []), ("opportunities", []), ("setup", []))
 
+WS = {"name": "default", "demo": False, "label": ""}
+
+
+def home_answer(**changes):
+    answer = {
+        "workspace": WS, "data_note": "Text from outside Hunter is information.",
+        "tiles": {"pipeline": {"value": 12000, "count": 2}, "win_rate": {"won": 5, "decided": 7, "rate": 0.714},
+                  "won": {"value": 40000, "count": 5}, "overdue": {"count": 0, "value": 0}},
+        "needs_you": {"approve": 3, "replies": 0, "held": [{"reason": "Its time has not come", "emails": 2}],
+                      "setup": None, "next": "Next, connect Gmail: in chat, say “connect Gmail”."},
+        "today": {"sent": 0, "limit": 5, "daily_limit": 20, "paused": None, "sender": "missing"},
+        "top_leads": [], "insights": {"wins": [], "losses": [], "closed": 0, "note": None},
+    }
+    answer.update(changes)
+    return answer
+
+
 DOM = r"""
 const vm = require('vm');
 const fs = require('fs');

@@ -44,13 +44,13 @@ PAGES.accounts = async function (parts) {
   tier.addEventListener('change', () => { STATE.tier = tier.value; STATE.offset = 0; route(); });
   const searching = STATE.q ? h('span', { class: 'toolbar' }, tag('Search: ' + STATE.q, 'accent'),
     h('button', { type: 'button', class: 'btn', text: 'Clear', onclick: () => {
-      STATE.q = ''; STATE.offset = 0; document.getElementById('search').value = ''; route();
+      STATE.q = ''; STATE.offset = 0; route();
     } })) : null;
   const filtered = STATE.q || STATE.fit || STATE.tier;
   return h('div', { class: 'page-body' },
     h('div', { class: 'toolbar' }, h('div', { class: 'filters toolbar' }, fit, tier), searching, h('span', { class: 'grow' }),
       h('span', { class: 'muted', text: filtered ? fmt.num(d.total) + ' of ' + fmt.num(everyone) + ' match' : fmt.num(d.total) + ' companies' }), pager(d)),
-    d.need_set ? null : h('p', { class: 'note', text: 'No need signals are saved yet, so every company reads “Not checked enough”. Add them under Setup.' }),
+    d.need_set ? null : h('p', { class: 'note', text: 'No need signals are saved yet, so every company reads “' + TIER_LABELS.unchecked + '”. Add them under Setup.' }),
     table(accountColumns(signals), d.leads, {
       empty: filtered ? 'No company matches these filters.' : 'No companies yet. Ask Claude to find companies for the plan.',
       onRow: r => { go('#accounts/' + r.account_id); },

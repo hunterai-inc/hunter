@@ -18,6 +18,11 @@ The dashboard ships the Geist and Geist Mono fonts, Copyright (c) 2023 Vercel, i
 collaboration with basement.studio, under the SIL Open Font License 1.1; the license is in
 hunter_outreach/dashboard/web/fonts/OFL.txt.
 
+The dashboard ships Lucide icons (from lucide-react 0.453.0, https://lucide.dev) under the ISC licence:
+"Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other
+copyright (c) for Lucide are held by Lucide Contributors 2022." The licence is in
+hunter_outreach/dashboard/web/icons-LICENSE.txt.
+
 The rest of Hunter, the hunter-ai package in the parent folder, is licensed under
 Apache-2.0. A bundle that contains both packages is distributed under AGPL-3.0 as a whole.
 

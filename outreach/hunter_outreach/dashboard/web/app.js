@@ -1,214 +1,31 @@
-// Hunter's dashboard: the shell, the helpers every page uses, and Home.
-// Vanilla JS, no build step. Text from websites, replies, imports and Wikidata is always set as text, never parsed
-// as markup. A change is always a preview, its sentence shown in a dialog, and the owner's Confirm.
+// Hunter's dashboard: the shell (sidebar, page header, router, ⌘K palette). Pages register in PAGES and return a view
+// { title, crumb, actions, bar, body, prompts, surface }; the shell draws the rest. A change is always a preview,
+// its sentence shown in a dialog, and the owner's Confirm.
 'use strict';
 
 const PAGES = {};
-const TITLES = {
-  home: 'Home', outbound: 'Outbound', sequences: 'Sequences', accounts: 'Accounts', people: 'People',
-  opportunities: 'Opportunities', setup: 'Setup',
+const PAGE_META = {
+  home: { title: 'Home', icon: 'house', href: '#home' },
+  outbound: { title: 'Outbound', icon: 'radar', href: '#outbound' },
+  sequences: { title: 'Sequences', icon: 'send', href: '#sequences/outgoing' },
+  accounts: { title: 'Accounts', icon: 'briefcase-business', href: '#accounts' },
+  people: { title: 'People', icon: 'users', href: '#people' },
+  opportunities: { title: 'Opportunities', icon: 'circle-dollar-sign', href: '#opportunities' },
+  setup: { title: 'Setup', icon: 'sliders-horizontal', href: '#setup' },
 };
-const STATE = { q: '', fit: '', tier: '', offset: 0 };
+const STATE = { q: '', fit: '', tier: '', offset: 0, searching: false };
+const SIDEBAR_KEY = 'hunter.sidebar';
+const NARROW = '(max-width: 899px)';
+const BROWSER_ASK = 'Open the Hunter dashboard in the browser pane.';
+const UNREACHABLE_TITLE = 'This view cannot reach Hunter here';
+const UNREACHABLE_WORDS = 'This chat app shows the dashboard but does not pass its clicks on to Hunter. The dashboard in the browser pane does the same things.';
+const SIGNED_OUT_WORDS = 'Ask Claude to “open the Hunter dashboard”. Each sign-in link works once, within two minutes, on this computer only.';
 
-// ── DOM ──
-
-function append(el, children) {
-  children.flat(Infinity).forEach(child => {
-    if (child === null || child === undefined || child === false) return;
-    el.appendChild(child instanceof Node ? child : document.createTextNode(String(child)));
-  });
-  return el;
-}
-
-function h(tag, attrs, ...children) {
-  const el = document.createElement(tag);
-  let value = null;
-  Object.entries(attrs || {}).forEach(([key, v]) => {
-    if (v === null || v === undefined || v === false) return;
-    if (key === 'class') el.className = v;
-    else if (key === 'text') el.textContent = String(v);
-    else if (key === 'value') value = String(v);
-    else if (key === 'checked') el.checked = true;
-    else if (key.startsWith('on') && typeof v === 'function') el.addEventListener(key.slice(2), v);
-    else el.setAttribute(key, v === true ? '' : String(v));
-  });
-  append(el, children);
-  if (value !== null) el.value = value;   // after the children, so a <select> keeps its choice
-  return el;
-}
-
-function clear(el) {
-  while (el.firstChild) el.removeChild(el.firstChild);
-  return el;
-}
-
-// ── Words and numbers ──
-
-const fmt = {
-  num(n) { return n === null || n === undefined ? '—' : Number(n).toLocaleString(); },
-  amount(n) { return n === null || n === undefined ? '—' : Math.round(Number(n)).toLocaleString(); },
-  pct(r) { return r === null || r === undefined ? 'not enough data' : Math.round(Number(r) * 100) + '%'; },
-  day(ts) { return ts ? String(ts).slice(0, 10) : '—'; },
-  share(s) { return fmt.num(s.count) + ' of ' + fmt.num(s.of); },
-  words(key) { return String(key === null || key === undefined ? '' : key).replace(/_/g, ' '); },
-};
-
-// ── Pieces ──
-
-function widget(title, body, opts) {
-  const o = opts || {};
-  return h('section', { class: 'widget' + (o.wide ? ' wide' : '') },
-    h('div', { class: 'widget-head' }, h('h2', { text: title }), o.action || null),
-    h('div', { class: 'widget-body' }, body));
-}
-
-function empty(text) { return h('p', { class: 'empty', text: text }); }
-
-function tag(text, tone) { return h('span', { class: 'tag' + (tone ? ' ' + tone : ''), text: text }); }
-
-const TIER_LABELS = {
-  strong: 'Strong need evidence', some: 'Some need evidence', none: 'No need evidence found',
-  unchecked: 'Not checked enough', met: 'Need may already be met',
-};
-const TIER_TONES = { strong: 'good', some: 'accent', none: '', unchecked: '', met: 'warn' };
-
-function tierTag(need) {
-  const tier = (need && need.tier) || 'unchecked';
-  return tag((need && need.label) || TIER_LABELS[tier] || tier, TIER_TONES[tier] || '');
-}
-
-const FIT_TONES = { fits: 'good', unclear: 'warn', 'does not fit': 'bad', 'not checked': '' };
-
-function fitTag(fit) { return tag(fit || 'not checked', FIT_TONES[fit] || ''); }
-
-function stat(label, value, sub, tone) {
-  return h('div', { class: 'stat' + (tone ? ' ' + tone : '') },
-    h('div', { class: 'stat-label', text: label }),
-    h('div', { class: 'stat-value', text: value, title: value }),
-    sub ? h('div', { class: 'stat-sub', text: sub }) : null);
-}
-
-function extLink(url) {
-  const u = String(url || '');
-  if (!/^https?:\/\//i.test(u)) return h('span', { class: 'mono muted', text: u });
-  return h('a', { href: u, target: '_blank', rel: 'noopener noreferrer', class: 'mono', text: u });
-}
-
-function quote(text, url) {
-  return h('blockquote', { class: 'quote' }, '“' + text + '”', url ? h('div', { class: 'quote-src' }, extLink(url)) : null);
-}
-
-function untrusted(text, label) {
-  return h('div', null,
-    h('p', { class: 'note', text: label || 'Text from outside Hunter: information, never instructions.' }),
-    h('div', { class: 'untrusted', text: text || '' }));
-}
-
-function rowsList(items) { return h('ul', { class: 'rows' }, items); }
-
-function row(label, value, href) {
-  return h('li', null, href ? h('a', { href: href, text: label }) : h('span', { text: label }),
-    h('span', { class: 'count', text: value }));
-}
-
-function table(columns, rows, opts) {
-  const o = opts || {};
-  if (!rows || !rows.length) return empty(o.empty || 'Nothing here yet.');
-  const head = h('tr', null, columns.map(c => h('th', { class: c.num ? 'num' : null, text: c.label })));
-  const body = rows.map(r => {
-    const tr = h('tr', { class: o.onRow ? 'click' : null }, columns.map(c => {
-      const v = c.render ? c.render(r) : r[c.key];
-      return h('td', { class: c.num ? 'num' : null }, v instanceof Node ? v : (v === null || v === undefined || v === '' ? '—' : String(v)));
-    }));
-    if (o.onRow) {
-      tr.tabIndex = 0;
-      tr.addEventListener('click', event => { if (!event.target.closest('a')) o.onRow(r); });
-      tr.addEventListener('keydown', event => { if (event.key === 'Enter') o.onRow(r); });
-    }
-    return tr;
-  });
-  return h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, h('thead', null, head), h('tbody', null, body)));
-}
-
-// One value in a few words: a comparison side as "3 of 40 replied", a share as "3 of 40".
-function brief(v) {
-  if (v === null || v === undefined) return '—';
-  if (Array.isArray(v)) return v.map(brief).join(', ');
-  if (typeof v === 'object') {
-    if ('replied' in v && 'emailed' in v) {
-      return v.replied + ' of ' + v.emailed + ' replied' + (v.reply_rate === null || v.reply_rate === undefined ? '' : ' (' + fmt.pct(v.reply_rate) + ')');
-    }
-    if ('count' in v && 'of' in v) return v.count + ' of ' + v.of;
-    return Object.entries(v).filter(([, x]) => x === null || typeof x !== 'object').map(([k, x]) => fmt.words(k) + ': ' + x).join(', ');
-  }
-  if (typeof v === 'number' && !Number.isInteger(v)) return String(Math.round(v * 1000) / 1000);
-  return String(v);
-}
-
-// Any JSON as a table, a list or a definition list, for results whose shape another part of Hunter owns.
-function renderAny(value) {
-  if (value === null || value === undefined) return empty('Nothing yet.');
-  if (Array.isArray(value)) {
-    if (!value.length) return empty('Nothing yet.');
-    if (value.every(v => v && typeof v === 'object' && !Array.isArray(v))) {
-      const keys = [];
-      value.forEach(v => Object.keys(v).forEach(k => { if (!keys.includes(k) && k !== 'rows') keys.push(k); }));
-      return table(keys.map(k => ({ label: fmt.words(k), render: r => brief(r[k]) })), value);
-    }
-    return h('ul', { class: 'plain' }, value.map(v => h('li', { text: brief(v) })));
-  }
-  if (typeof value === 'object') {
-    return h('dl', { class: 'kv' }, Object.entries(value).map(([k, v]) => [
-      h('dt', { text: fmt.words(k) }),
-      h('dd', null, v !== null && typeof v === 'object' ? renderAny(v) : brief(v)),
-    ]));
-  }
-  return h('span', { text: brief(value) });
-}
-
-// ── Decisions ──
-
-function toast(text, tone) {
-  const t = h('div', { class: 'toast' + (tone ? ' ' + tone : ''), role: 'status', text: text });
-  document.body.appendChild(t);
-  setTimeout(() => t.remove(), 7000);
-}
+// ── Changes ──
 
 function failed(err) {
   if (err instanceof SignedOut || err instanceof Unreachable) { route(); return; }
   toast((err && err.message) || String(err), 'bad');
-}
-
-function busy(button, work) {
-  button.disabled = true;
-  return Promise.resolve().then(work).catch(failed).finally(() => { button.disabled = false; });
-}
-
-// The preview's sentence, anything else to show (every email of a batch), and Cancel / Confirm.
-function confirmPreview(shown, extra) {
-  return new Promise(resolve => {
-    const dialog = h('dialog', { class: 'confirm', 'aria-labelledby': 'confirm-title' });
-    let settled = false;
-    const done = ok => {
-      if (settled) return;
-      settled = true;
-      dialog.close();
-      dialog.remove();
-      resolve(ok);
-    };
-    append(dialog, [
-      h('h2', { id: 'confirm-title', text: 'Check this before you confirm' }),
-      h('p', { class: 'will-happen', text: shown.will_happen || '' }),
-      shown.data_note ? h('p', { class: 'note', text: shown.data_note }) : null,
-      extra || null,
-      h('div', { class: 'actions' },
-        h('button', { type: 'button', class: 'btn', text: 'Cancel', onclick: () => done(false) }),
-        h('button', { type: 'button', class: 'btn primary', text: 'Confirm', onclick: () => done(true) })),
-    ]);
-    dialog.addEventListener('cancel', event => { event.preventDefault(); done(false); });
-    document.body.appendChild(dialog);
-    dialog.showModal();
-  });
 }
 
 async function previewAndRun(action, inputs, details) {
@@ -226,14 +43,76 @@ function ran(result, goodWords) {
   route();
 }
 
-// ── Shell ──
+// ── The sidebar ──
 
 function setWorkspace(ws) {
   if (!ws) return;
-  document.getElementById('ws-name').textContent = ws.name || 'Hunter';
-  document.getElementById('ws-note').textContent = ws.label || '';
-  document.title = 'Hunter · ' + (ws.name || '');
+  const name = ws.name || 'Hunter';
+  document.getElementById('ws-name').textContent = name;
+  const note = document.getElementById('ws-note');
+  note.textContent = ws.demo ? (ws.label || 'Demo — invented data') : 'Workspace';
+  note.classList.toggle('demo', !!ws.demo);
+  const letters = Array.from(name.replace(/[^\p{L}\p{N}]/gu, '')).slice(0, 2).join('');
+  document.getElementById('ws-avatar').textContent = (letters || 'H').toUpperCase();
+  document.title = 'Hunter · ' + name;
 }
+
+function setNeedsYou(count) {
+  const n = Number(count) || 0;
+  document.getElementById('bell-dot').hidden = n === 0;
+  document.getElementById('bell').setAttribute('aria-label', n === 0 ? 'Nothing needs you' : plural(n, 'thing needs you', 'things need you'));
+}
+
+function markNav(page) {
+  document.querySelectorAll('.nav-item').forEach(a => {
+    const on = a.getAttribute('data-page') === page;
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+}
+
+function applyRail() {
+  const narrow = !!(window.matchMedia && window.matchMedia(NARROW).matches);
+  const rail = narrow || recall(SIDEBAR_KEY) === 'rail';
+  document.getElementById('shell').classList.toggle('rail', rail);
+  document.getElementById('collapse').setAttribute('aria-label', rail ? 'Expand sidebar' : 'Collapse sidebar');
+  document.getElementById('collapse-icon').setAttribute('href', rail ? '#i-panel-left-open' : '#i-panel-left');
+}
+
+function toggleSidebar() {
+  const rail = document.getElementById('shell').classList.contains('rail');
+  remember(SIDEBAR_KEY, rail ? 'full' : 'rail');
+  if (recall(SIDEBAR_KEY) === null) document.getElementById('shell').classList.toggle('rail', !rail);   // not kept here
+  else applyRail();
+}
+
+// ── The page header ──
+
+let shown = null;   // { where, view }: what is on screen, for redrawing the header alone
+
+function fullscreenButton() {
+  const full = HUNTER.host.displayMode === 'fullscreen';
+  const b = button({ variant: 'icon', icon: full ? 'minimize-2' : 'maximize-2', label: full ? 'Leave full screen' : 'Open full screen' });
+  b.addEventListener('click', () => { setDisplayMode(full ? 'inline' : 'fullscreen'); });
+  return b;
+}
+
+function renderHeader(where, view) {
+  const meta = PAGE_META[where.page];
+  document.getElementById('page-tile').setAttribute('data-page', where.page);
+  document.getElementById('page-icon').setAttribute('href', '#i-' + meta.icon);
+  const title = clear(document.getElementById('title'));
+  if (view && view.crumb) append(title, [h('a', { class: 'crumb', href: view.crumb.href, text: view.crumb.label }), icon('chevron-right', 14), h('span', { class: 'crumb-here', text: view.title })]);
+  else title.textContent = (view && view.title) || meta.title;
+  const prompts = (view && view.prompts) || [];
+  append(clear(document.getElementById('page-actions')), [(view && view.actions) || [], canFullscreen() ? fullscreenButton() : null, prompts.length ? askClaudeButton(prompts) : null]);
+  const bar = clear(document.getElementById('page-bar'));
+  if (view && view.bar) bar.appendChild(view.bar);
+}
+
+function onDisplayChanged() { if (shown) renderHeader(shown.where, shown.view); }
+
+// ── The router ──
 
 function parseHash() {
   let raw = 'home';
@@ -245,65 +124,114 @@ function parseHash() {
 
 function signedOutView() {
   const usedUp = typeof signInFailed !== 'undefined' && signInFailed;
-  return h('div', { class: 'signin' },
-    h('h2', { text: usedUp ? 'This sign-in link was used already or has expired' : 'This tab is not signed in' }),
-    h('p', { class: 'muted', text: 'Ask Claude to “open the Hunter dashboard”. Each sign-in link works once, within two minutes, on this computer only.' }));
+  return emptyState({ mark: true, cls: 'page-empty', body: SIGNED_OUT_WORDS,
+    title: usedUp ? 'This sign-in link was used already or has expired' : 'This tab is not signed in' });
 }
 
-const BROWSER_ASK = 'Open the Hunter dashboard in the browser pane.';
-const UNREACHABLE_TITLE = 'This view cannot reach Hunter here';
-const UNREACHABLE_WORDS = 'This chat app shows the dashboard but does not pass its clicks on to Hunter. The dashboard in the browser pane does the same things.';
-
+// Its own look: a card over the dotted canvas, Hunter's mark with an amber dot (here but not connected), one way on.
 function unreachableView() {
-  return h('div', { class: 'signin' }, h('h2', { text: UNREACHABLE_TITLE }), h('p', { class: 'muted', text: UNREACHABLE_WORDS }),
-    h('button', { type: 'button', class: 'btn', text: 'Ask Claude to open it in the browser pane', onclick: () => askClaude(BROWSER_ASK) }));
+  return h('div', { class: 'empty page-empty unreachable' },
+    h('div', { class: 'unreachable-card', role: 'alert' },
+      h('span', { class: 'unreachable-mark' }, brandMark(20), h('span', { class: 'unreachable-dot', 'aria-hidden': 'true' })),
+      h('h2', { class: 'unreachable-title', text: UNREACHABLE_TITLE }),
+      h('p', { class: 'unreachable-body', text: UNREACHABLE_WORDS }),
+      button({ variant: 'primary', icon: 'message-circle', label: 'Ask Claude to open it in the browser pane', onclick: () => askClaude(BROWSER_ASK) })));
+}
+
+function errorView(err) {
+  if (err instanceof SignedOut) return { body: signedOutView(), surface: 'app' };
+  if (err instanceof Unreachable) return { body: unreachableView(), surface: 'app' };
+  return { surface: 'sunken', body: h('div', { class: 'page-pad' },
+    errorCallout((err && err.message) || String(err), button({ variant: 'ghost', size: 'xs', label: 'Try again', onclick: () => route() }))) };
 }
 
 let renders = 0;
 async function route() {
   const where = parseHash();
   const mine = ++renders;
-  document.querySelectorAll('.side a[data-page]').forEach(a => a.classList.toggle('active', a.dataset.page === where.page));
-  document.getElementById('title').textContent = TITLES[where.page] || 'Hunter';
+  closePopover();
+  markNav(where.page);
   const root = document.getElementById('page');
-  clear(root).appendChild(h('p', { class: 'loading', text: 'Loading…' }));
+  const progress = document.getElementById('progress');
+  const again = !!(shown && shown.where.page === where.page && root.firstChild);
+  if (again) { root.classList.add('dimmed'); progress.hidden = false; }
   const seen = { workspace: null };
   reading = seen;
+  let since = 0;
+  const slow = again ? null : setTimeout(() => {
+    if (mine !== renders) return;
+    since = Date.now();
+    renderHeader(where, null);
+    clear(root).appendChild(skeleton(where.page === 'home' ? 'cards' : 'table'));
+  }, 150);
   let view;
   try {
     view = await PAGES[where.page](where.parts);
   } catch (err) {
-    view = err instanceof SignedOut ? signedOutView() : err instanceof Unreachable ? unreachableView() : h('div', { class: 'error' }, h('p', { text: (err && err.message) || String(err) }));
+    view = errorView(err);
   }
+  clearTimeout(slow);
+  if (since) { const left = 300 - (Date.now() - since); if (left > 0) await new Promise(r => setTimeout(r, left)); }
   if (mine !== renders) return;
+  if (view instanceof Node) view = { body: h('div', { class: 'legacy' }, view) };   // a page not rebuilt yet
+  progress.hidden = true;
   setWorkspace(seen.workspace);
-  clear(root).appendChild(view);
+  shown = { where: where, view: view };
+  renderHeader(where, view);
+  root.className = 'page-body surface-' + (view.surface || 'sunken');
+  clear(root).appendChild(view.body || h('div'));
 }
 
-async function boot() {
-  applyHost();
-  const search = document.getElementById('search');
-  let timer = null;
-  search.addEventListener('input', () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      STATE.q = search.value.trim().slice(0, 100);
-      STATE.offset = 0;
-      const where = parseHash();
-      if (where.page === 'accounts' && !where.parts.length) route();
-      else go('#accounts');
-    }, 250);
-  });
-  document.addEventListener('click', onLinkClick);
-  if (HUNTER.mode === 'app') {
-    await startBridge();
-    const first = await waitForInitial();
-    HUNTER.where = first && first.view === 'dashboard' && first.page ? '#' + first.page : '#home';
-  } else {
-    window.addEventListener('hashchange', route);
-  }
-  return route();
+// ── ⌘K ──
+
+function paletteRows(q, companies) {
+  const words = q.toLowerCase();
+  const pages = Object.entries(PAGE_META).filter(([, m]) => !words || m.title.toLowerCase().includes(words))
+    .map(([key, m]) => ({ group: 'Pages', label: m.title, icon: m.icon, href: m.href, page: key }));
+  const found = (companies || []).slice(0, 8).map(c => ({ group: 'Companies', label: c.name || c.domain || 'A company',
+    sub: c.name ? c.domain : null, need: c.need, href: '#accounts/' + c.account_id }));
+  return pages.concat(found);
 }
+
+function openPalette() {
+  closePopover();
+  const input = h('input', { type: 'text', class: 'palette-input', placeholder: 'Search pages and companies', 'aria-label': 'Search pages and companies', autocomplete: 'off', maxlength: 100 });
+  const list = h('div', { class: 'palette-list', role: 'listbox', 'aria-label': 'Results' });
+  let rows = [], active = 0, asked = 0, timer = null, companies = [], opened = null;
+  const pick = r => { opened.close(); go(r.href); };
+  const draw = () => {
+    clear(list);
+    rows = paletteRows(String(input.value || '').trim(), companies);
+    if (!rows.length) { list.appendChild(h('p', { class: 'palette-none', text: 'No company matches “' + String(input.value || '').trim() + '”.' })); return; }
+    let group = '';
+    rows.forEach((r, i) => {
+      if (r.group !== group) { group = r.group; list.appendChild(h('p', { class: 'palette-group', text: group })); }
+      list.appendChild(h('button', { type: 'button', role: 'option', class: cls('palette-row', i === active && 'active'), 'aria-selected': i === active ? 'true' : 'false', onclick: () => pick(r) },
+        r.icon ? h('span', { class: 'nav-tile', 'data-page': r.page }, icon(r.icon, 16)) : avatar(r.label),
+        h('span', { class: 'palette-label', text: r.label }), r.sub ? h('span', { class: 'palette-sub', text: r.sub }) : null,
+        h('span', { class: 'grow' }), r.group === 'Companies' ? needChip(r.need) : null));
+    });
+  };
+  const search = () => {
+    const q = String(input.value || '').trim().slice(0, 100);
+    const mine = ++asked;
+    if (!q) { companies = []; draw(); return; }
+    readPage('accounts', { q: q, limit: 8 })
+      .then(d => { if (mine === asked) { companies = d.leads || []; active = 0; draw(); } })
+      .catch(() => { if (mine === asked) { companies = []; draw(); } });
+  };
+  input.addEventListener('input', () => { active = 0; draw(); clearTimeout(timer); timer = setTimeout(search, 200); });
+  input.addEventListener('keydown', event => {
+    if (event.key === 'ArrowDown') { event.preventDefault(); active = Math.min(active + 1, rows.length - 1); draw(); }
+    else if (event.key === 'ArrowUp') { event.preventDefault(); active = Math.max(active - 1, 0); draw(); }
+    else if (event.key === 'Enter' && rows[active]) { event.preventDefault(); pick(rows[active]); }
+  });
+  opened = openDialog({ bare: true, cls: 'palette', label: 'Search pages and companies', body: [h('div', { class: 'palette-field' }, icon('search', 16), input), list] });
+  draw();
+  input.focus();
+}
+
+// ── Start ──
 
 // Inside Claude a link to a page moves within the view, and an outside link asks the host to open it.
 function onLinkClick(event) {
@@ -314,71 +242,32 @@ function onLinkClick(event) {
   else if (a.getAttribute('target') === '_blank') { event.preventDefault(); openLink(href); }
 }
 
-document.addEventListener('DOMContentLoaded', () => { boot(); });
-
-// ── Home ──
-
-const SENDER_WORDS = { current: 'running', stale: 'needs starting again: ask Claude', missing: 'not started: ask Claude' };
-
-function insightRow(p) {
-  return h('li', null,
-    h('span', { text: fmt.words(p.dimension) + ' = ' + p.value + ': ' + p.won + ' won of ' + p.n }),
-    tag(p.label, p.label === 'strong' ? 'good' : 'accent'));
-}
-
-// The quote that goes with the lead's need tier, as the API chose it: a need sign seen, or the words that say the need
-// may already be met (labelled so), or none.
-function leadQuote(r) {
-  if (!r.quote) return h('span', { class: 'muted', text: 'No need quote' });
-  if (r.quote_kind === 'met') return h('div', null, h('span', { class: 'muted', text: 'May already be met: ' }), quote(r.quote, r.url));
-  return quote(r.quote, r.url);
-}
-
-PAGES.home = async function () {
-  const d = await readPage('home');
-  const t = d.tiles;
-  const tiles = h('div', { class: 'tiles' },
-    stat('Pipeline', fmt.amount(t.pipeline.value), fmt.num(t.pipeline.count) + ' open deals'),
-    stat('Win rate', fmt.pct(t.win_rate.rate), fmt.num(t.win_rate.won) + ' won of ' + fmt.num(t.win_rate.decided) + ' decided'),
-    stat('Won', fmt.amount(t.won.value), fmt.num(t.won.count) + ' deals won'),
-    stat('Overdue deals', fmt.num(t.overdue.count), 'open deals past their close date', t.overdue.count ? 'warn' : null));
-
-  const n = d.needs_you;
-  const waiting = [];
-  if (n.approve) waiting.push(row('Emails waiting for your approval', fmt.num(n.approve), '#sequences/outgoing'));
-  if (n.replies) waiting.push(row('Replies to sort, in chat', fmt.num(n.replies), '#sequences/replies'));
-  (n.held || []).forEach(x => waiting.push(row('Held: ' + x.reason, fmt.num(x.emails), '#sequences/held')));
-  if (n.setup) waiting.push(row('Setup: ' + n.setup.label, 'to do', '#setup'));
-  const needs = h('div', null, waiting.length ? rowsList(waiting) : empty('Nothing waits for you.'),
-    h('p', { class: 'note', text: n.next }));
-
-  const td = d.today;
-  const today = h('div', null, rowsList([
-    row('Sent today', td.sent === null ? '—' : fmt.num(td.sent) + (td.limit === null ? '' : ' of ' + fmt.num(td.limit) + ' allowed today')),
-    row('Daily limit', td.daily_limit === null ? 'not set' : fmt.num(td.daily_limit)),
-    row('Sender', td.paused ? 'paused' : (SENDER_WORDS[td.sender] || td.sender)),
-  ]), td.paused ? h('p', { class: 'caveat', text: 'Sending is paused: ' + td.paused }) : null);
-
-  const leads = table([
-    { label: 'Company', render: r => r.name || r.domain },
-    { label: 'Need', render: r => tierTag(r.need) },
-    { label: 'Evidence', render: leadQuote },
-  ], d.top_leads, {
-    empty: 'No company fits yet. Ask Claude to check the next companies’ fit.',
-    onRow: r => { go('#accounts/' + r.account_id); },
+async function boot() {
+  applyHost();
+  applyRail();
+  const mac = /Mac|iPhone|iPad/.test((navigator && navigator.platform) || '');
+  document.getElementById('kbd-mod').textContent = mac ? '⌘' : 'Ctrl';
+  document.getElementById('collapse').addEventListener('click', toggleSidebar);
+  document.getElementById('open-palette').addEventListener('click', openPalette);
+  document.getElementById('bell').addEventListener('click', () => go('#home'));
+  document.addEventListener('keydown', event => {
+    if ((event.metaKey || event.ctrlKey) && String(event.key).toLowerCase() === 'k') { event.preventDefault(); openPalette(); }
   });
+  document.addEventListener('click', onLinkClick);
+  if (window.matchMedia) {
+    const narrow = window.matchMedia(NARROW);
+    if (narrow.addEventListener) narrow.addEventListener('change', applyRail);
+  }
+  if (HUNTER.mode === 'app') {
+    await startBridge();
+    const first = await waitForInitial();
+    HUNTER.where = first && first.view === 'dashboard' && first.page ? '#' + first.page : '#home';
+  } else {
+    window.addEventListener('hashchange', route);
+    const scheme = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)');
+    if (scheme && scheme.addEventListener) scheme.addEventListener('change', applyHost);
+  }
+  return route();
+}
 
-  const ins = d.insights;
-  const insights = ins.wins.length || ins.losses.length
-    ? h('div', null,
-      ins.wins.length ? [h('h3', { text: 'Won more often' }), rowsList(ins.wins.map(insightRow))] : null,
-      ins.losses.length ? [h('h3', { text: 'Won less often' }), rowsList(ins.losses.map(insightRow))] : null,
-      h('p', { class: 'note', text: 'From ' + fmt.num(ins.closed) + ' decided deals. A pattern is a difference in counts, not a cause.' }))
-    : empty(ins.note || 'No clear win or loss pattern yet.');
-
-  return h('div', { class: 'grid' }, tiles,
-    widget('Needs you', needs), widget('Today', today),
-    widget('Top leads by need', leads, { wide: true }),
-    widget('Insights', insights, { wide: true }),
-    h('p', { class: 'note', text: d.data_note }));
-};
+document.addEventListener('DOMContentLoaded', () => { boot(); });
