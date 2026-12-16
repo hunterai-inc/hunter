@@ -112,7 +112,8 @@ Four things, each the same way the chat does them: approving emails, saving the 
 signals, and resuming sending. The dashboard asks Hunter for a preview, shows its sentence of what will happen (for a
 batch, every email in it, who is left out and why, and the split between the plan's groups), and runs it only when
 **Confirm** is pressed. One approval covers at most 50 emails; Hunter refuses more, and the page says so before you
-try. Making the preview changes nothing: the only thing it stores is the preview itself, which
+try: with more selected, Approve keeps its count but does not approve, and a line under the filter bar, in view at
+every width, says how many to untick. Making the preview changes nothing: the only thing it stores is the preview itself, which
 binds what Confirm runs. (The plan's guardrails run in the sender's cycle, not when the approve dialog opens.) A
 preview works once and for 30 minutes, and only where it was made: the view's in the view, the pane's in the pane,
 chat's in chat.

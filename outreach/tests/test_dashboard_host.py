@@ -2,12 +2,15 @@
 through the sidebar, full screen, Ask Claude, a theme change, and approving three emails through the Confirm dialog. The view is
 framed with scripts only and no same origin, and must make no request at all. Skipped without a browser."""
 
+import os
+
 import pytest
 from conftest import drafted
 from dashboard_host import APPS, launch, open_view
 from mcp import Client
 
 async_playwright = pytest.importorskip("playwright.async_api").async_playwright
+SHOTS = os.environ.get("HUNTER_DASHBOARD_SHOTS")   # a folder to save after-shots in, when set
 SIDEBAR = ("Outbound", "Sequences", "Accounts", "People", "Opportunities", "Setup", "Home")
 
 
@@ -156,5 +159,59 @@ async def test_an_opportunity_row_opens_only_a_company_the_account_page_shows(co
             await view.locator("#page-bar", has_text="lakeview.example").wait_for()
             assert await view.locator("#page .error-callout").count() == 0
             assert "Fit checks" in await view.locator("#page").inner_text()
+        finally:
+            await browser.close()
+
+
+async def many_drafted(con, companies: int = 18):
+    """companies fitting companies with three drafted emails each (54 for 18): more than one approval may cover."""
+    from conftest import DRAFTED_AT, add_company, add_person, emails, fit_company
+
+    from hunter_outreach import drafts
+
+    await drafted(con)
+    for i in range(1, companies):
+        domain = f"clinic{i}.example"
+        company, account = await add_company(con, name=f"Clinic {i}", domain=domain)
+        url = fit_company(con, account, domain=domain)
+        await add_person(con, company, account, email=f"ana@{domain}")
+        out = await drafts.save(con, account, emails(url), now=DRAFTED_AT)
+        assert out["saved"], out
+
+
+@pytest.mark.parametrize("width", [600, 720])
+async def test_over_fifty_selected_says_why_approve_is_off_inside_a_chat_width_frame(con, width):
+    """Fable N2: at chat width, past 50 selected, the reason is on screen inside the frame (not in the filter bar's
+    overflow), and Approve keeps its count and says why it does not approve (aria-disabled, its tooltip, the hint)."""
+    from hunter_outreach import mcp_server
+
+    await many_drafted(con)
+    async with Client(mcp_server.server, extensions=APPS) as client, async_playwright() as p:
+        browser = await launch(p)
+        if browser is None:
+            pytest.skip("no Chrome or Chromium that Playwright can drive")
+        try:
+            page = await browser.new_page(viewport={"width": width, "height": 900})
+            view = await open_view(page, client, "sequences/outgoing", width=width)
+            boxes = view.locator("input[data-group]")
+            assert await boxes.count() == 18
+            for i in range(18):
+                await boxes.nth(i).check()
+            hint = view.locator("[role=status]", has_text="Approve at most 50 emails at once")
+            await hint.wait_for()
+            box = await hint.bounding_box()
+            assert box and box["x"] >= 0 and box["x"] + box["width"] <= width and box["width"] > 0, (box, width)
+            assert box["y"] >= 0 and box["y"] + box["height"] <= 720, box
+            approve = view.locator("#page-actions button.approve")
+            assert "54" in await approve.inner_text()
+            assert await approve.is_visible() and (await approve.bounding_box())["width"] > 32
+            assert await approve.get_attribute("aria-disabled") == "true"
+            assert "at most 50" in (await approve.get_attribute("title") or "")
+            hint_id = await hint.get_attribute("id")
+            assert hint_id and hint_id in (await approve.get_attribute("aria-describedby") or "")
+            await page.locator("#view").screenshot(path=f"{SHOTS}/n2-over-50-{width}.png") if SHOTS else None
+            await approve.click(force=True)   # Playwright waits forever on an aria-disabled button; a person's click lands
+            await view.locator(".toast", has_text="Approve at most 50 emails at once").wait_for()
+            assert await view.locator("dialog[open]").count() == 0
         finally:
             await browser.close()

@@ -1146,9 +1146,21 @@ def test_one_approval_covers_at_most_fifty_emails():
       const group = root.find(e => e.tagName === 'INPUT' && e.dataset.group !== undefined);
       group.checked = true; group.dispatch('change');
       const approve = view.actions[0];
-      return { disabled: approve.disabled, text: root.textContent };""",
+      const hint = root.find(e => e.getAttribute && e.getAttribute('role') === 'status' && e.textContent.includes('at most'));
+      const out = { label: approve.textContent, aria: approve.getAttribute('aria-disabled'), title: approve.getAttribute('title'),
+        described: approve.getAttribute('aria-describedby'), hintId: hint && hint.getAttribute('id'), hint: hint && hint.textContent,
+        inBar: !!(hint && hint.parentNode && (hint.parentNode.className || '').includes('filter-bar')), text: root.textContent };
+      approve.click(); await settle(30);
+      out.dialog = !!document.body.find(e => e.tagName === 'DIALOG');
+      out.toasts = document.getElementById('toasts').textContent;
+      return out;""",
                       {"/api/sequences/outgoing": answer, "/api/home": home_answer()})
-    assert got["disabled"] is True and "Approve at most 50 emails at once" in got["text"]
+    # Fable N2: Approve keeps its count and says why it is off; the reason is its own line, not in the bar's overflow
+    assert got["label"] == "Approve 51" and got["aria"] == "true"
+    assert "Approve at most 50 emails at once: 51 selected" in got["title"]
+    assert got["hint"].startswith("Approve at most 50 emails at once: 51 selected. Untick 1 to approve.")
+    assert got["hintId"] and got["described"] == got["hintId"] and got["inBar"] is False
+    assert got["dialog"] is False and "Approve at most 50 emails at once." in got["toasts"]
 
 
 def test_people_search_and_filters_are_asked_of_hunter_not_worked_out_in_the_page():

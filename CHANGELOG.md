@@ -58,8 +58,10 @@ still change behaviour.
   from a list of time zones. Outgoing heads its column "Earliest send" with the zone named once, and a time already
   passed reads "As soon as approved". Its "Scheduled, next 7 days" strip starts with "Due now": emails whose
   earliest time is today or has passed. A follow-up still waits for the email before it.
-- At most 50 emails in one dashboard approval, in the pane and in the view. With more selected, Approve is off and
-  the page says "Approve at most 50 emails at once". Hunter refuses more too. Outgoing lists each email as a
+- At most 50 emails in one dashboard approval, in the pane and in the view. With more selected, Approve keeps its
+  count, is marked unavailable (with a tooltip) and says why when clicked, and a line under the filter bar, which
+  stays in view while the list scrolls and wraps at chat width, says "Approve at most 50 emails at once: 54
+  selected. Untick 4 to approve." Hunter refuses more too. Outgoing lists each email as a
   summary, and opening one reads that one email whole (`hunter_app_page` `email`, `GET /api/email?id=`). Approving
   from chat has no such limit.
 - A currency setting: `currency` in `save_outreach_settings`, a three-letter code such as `USD`, or empty (the

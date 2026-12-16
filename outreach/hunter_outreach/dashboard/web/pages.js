@@ -415,15 +415,26 @@ async function outgoingTab(ctx) {
   const withArm = d.groups.some(g => g.emails.some(e => e.arm_name));   // a plan group column only under a plan
   const approve = button({ variant: 'primary', icon: 'check-check', label: 'Approve selected', disabled: true, cls: 'approve' });
   let visible = new Set();
-  const hint = h('span', { class: 'bar-note num', role: 'status' });
+  // The reason Approve is off, or that some chosen emails are filtered out: its own line under the filter bar, which
+  // stays in view while the list scrolls, so it is on screen at every width (never in the bar's overflow).
+  const hintId = 'approve-hint';
+  const hint = h('div', { class: 'bar-hint num', role: 'status', id: hintId });
   hint.hidden = true;
   const sync = () => {
     const over = selected.size > MAX_BATCH;
-    approve.disabled = selected.size === 0 || over;
-    approve.labelEl.textContent = selected.size ? 'Approve ' + selected.size : 'Approve selected';
+    const tooMany = 'Approve at most ' + MAX_BATCH + ' emails at once: ' + fmt.num(selected.size) + ' selected.';
+    // Past the limit Approve stays focusable with its count and says why (aria-disabled, its tooltip, the hint);
+    // a click says it again. With nothing selected it is simply off.
+    approve.disabled = selected.size === 0;
+    if (over) { approve.setAttribute('aria-disabled', 'true'); approve.setAttribute('aria-describedby', hintId); }
+    else { approve.removeAttribute('aria-disabled'); approve.removeAttribute('aria-describedby'); }
+    approve.classList.toggle('counted', selected.size > 0);
+    approve.labelEl.textContent = selected.size ? 'Approve ' + fmt.num(selected.size) : 'Approve selected';
+    approve.setAttribute('title', over ? tooMany + ' Untick some to approve.'
+      : selected.size ? 'Approve the ' + plural(selected.size, 'selected email', 'selected emails') : 'Select the emails to approve');
     // Emails chosen and then filtered out stay chosen: say so, since Approve and the dialog include them.
     const hidden = Array.from(selected).filter(id => !visible.has(id)).length;
-    hint.textContent = over ? 'Approve at most ' + MAX_BATCH + ' emails at once: ' + fmt.num(selected.size) + ' selected.'
+    hint.textContent = over ? tooMany + ' Untick ' + fmt.num(selected.size - MAX_BATCH) + ' to approve.'
       : hidden ? fmt.num(selected.size) + ' selected, ' + fmt.num(hidden) + ' hidden by the filter' : '';
     hint.classList.toggle('warn', over);
     hint.hidden = !over && !hidden;
@@ -484,7 +495,7 @@ async function outgoingTab(ctx) {
   approve.addEventListener('click', () => busy(approve, async () => {
     const ids = Array.from(selected);
     if (!ids.length) { toast('Select the emails to approve first.', 'bad'); return; }
-    if (ids.length > MAX_BATCH) { toast('Approve at most ' + MAX_BATCH + ' emails at once.', 'bad'); return; }
+    if (ids.length > MAX_BATCH) { toast('Approve at most ' + MAX_BATCH + ' emails at once. Untick ' + fmt.num(ids.length - MAX_BATCH) + ' to approve.', 'bad'); return; }
     const done = await previewAndRun('approve_emails', { item_ids: ids }, batchDetails);
     ran(done, done && done.then ? plural(done.then.approved, 'email approved', 'emails approved') + '. The sender sends each one at its time.' : 'Approved.');
   }));
@@ -495,13 +506,13 @@ async function outgoingTab(ctx) {
   const pickTier = key => { const i = tierItems.findIndex(x => x.key === key); if (i >= 0) tierChips[i].click(); };
   const filters = filterBar({
     left: [searchInput({ placeholder: 'Company or person…', label: 'Search company or person', onSearch: v => { words = v; draw(); } }), tierChips],
-    right: [hint, h('span', { class: 'bar-note num wide-only', text: plural(d.total, 'email waiting for your approval', 'emails waiting for your approval') })] });
+    right: [h('span', { class: 'bar-note num wide-only', text: plural(d.total, 'email waiting for your approval', 'emails waiting for your approval') })] });
   draw();
   host.wrap.appendChild(scrollCue(h('div', { class: 'table-wrap' }, h('table', { class: 'dt tall' },
     h('thead', null, h('tr', null, h('th', { class: 'rownum' }, h('span', { class: 'sr', text: 'Select' })), h('th', { text: 'Email' }), h('th', { text: 'To' }),
       h('th', { text: 'Subject' }), withArm ? h('th', { text: 'Plan group' }) : null, h('th', { text: 'Earliest send (' + zoneName(ctx.zone) + ')' }))), tbody))));
   sync();
-  return { actions: [approve], body: withStrip(ctx.strip, [filters, host.wrap], [todoCard(d, ctx.home, ctx.zone), needCard(d, counts, pickTier)]) };
+  return { actions: [approve], body: withStrip(ctx.strip, [h('div', { class: 'bar-stack' }, filters, hint), host.wrap], [todoCard(d, ctx.home, ctx.zone), needCard(d, counts, pickTier)]) };
 }
 
 // The Since column is a day in the owner's zone; the drawer has the time with its zone. To is two lines, person over
