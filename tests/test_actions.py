@@ -197,11 +197,13 @@ def test_saving_need_signals_without_a_level_keeps_the_level_chosen_and_says_so(
     actions.run(con, actions.preview(con, "save_needs", 0, {"signals": NEEDS, "min_tier": "strong"})["preview_id"],
                 "chat")
     again = actions.preview(con, "save_needs", 0, {"signals": NEEDS})  # the model left min_tier out
-    assert "The level is strong" in again["will_happen"]
+    assert "Cold email goes only to companies with Strong need evidence." in again["will_happen"]
+    assert "The level is" not in again["will_happen"]
     actions.run(con, again["preview_id"], "chat")
     assert needs.active_set(con)["min_tier"] == "strong"
     calm = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "min_tier": "any"})
-    assert "The level is any" in calm["will_happen"]
+    assert "Every company that fits can get cold email" in calm["will_happen"]
+    assert "The level is" not in calm["will_happen"]
     assert "This removes the level you chose (Strong need evidence)" in calm["will_happen"]
     eased = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "min_tier": "some"})
     assert "This lowers the level you chose from Strong need evidence to Some need evidence" in eased["will_happen"]
@@ -227,8 +229,8 @@ def test_the_save_needs_preview_at_level_any_says_a_site_read_again_has_its_fit_
     said = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "min_tier": "any"})["will_happen"]
     assert "never hold cold email" not in said
     assert said.endswith(
-        "The level is any: these signals only change the order of leads that fit, and no email waits for need "
-        "evidence.\nA company whose saved pages are over 30 days old has its site read again to answer them, and then "
+        "Every company that fits can get cold email: these signals only change the order of leads that fit, and no "
+        "email waits for need evidence.\nA company whose saved pages are over 30 days old has its site read again to answer them, and then "
         "its fit is checked again in full: its email waits until those answers are recorded.\nNothing is sent.")
 
 

@@ -95,13 +95,13 @@ def _save_needs_describe(con, target_id, inputs):
         else:
             lines.append(f"This lowers the level you chose from {needs.LEVELS[old]} to {needs.LEVELS[level]}.")
     if level == "any":
-        lines += ["The level is any: these signals only change the order of leads that fit, and no email waits for "
-                  "need evidence.",
+        lines += ["Every company that fits can get cold email: these signals only change the order of leads that fit, "
+                  "and no email waits for need evidence.",
                   "A company whose saved pages are over 30 days old has its site read again to answer them, and then "
                   "its fit is checked again in full: its email waits until those answers are recorded.",
                   "Nothing is sent."]
     else:
-        lines += [f"The level is {level}: cold email goes only to companies with {needs.LEVELS[level]}.",
+        lines += [f"Cold email goes only to companies with {needs.LEVELS[level]}.",
                   "Email to every other company, including each one not yet checked against these signals, waits "
                   "until it qualifies. A lead you released keeps getting cold email.",
                   "Nothing is sent."]

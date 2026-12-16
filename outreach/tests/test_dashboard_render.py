@@ -121,7 +121,7 @@ def test_need_results_are_a_table_by_tier_and_by_signal_with_every_rate_s_denomi
     assert "Strong need evidence" in cells and "Does the site ask people to call to book?" in cells
     # a rate only where there are enough companies: the counts alone otherwise
     assert "2 of 6 (33%)" in cells and "1 of 3" in cells and "0 of 0" in cells and "(not enough data)" not in " ".join(cells)
-    assert "2 of 5 (40%)" in cells and "no clear difference" in cells
+    assert "2 of 5 (40%)" in cells and "No clear difference" in cells and "Too few to tell" in cells
     assert "9 companies emailed have a decided answer." in seen["text"]
     assert ["", "How need results are counted"] in seen["buttons"]   # the method and the note, behind (i)
     for raw in ("p value", "key", "this", "decided:", "rate:", "[object"):
@@ -406,7 +406,7 @@ def test_each_arm_gets_a_breakdown_card_with_a_rate_only_from_five_counted():
     answer["by_arm"] = {"by_arm": [arm, few], "caveat": "At these volumes the plan steers the next batch.", "plan_version": "1.1"}
     seen = render_page("sequences", ["reports"], {"/api/sequences/reports": answer})
     for words in ("UK haulage × Payroll reruns", "30%", "3 of 10 counted", "UK haulage × Audit",
-                  "2 of 3 counted · too few for a rate", "Reply rate", "preliminary", "View group",
+                  "2 of 3 counted · too few for a rate", "Reply rate", "Preliminary", "View group",
                   "At these volumes the plan steers the next batch."):
         assert words in seen["text"], words
 
@@ -605,10 +605,16 @@ async def test_outbound_with_a_plan_shows_its_arms_segments_and_angles(con):
     seen = render_page("outbound", [], {"/api/outbound": _plain(await api.page(con, "outbound"))})
     assert ["Name", "Status", "Sent", "Counted", "Replied", "Interested", "Opted out", "Bounced", "Chance of being best",
             "Label", "Guardrail", "Next slots"] in seen["tables"]
-    for words in ("Plan 1.1", "Batch of 20 first emails", "Live", "too few to say", "insufficient data", "Plan groups",
+    for words in ("Plan 1.1", "Batch of 20 first emails", "Live", "too few to tell", "Too few to tell", "Plan groups",
                   "Segments: who to look for", "Angles: what to say", "Pain", "Proof", "It cannot show that one plan",
-                  "All", "Splitting"):
+                  "All", "Splitting", "750 emails per approach", "the approach doing better",
+                  "Wikidata (public company data)"):
         assert words in seen["text"], words
+    # Fable residue: the owner reads no "arm", no raw label and no source key under a plan
+    import re
+
+    assert not re.search(r"\barms?\b", seen["text"]), re.findall(r".{40}\barms?\b.{20}", seen["text"])
+    assert "insufficient data" not in seen["text"] and "wikidata" not in seen["text"]
 
 
 def test_the_composer_sends_the_owner_s_words_to_claude_inside_claude():
@@ -910,6 +916,25 @@ async def test_need_signals_are_checked_as_the_brain_checks_them_before_any_prev
     sent = good["posts"][0]
     assert sent["action"] == "save_needs" and [s["points"] for s in sent["inputs"]["signals"]] == [2, 2, 0]
     assert sent["inputs"]["min_tier"] == "any" and sent["inputs"]["offer"] == "An answering service."
+
+
+def test_the_need_signals_dialog_leads_with_its_first_line_and_keeps_each_signal_whole(con):
+    """Fable residue: the save_needs sentence has lines; its bold lead is the first line, not cut at the first "? ("
+    inside the first signal, and the level is said in plain words."""
+    from dashboard_seed import SIGNALS
+
+    from hunter import actions
+
+    said = actions.preview(con, "save_needs", 0, {"signals": SIGNALS["signals"], "min_tier": "any"})["will_happen"]
+    got = run_scripts(f"""
+      const box = js('willHappen')({json.dumps(said)});
+      return {{ lead: box.childNodes[0].textContent, rest: box.childNodes[1] ? box.childNodes[1].textContent : null }};""")
+    assert got["lead"] == "This saves 4 need signals as the active set:"
+    assert got["rest"].startswith("- Does the site ask callers to leave a message? (sign of need, 3 points).")
+    assert "The level is" not in said and "level is any" not in said
+    one = run_scripts("""const box = js('willHappen')('This approves 3 emails. Nothing is sent now.');
+      return [box.childNodes[0].textContent, box.childNodes[1].textContent];""")
+    assert one == ["This approves 3 emails.", "Nothing is sent now."]
 
 
 # ── The Fable audit's fixes (.superpowers/audit-redesign/fable-visual.md and fable-honesty-docs.md) ──

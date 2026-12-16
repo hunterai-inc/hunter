@@ -177,7 +177,7 @@ async def test_below_the_minimum_counted_the_chance_reads_too_few_to_say_and_the
         await first_sent(con, b, f"b{n}", SENT)
     reply_event(con, "a0", sort="interested")
     out = await plan.view(con, now=LATER)
-    assert {r["chance_of_being_best_from_these_counts"] for r in out["arms"]} == {"too few to say"}
+    assert {r["chance_of_being_best_from_these_counts"] for r in out["arms"]} == {"too few to tell"}
     assert "adaptive" in out["labels_note"] and str(plan.LABEL_MIN) in out["labels_note"]
 
 

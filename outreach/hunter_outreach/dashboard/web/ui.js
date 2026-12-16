@@ -146,9 +146,12 @@ function needChip(need) {
 
 function fitChip(fit) { const f = fit || 'not checked'; return chip(sentence(f), FIT_DOTS[f] || 'hollow'); }
 
+// Hunter's labels in the owner's words: "insufficient data" reads "Too few to tell".
+const LABEL_WORDS = { strong: 'Strong', preliminary: 'Preliminary', 'no clear difference': 'No clear difference', 'insufficient data': 'Too few to tell' };
+
 function labelChip(label) {
   if (!label) return h('span', { class: 'missing', text: '—' });
-  return chip(label, label === 'strong' ? 'green' : null, { cls: 'label-chip' });
+  return chip(LABEL_WORDS[label] || sentence(String(label)), label === 'strong' ? 'green' : null, { cls: 'label-chip' });
 }
 
 function badge(n) { return h('span', { class: 'badge num', text: fmt.num(n) }); }
@@ -514,10 +517,12 @@ function openDialog(o) {
 
 // The preview's words as Hunter wrote them: the first sentence (what happens) stands out, the rest follows in plain
 // type, so a long preview reads as a lead and its details rather than one block.
+// The preview's sentence: its first line in bold when it has lines (a list follows), else its first sentence.
 function willHappen(text) {
   const all = String(text || '').trim();
-  const cut = all.search(/[.!?](\s+)(?=[A-Z“"(])/);
-  const first = cut < 0 ? all : all.slice(0, cut + 1);
+  const line = all.indexOf('\n');
+  const cut = line >= 0 ? line - 1 : all.search(/[.!?](\s+)(?=[A-Z“"(])/);
+  const first = cut < 0 ? all : all.slice(0, cut + 1).trim();
   const rest = cut < 0 ? '' : all.slice(cut + 1).trim();
   return h('div', { class: 'will-happen' }, h('p', { class: 'will-lead', text: first }), rest ? h('p', { class: 'will-rest', text: rest }) : null);
 }

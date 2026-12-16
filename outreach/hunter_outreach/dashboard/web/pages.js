@@ -96,9 +96,13 @@ function armsSection(p) {
   return h('div', null, bar, holder);
 }
 
+// Where a segment's companies come from, in the owner's words (plan.FREE_SOURCES; a paid provider by its name).
+const SOURCE_WORDS = { wikidata: 'Wikidata (public company data)', osm: 'OpenStreetMap (public map data)', owner_list: 'Your list' };
+function sourceWords(key) { return key ? SOURCE_WORDS[key] || sentence(fmt.words(key)) : null; }
+
 const SEGMENT_COLUMNS = [
   { label: 'Segment', primary: true, render: s => s.name },
-  { label: 'Source', render: s => s.source },
+  { label: 'Source', render: s => sourceWords(s.source) },
   { label: 'Filters', cls: 'seg-wide', render: s => filtersText(s.filters) },
   { label: 'Size', render: s => s.size_band },
   { label: 'Titles', cls: 'seg-wide', render: s => (s.titles || []).join(', ') },
@@ -116,7 +120,7 @@ function anglesView(angles) {
 
 const SEARCH_COLUMNS = [
   { label: 'When', render: s => fmt.day(s.ts) },
-  { label: 'How', primary: true, render: s => (s.kind === 'list' ? 'Your list' + (s.file ? ' (' + s.file + ')' : '') : 'Search: ' + sentence(fmt.words(s.provider || '—'))) },
+  { label: 'How', primary: true, render: s => (s.kind === 'list' ? 'Your list' + (s.file ? ' (' + s.file + ')' : '') : 'Search: ' + (sourceWords(s.provider) || '—')) },
   { label: 'Segment', render: s => s.segment_name },
   { label: 'Found', render: s => fmt.num(s.kind === 'list' ? (s.added || 0) + (s.known || 0) : s.found), num: true },
   { label: 'New', render: s => fmt.num(s.kind === 'list' ? s.added : s.new_companies), num: true },

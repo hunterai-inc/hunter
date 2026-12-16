@@ -117,9 +117,9 @@ through an email's own link stops the person it went to, whoever sent it.
 - "How's the plan doing?": `outreach_plan`. Read each arm's counts, its chance of being best from
   these counts, its label and any guardrail, then the caveat, word for word: "At these volumes the
   plan steers the next batch and catches large failures. It cannot show that one plan beats
-  another: telling a 3% reply rate from 6% takes about 750 emails per arm." Read its
+  another: telling a 3% reply rate from 6% takes about 750 emails per approach." Read its
   `labels_note` too. An arm's label stays at most `preliminary`, and its chance reads "too few to
-  say", until each arm compared has 30 counted first emails. Never call an arm a winner.
+  tell", until each arm compared has 30 counted first emails. Never call an arm a winner.
 - Change one thing at a time: the segments or the angles. Preview `save_plan`; Hunter refuses a
   version that changes both. A new offer is a new plan (`new_plan: true`).
 - An arm the guardrail paused cannot go live again while its counts still break the rule; Hunter

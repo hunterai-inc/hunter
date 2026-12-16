@@ -34,7 +34,7 @@ FREE_SOURCES = ("wikidata", "osm", "owner_list")
 EVIDENCE_KINDS = ("fact", "owner_page", "owner_description")
 WHERE = {"fact": "buyer quote", "owner_page": "owner's page", "owner_description": "owner's description"}
 CAVEAT = ("At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan "
-          "beats another: telling a 3% reply rate from 6% takes about 750 emails per arm.")
+          "beats another: telling a 3% reply rate from 6% takes about 750 emails per approach.")
 RULES = (
     "A plan has 1 to 3 segments (who to look for) and 2 or 3 angles (what to say); later versions may have 1 to 3 "
     "angles. Arms are segment x angle pairs, at most 3 live.",
@@ -638,10 +638,11 @@ def next_split(con, version: dict, now: datetime | None = None) -> dict:
     return allocate.allocate(arms_in, seed, version["batch_size"], version["floor"])
 
 
+TOO_FEW = "too few to tell"  # the chance of being best below LABEL_MIN, in the owner's words
 LABEL_MIN = 30  # counted first emails on each side before an arm's label may be strong, or its chance a percentage
-LABELS_NOTE = (f"The split was adaptive: more first emails went to the arm doing better, and these counts are read "
-               f"every time the plan is opened. So a label is at most preliminary, and the chance of being best reads "
-               f"\"too few to say\", until each arm compared has {LABEL_MIN} counted first emails.")
+LABELS_NOTE = (f"The split was adaptive: more first emails went to the approach doing better, and these counts are "
+               f"read every time the plan is opened. So a label is at most preliminary, and the chance of being best "
+               f"reads \"{TOO_FEW}\", until each approach compared has {LABEL_MIN} counted first emails.")
 
 
 def labels(got: dict[str, dict]) -> dict[str, str]:
@@ -704,7 +705,7 @@ def snapshot(con, *, now: datetime | None = None) -> dict:
     rows, suggestions, owner_suggestions = [], notes, owner_notes
     for a in arms(con, v):
         c, chance = got[a["id"]], today["chance"].get(a["id"])
-        shown = chance if chance is None or enough else "too few to say"  # never a percentage from a handful
+        shown = chance if chance is None or enough else TOO_FEW  # never a percentage from a handful
         rows.append({"arm": a["id"], "name": arm_name(v, a), "status": a["status"], **c,
                      "chance_of_being_best_from_these_counts": shown, "label": marks.get(a["id"], "insufficient data"),
                      "guardrail": _guardrail_word(a, c, paused),

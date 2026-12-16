@@ -52,7 +52,12 @@ still change behaviour.
   estimate says "Not enough data".
 - The dashboard speaks in the owner's words. The note written for Claude is never shown. Outside text carries a
   short label saying where it came from ("Their reply, as received", "Text read from the company's website").
-  "Arm" is "Plan group". After a change, messages never name a tool. A change that gets no answer says "This may
+  "Arm" is "Plan group", and the plan's sentences say "approach": the caveat ends "about 750 emails per approach",
+  and the chance of being best reads "too few to tell" below 30 counted. A label reads "Too few to tell",
+  "Preliminary", "No clear difference" or "Strong", and a segment's source "Wikidata (public company data)",
+  "OpenStreetMap (public map data)" or "Your list". The need signals preview says "Every company that fits can get
+  cold email" or "Cold email goes only to companies with …" instead of "The level is any", and its dialog leads
+  with the preview's first line. After a change, messages never name a tool. A change that gets no answer says "This may
   have gone through. Check this page before you try again." and reads the page again.
 - Times in the owner's sending zone. Dates read like "16 Dec", in the zone saved in the sending settings, chosen
   from a list of time zones. Outgoing heads its column "Earliest send" with the zone named once, and a time already
@@ -194,7 +199,7 @@ still change behaviour.
   to the address it checked; it reads https only on the default port, never follows a redirect to
   plain http, ignores proxy settings, and refuses a site given as an address or with a port.
 - A plan arm's label is at most `preliminary`, and its chance of being best reads "too few to
-  say", until each arm compared has 30 counted first emails: five lucky replies no longer read as
+  tell", until each arm compared has 30 counted first emails: five lucky replies no longer read as
   `strong`. The plan view says the split was adaptive.
 - Outside text is marked as data. A company name inside `will_happen` is put in curly quotes, on
   one line, cut at 60 characters, and the preview carries a `data_note`; results that carry page,
