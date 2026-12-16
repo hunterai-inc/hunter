@@ -1021,6 +1021,36 @@ def test_people_and_opportunity_rows_open_the_company():
     assert got == ["#accounts/7", "#accounts/9"]
 
 
+async def test_an_imported_deal_s_row_is_plain_and_a_deal_on_a_company_outreach_found_opens_it(con, tmp_path):
+    """Fable N1, from the real API's answer (not a stub): a deal imported from a CRM on a company outreach never found
+    has no account page, so its row has no hover, no focus and no click; the deal on Lakeview Dental opens its page."""
+    from hunter import ingest
+
+    from hunter_outreach.dashboard import api
+    from dashboard_js import _plain
+
+    answers, account = await real_answers(con, tmp_path)
+    crm = tmp_path / "open.csv"
+    crm.write_text("Record ID,Deal Name,Deal Stage,Associated Company,Company Domain\n"
+                   "901,Brooks Optics trial,Proposal,Brooks Optics,brooks.example\n"
+                   "902,Lakeview renewal,Proposal,Lakeview Dental,lakeview.example\n")
+    ingest.import_csv(con, crm)
+    answers["/api/opportunities"] = _plain(await api.page(con, "opportunities"))
+    got = run_scripts("""
+      js('go = h => { STATE.went = (STATE.went || []).concat([h]); }');
+      const view = await js('PAGES').opportunities([]);
+      const root = document.createElement('div'); [].concat(view.body).forEach(n => root.appendChild(n));
+      const rows = root.all('tr').filter(r => r.parentNode && r.parentNode.tagName === 'TBODY');
+      const seen = rows.map(r => ({ name: r.textContent, click: (r.className || '').includes('click'), tab: r.tabIndex }));
+      rows.forEach(r => r.click());
+      return { seen, went: js('STATE.went') || [] };""", answers)
+    brooks = next(r for r in got["seen"] if "Brooks Optics trial" in r["name"])
+    lakeview = next(r for r in got["seen"] if "Lakeview renewal" in r["name"])
+    assert brooks["click"] is False and brooks["tab"] != 0
+    assert lakeview["click"] is True and lakeview["tab"] == 0
+    assert got["went"] == [f"#accounts/{account}"]
+
+
 def test_a_person_or_deal_row_without_an_account_stays_plain():
     """Only a row Hunter can tie to an account opens one: the others have no hover, no focus and no click."""
     person = {"title": None, "email": None, "email_status": None, "sendable": None, "emailed": False, "replied": False}

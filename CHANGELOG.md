@@ -73,8 +73,10 @@ still change behaviour.
   page was sent. Replies lists the oldest 200 waiting and says "The oldest N of M waiting replies are shown." when
   there are more.
 - People: Hunter filters (All, Emailed, Replied, Address not checked), searches name, company or address, and
-  pages, 50 at a time. People and Opportunities rows open that company's page when Hunter knows its account (each
-  row's `account_id`); a row without one stays plain.
+  pages, 50 at a time. People and Opportunities rows open that company's page when Hunter has one for it (each
+  row's `account_id`): a company outreach found. A deal imported from a CRM on a company outreach never found has no
+  such page, so its row stays plain. A link to a company without a page says "Hunter has no page for this company."
+  instead of naming Sellbird and an id.
 - One count for the bell and the Needs you badge (`needs_you.count`): each email to approve, each reply to sort,
   each held email, and 1 for a missing setup step. The bell opens Home with Needs you in view, and is read again
   after any change.

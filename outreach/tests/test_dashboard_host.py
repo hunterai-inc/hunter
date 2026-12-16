@@ -123,3 +123,38 @@ async def test_in_a_chat_width_view_the_emails_to_approve_show_first_and_an_emai
             await view.locator("aside.drawer .mail-body:not(.loading)").wait_for()
         finally:
             await browser.close()
+
+
+async def test_an_opportunity_row_opens_only_a_company_the_account_page_shows(con, tmp_path):
+    """Fable N1, end to end against Hunter's real server: a deal imported from a CRM on a company outreach never found
+    is a plain row; clicking the deal on Lakeview Dental opens Lakeview Dental's page, not an error."""
+    from hunter import ingest
+
+    from hunter_outreach import mcp_server
+
+    await drafted(con)
+    crm = tmp_path / "open.csv"
+    crm.write_text("Record ID,Deal Name,Deal Stage,Associated Company,Company Domain\n"
+                   "901,Brooks Optics trial,Proposal,Brooks Optics,brooks.example\n"
+                   "902,Lakeview renewal,Proposal,Lakeview Dental,lakeview.example\n")
+    ingest.import_csv(con, crm)
+    async with Client(mcp_server.server, extensions=APPS) as client, async_playwright() as p:
+        browser = await launch(p)
+        if browser is None:
+            pytest.skip("no Chrome or Chromium that Playwright can drive")
+        try:
+            page = await browser.new_page(viewport={"width": 1440, "height": 900})
+            view = await open_view(page, client, "opportunities")
+            await view.locator("#title", has_text="Opportunities").wait_for()
+            brooks = view.locator("tbody tr", has_text="Brooks Optics trial")
+            assert "click" not in (await brooks.get_attribute("class") or "")
+            await brooks.click()
+            await page.wait_for_timeout(300)
+            assert await view.locator("#title").inner_text() == "Opportunities"
+            await view.locator("tbody tr.click", has_text="Lakeview renewal").click()
+            await view.locator("#title", has_text="Lakeview Dental").wait_for()
+            await view.locator("#page-bar", has_text="lakeview.example").wait_for()
+            assert await view.locator("#page .error-callout").count() == 0
+            assert "Fit checks" in await view.locator("#page").inner_text()
+        finally:
+            await browser.close()

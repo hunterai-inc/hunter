@@ -179,7 +179,7 @@ async def test_one_account_returns_page_text_as_data_never_as_markup(con, dash):
     assert body["people"][0]["email"] == "ana@lakeview.example" and len(body["emails"]) == 3
     assert body["data_note"] and body["note"] == checks.PAGE_NOTE
     missing = await dash.get("/api/accounts/999999")
-    assert missing.status_code == 400 and "999999" in missing.json()["message"]
+    assert missing.status_code == 400 and missing.json()["message"].startswith("Hunter has no page for this company")
 
 
 async def test_people_show_each_person_found_with_the_grade_and_whether_they_were_emailed(con, dash):
@@ -386,18 +386,50 @@ async def test_each_person_carries_the_account_of_their_company_or_none(con, das
     assert person["account_id"] is None
 
 
-async def test_each_open_deal_carries_its_account_or_none(con, dash, tmp_path):
-    from datetime import datetime, timezone
+async def test_an_open_deal_carries_its_account_only_when_the_account_page_can_show_that_company(con, dash, tmp_path):
+    """Fable N1: a deal imported from a CRM belongs to an account outreach never found, which the account page
+    (checks.lead_detail) cannot show. Such a row gets no account_id, so it opens nothing; a deal on a company outreach
+    found carries that company's account, and the account page answers for it."""
+    from hunter import ingest
 
+    account, _ = await drafted(con)
     sample.generate(tmp_path / "s", deals=40, accounts=10)
     sample.load(con, tmp_path / "s")
-    linked = {r[0]: r[1] for r in con.execute("SELECT from_id, MIN(to_id) FROM link WHERE type='deal_account' "
-                                              "GROUP BY from_id")}
-    con.execute("INSERT INTO object(type, key, name, props, updated_at) VALUES('deal', 'loose', 'Loose deal', "
-                "'{\"outcome\": \"open\"}', ?)", (datetime.now(timezone.utc).isoformat(),))
-    con.commit()
+    crm = tmp_path / "crm.csv"
+    crm.write_text("Record ID,Deal Name,Deal Stage,Associated Company,Company Domain\n"
+                   "900,Lakeview renewal,Proposal,Lakeview Dental,lakeview.example\n")
+    ingest.import_csv(con, crm)
     deals = (await get(dash, "/api/opportunities"))["deals"]
     assert deals and all("account_id" in d for d in deals)
-    assert {d["id"]: d["account_id"] for d in deals} == {d["id"]: linked.get(d["id"]) for d in deals}
-    assert sum(d["account_id"] is not None for d in deals) == len(deals) - 1
-    assert next(d for d in deals if d["name"] == "Loose deal")["account_id"] is None
+    ours = next(d for d in deals if d["name"] == "Lakeview renewal")
+    assert ours["account_id"] == account
+    imported = [d for d in deals if d["name"] != "Lakeview renewal"]
+    assert imported and all(d["account_id"] is None for d in imported), imported[:3]
+    for d in deals:   # every account a row opens is one the account page shows
+        if d["account_id"] is not None:
+            assert (await get(dash, f"/api/accounts/{d['account_id']}"))["name"] == "Lakeview Dental"
+
+
+async def test_a_person_carries_an_account_only_when_the_account_page_can_show_it(con, dash):
+    account, _ = await drafted(con)
+    (person,) = (await get(dash, "/api/people"))["people"]
+    assert person["account_id"] == account
+    assert (await get(dash, f"/api/accounts/{account}"))["name"] == "Lakeview Dental"
+    # the company's account is no longer one outreach found (its object is not an account): the row opens nothing
+    con.execute("UPDATE object SET type='deal' WHERE id=?", (account,))
+    con.commit()
+    (person,) = (await get(dash, "/api/people"))["people"]
+    assert person["account_id"] is None
+
+
+async def test_an_account_without_a_page_says_so_in_the_owner_s_words(con, dash, tmp_path):
+    """A link to an account outreach never found (an old bookmark, a deal only in the CRM) says plainly that Hunter has
+    no page for it, without naming Sellbird or an id."""
+    sample.generate(tmp_path / "s", deals=5, accounts=2)
+    sample.load(con, tmp_path / "s")
+    crm_account = con.execute("SELECT id FROM object WHERE type='account' ORDER BY id LIMIT 1").fetchone()[0]
+    r = await dash.get(f"/api/accounts/{crm_account}")
+    assert r.status_code == 400
+    said = r.json()["message"]
+    assert "Sellbird" not in said and str(crm_account) not in said
+    assert said.startswith("Hunter has no page for this company")

@@ -119,15 +119,19 @@ def _deals(con) -> list[dict]:
 
 
 def _deal_accounts(con) -> dict[int, int]:
-    """The account each deal belongs to (its first deal_account link), so a deal row can open its company."""
+    """The account each deal belongs to (its first deal_account link), so a deal row can open its company: only an
+    account the account page can show (checks.lead_accounts). A deal only imported from a CRM opens nothing."""
+    shown = checks.lead_accounts(con)
     return {r[0]: r[1] for r in con.execute("SELECT from_id, MIN(to_id) FROM link WHERE type='deal_account' "
-                                            "GROUP BY from_id")}
+                                            "GROUP BY from_id") if r[1] in shown}
 
 
 def _company_accounts(con) -> dict[str, int]:
-    """The account of each outreach company, by its Sellbird id, so a person's row can open their company."""
+    """The account of each outreach company, by its Sellbird id, so a person's row can open their company: only an
+    account the account page can show (checks.lead_accounts)."""
+    shown = checks.lead_accounts(con)
     return {r[0][len("id:sellbird:"):]: r[1] for r in con.execute(
-        "SELECT alias, object_id FROM alias WHERE type='account' AND alias LIKE 'id:sellbird:%'")}
+        "SELECT alias, object_id FROM alias WHERE type='account' AND alias LIKE 'id:sellbird:%'") if r[1] in shown}
 
 
 def _overdue(deal: dict, today: str) -> bool:
@@ -406,13 +410,20 @@ def accounts(con, fit: str = "", tier: str = "", q: str = "", offset: int = 0, l
             "fits": list(checks.FITS), "tiers": [{"key": t, "label": TIER_LABELS[t]} for t in TIERS]}
 
 
+NO_PAGE = ("Hunter has no page for this company. A company gets one once outreach finds it; a deal imported from "
+           "your CRM alone does not make one.")
+
+
 def _companies_of(con, account_id: int) -> set[str]:
     return {r[0][len("id:sellbird:"):] for r in con.execute(
         "SELECT alias FROM alias WHERE object_id=? AND type='account' AND alias LIKE 'id:sellbird:%'", (account_id,))}
 
 
 def account(con, account_id: int) -> dict:
-    """One lead: checks.lead_detail, with its need tier, its people, its emails and its replies."""
+    """One lead: checks.lead_detail, with its need tier, its people, its emails and its replies. An account outreach
+    never found (one only imported from a CRM) has no page: the owner reads that, not Sellbird's name or an id."""
+    if account_id not in checks.lead_accounts(con):
+        raise ValueError(NO_PAGE)
     detail = checks.lead_detail(con, account_id)
     companies = _companies_of(con, account_id)
     people = [p for p in _people().values() if p["company_id"] in companies]

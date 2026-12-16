@@ -195,6 +195,14 @@ def leads(con) -> list[dict]:
     return out
 
 
+def lead_accounts(con) -> set[int]:
+    """The accounts lead_detail can show: those with a company Sellbird found (the rows of `leads`). A deal or a
+    person on any other account (one only imported from a CRM) has no page there."""
+    return {r[0] for r in con.execute(
+        "SELECT DISTINCT o.id FROM alias a JOIN object o ON o.id=a.object_id"
+        " WHERE a.type='account' AND o.type='account' AND a.alias LIKE 'id:sellbird:%'")}
+
+
 def account_for_company(con, company_id: str) -> int | None:
     return ingest.find_alias(con, "account", f"id:sellbird:{company_id}") if company_id else None
 

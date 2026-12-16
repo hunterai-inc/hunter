@@ -250,4 +250,5 @@ async def test_the_view_s_people_and_deals_carry_the_account_each_row_opens(con,
         people = (await c.call_tool("hunter_app_page", {"name": "people"})).structured_content
         deals = (await c.call_tool("hunter_app_page", {"name": "opportunities"})).structured_content
     assert [p["account_id"] for p in people["people"]] == [account]
-    assert deals["deals"] and all(isinstance(d["account_id"], int) for d in deals["deals"])
+    # the sample's deals are only imported from a CRM: the account page cannot show their companies (Fable N1)
+    assert deals["deals"] and all(d["account_id"] is None for d in deals["deals"])
