@@ -24,11 +24,7 @@ function targetView(target) {
 
 function copyLine(text) {
   return h('div', { class: 'copy-line' }, h('span', { text: text }),
-    h('button', { type: 'button', class: 'btn', text: 'Copy', onclick: () => {
-      navigator.clipboard.writeText(text).then(
-        () => toast('Copied. Paste it into the chat with Claude.', 'good'),
-        () => toast('Copying did not work here. Select the line and copy it.', 'bad'));
-    } }));
+    h('button', { type: 'button', class: 'btn', text: 'Ask Claude', onclick: () => askClaude(text) }));
 }
 
 function chance(value) {
@@ -61,7 +57,7 @@ const SEARCH_COLUMNS = [
 ];
 
 PAGES.outbound = async function () {
-  const d = await api('/api/outbound');
+  const d = await readPage('outbound');
   const p = d.plan;
   const parts = [];
   if (!p.plan) {
@@ -140,7 +136,7 @@ function batchDetails(shown) {
 }
 
 async function outgoingView() {
-  const d = await api('/api/sequences/outgoing');
+  const d = await readPage('outgoing');
   if (!d.groups.length) return empty('No emails waiting for approval. Drafts appear here after Claude writes them with you.');
   const boxes = [];
   const groups = d.groups.map(g => {
@@ -172,7 +168,7 @@ async function outgoingView() {
 
 // Approved emails the sender is holding, and why. Nothing here changes anything: ask Claude about a held email.
 async function heldView() {
-  const d = await api('/api/sequences/held');
+  const d = await readPage('held');
   const list = table([
     { label: 'Company', render: e => e.company || '—' },
     { label: 'To', render: e => (e.person ? e.person + ' <' + e.to + '>' : e.to) },
@@ -182,7 +178,7 @@ async function heldView() {
     { label: 'Since', render: e => fmt.day(e.since) },
   ], d.held, {
     empty: 'No email is held. The sender holds an approved email when one of its send checks does not pass yet.',
-    onRow: e => { if (e.account_id) window.location.hash = '#accounts/' + e.account_id; },
+    onRow: e => { if (e.account_id) go('#accounts/' + e.account_id); },
   });
   return h('div', { class: 'grid' },
     h('p', { class: 'muted', text: fmt.num(d.total) + (d.total === 1 ? ' email held' : ' emails held') }),
@@ -192,7 +188,7 @@ async function heldView() {
 }
 
 async function repliesView() {
-  const d = await api('/api/sequences/replies');
+  const d = await readPage('replies');
   const waiting = d.waiting.length
     ? h('div', null, d.waiting.map(r => h('div', { class: 'email' }, h('span'), h('div', null,
       h('div', { class: 'email-head' },
@@ -214,7 +210,7 @@ async function repliesView() {
 }
 
 async function reportsView() {
-  const d = await api('/api/sequences/reports');
+  const d = await readPage('reports');
   const tiles = h('div', { class: 'tiles' },
     stat('Contacted', fmt.num(d.contacted), 'people sent a first email'),
     d.rates.map(r => stat(r.name, fmt.pct(r.rate), fmt.share(r))));

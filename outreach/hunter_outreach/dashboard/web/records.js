@@ -31,7 +31,7 @@ function pager(d) {
 
 PAGES.accounts = async function (parts) {
   if (parts.length && /^[0-9]+$/.test(parts[0])) return accountView(Number(parts[0]));
-  const d = await api('/api/accounts' + query({ fit: STATE.fit, tier: STATE.tier, q: STATE.q, offset: STATE.offset }));
+  const d = await readPage('accounts', { fit: STATE.fit, tier: STATE.tier, q: STATE.q, offset: STATE.offset });
   const signals = d.need_signals || 0;
   const everyone = Object.values(d.counts || {}).reduce((a, b) => a + b, 0);
   const fit = h('select', { 'aria-label': 'Fit', value: STATE.fit },
@@ -53,7 +53,7 @@ PAGES.accounts = async function (parts) {
     d.need_set ? null : h('p', { class: 'note', text: 'No need signals are saved yet, so every company reads “Not checked enough”. Add them under Setup.' }),
     table(accountColumns(signals), d.leads, {
       empty: filtered ? 'No company matches these filters.' : 'No companies yet. Ask Claude to find companies for the plan.',
-      onRow: r => { window.location.hash = '#accounts/' + r.account_id; },
+      onRow: r => { go('#accounts/' + r.account_id); },
     }));
 };
 
@@ -96,7 +96,7 @@ function pagesView(pages) {
 }
 
 async function accountView(id) {
-  const d = await api('/api/accounts/' + id);
+  const d = await readPage('account', { id: id });
   return h('div', { class: 'grid' },
     h('div', { class: 'toolbar' },
       h('a', { href: '#accounts', text: '← Accounts' }),
@@ -129,7 +129,7 @@ async function accountView(id) {
 }
 
 PAGES.people = async function () {
-  const d = await api('/api/people');
+  const d = await readPage('people');
   return h('div', { class: 'page-body' },
     h('p', { class: 'muted', text: d.shown < d.total ? 'The newest ' + fmt.num(d.shown) + ' of ' + fmt.num(d.total) + ' people found.' : fmt.num(d.total) + ' people found.' }),
     table([
@@ -149,7 +149,7 @@ function estimateLine(e) {
 }
 
 PAGES.opportunities = async function () {
-  const d = await api('/api/opportunities');
+  const d = await readPage('opportunities');
   return h('div', { class: 'page-body' },
     h('p', { class: 'note', text: d.words }),
     d.said ? h('p', { class: 'caveat', text: d.said }) : null,

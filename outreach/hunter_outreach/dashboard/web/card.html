@@ -96,11 +96,18 @@ button:disabled { opacity: .55; cursor: default; }
     line.textContent = 'Opening the dashboard…';
     rpc('tools/call', {name: 'outreach_dashboard', arguments: {page: 'home'}}, 15000).then(function (r) {
       var url = linkFrom(result(r));
-      if (!(url && /^http:\/\/127\.0\.0\.1:\d+\/#code=[A-Za-z0-9_-]+$/.test(url))) throw new Error('no link');
-      return rpc('ui/open-link', {url: url}, 5000).then(function (o) {
-        var ok = result(o);
-        if (!ok || ok.isError) throw new Error('not opened');
-        line.textContent = 'Opened in your browser pane.';
+      if (url && /^http:\/\/127\.0\.0\.1:\d+\/#code=[A-Za-z0-9_-]+$/.test(url)) {
+        return rpc('ui/open-link', {url: url}, 5000).then(function (o) {
+          var ok = result(o);
+          if (!ok || ok.isError) throw new Error('not opened');
+          line.textContent = 'Opened in your browser pane.';
+        });
+      }
+      // A chat app that shows the dashboard itself answers with the view, not a link: ask Claude to open it here.
+      return rpc('ui/message', {role: 'user', content: [{type: 'text', text: 'Open the Hunter dashboard.'}]}, 5000).then(function (m) {
+        var sent = result(m);
+        if (!sent || sent.isError) throw new Error('not sent');
+        line.textContent = 'Asked Claude to open the dashboard.';
       });
     }).catch(function () {
       line.textContent = 'Ask Claude: “open the Hunter dashboard”.';

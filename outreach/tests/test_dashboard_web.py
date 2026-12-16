@@ -119,3 +119,16 @@ def test_the_setup_note_and_the_guide_say_what_holds_email_and_when_the_dashboar
             "whose site must be read again has its fit checked again in full, and its email waits for that.") in setup
     guide = (WEB.parents[3] / "docs" / "dashboard.md").read_text()
     assert "two hours with no signed-in request" in guide and "two hours with no request" not in guide
+
+
+def test_only_the_bridge_reaches_hunter_and_only_go_moves_between_pages():
+    for path in sorted(WEB.glob("*.js")):
+        if path.name in ("bridge.js", "auth.js"):
+            continue
+        text = path.read_text()
+        assert "/api/" not in text and "authFetch" not in text, f"{path.name} reaches Hunter itself"
+        assert "location.hash =" not in text, f"{path.name} navigates without go()"
+    bridge = (WEB / "bridge.js").read_text()
+    for word in ("ui/initialize", "ui/notifications/initialized", "tools/call", "ui/message",
+                 "ui/notifications/size-changed", "ui/request-display-mode", "ui/open-link"):
+        assert word in bridge, word

@@ -1,109 +1,13 @@
-"""The dashboard's pages and the chat card, drawn by their own scripts in node against a small stand-in DOM, from the
-JSON the API answers. What the owner reads is checked as text: headers, cells, links. Skipped without node."""
+"""The dashboard's pages, drawn by their own scripts in node against a small stand-in DOM, from the JSON the API
+answers, through the MCP Apps bridge and through fetch. What the owner reads is checked as text. Skipped without
+node."""
 
 import json
-import shutil
-import subprocess
 
 import pytest
+from dashboard_js import ALL_PAGES, NODE, WEB, real_answers, render_page, render_shell, run_js
 
-from hunter_outreach.dashboard import app
-
-WEB = app.WEB
-NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(not NODE, reason="node is not installed")
-
-# A stand-in DOM: enough of document and elements for the dashboard's h()/table()/widget() and the card's el().
-DOM = r"""
-const vm = require('vm');
-const fs = require('fs');
-class FakeNode {
-  constructor() { this.childNodes = []; this.parentNode = null; }
-  appendChild(c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.childNodes.push(c); return c; }
-  removeChild(c) { this.childNodes = this.childNodes.filter(x => x !== c); c.parentNode = null; return c; }
-  get firstChild() { return this.childNodes[0] || null; }
-  get textContent() { return this.childNodes.map(c => c.textContent).join(''); }
-  set textContent(v) { this.childNodes = []; if (v !== '') this.appendChild(new FakeText(String(v))); }
-}
-class FakeText extends FakeNode {
-  constructor(t) { super(); this.data = t; }
-  get textContent() { return this.data; }
-}
-class FakeElement extends FakeNode {
-  constructor(tag) {
-    super(); this.tagName = tag.toUpperCase(); this.attributes = {}; this.className = ''; this.dataset = {};
-    this.listeners = {}; this.style = { setProperty() {} };
-    const self = this;
-    this.classList = { toggle() {}, add() {}, remove() {}, contains(c) { return self.className.split(' ').includes(c); } };
-  }
-  setAttribute(k, v) { this.attributes[k] = String(v); }
-  getAttribute(k) { return k in this.attributes ? this.attributes[k] : null; }
-  addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
-  remove() { if (this.parentNode) this.parentNode.removeChild(this); }
-  closest() { return null; }
-  showModal() {} close() {}
-  getBoundingClientRect() { return { height: 100 }; }
-  all(tag) {
-    const out = [];
-    const walk = n => n.childNodes.forEach(c => { if (c.tagName === tag.toUpperCase()) out.push(c); walk(c); });
-    walk(this);
-    return out;
-  }
-}
-const byId = {};
-const document = {
-  createElement: t => new FakeElement(t),
-  createTextNode: t => new FakeText(t),
-  getElementById: id => (byId[id] = byId[id] || new FakeElement('div')),
-  querySelectorAll: () => [],
-  addEventListener() {},
-  documentElement: new FakeElement('html'),
-  body: new FakeElement('body'),
-  title: '',
-};
-const sent = [];
-const window = { location: { hash: '', pathname: '/', search: '' }, addEventListener() {},
-  parent: { postMessage: m => sent.push(m) }, matchMedia: () => ({ matches: true }) };
-const context = vm.createContext({ document, window, Node: FakeNode, console, setTimeout, clearTimeout, Promise,
-  URLSearchParams, JSON, Object, Array, String, Number, Math, Error, history: { replaceState() {} }, navigator: {} });
-function load(file) { vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file }); }
-function text(el) { return el.textContent; }
-"""
-
-
-def run_js(body: str):
-    """Run `body` after the stand-in DOM; it must print one JSON line with console.log."""
-    done = subprocess.run([NODE, "-e", DOM + body], capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0, done.stderr
-    return json.loads(done.stdout.strip().splitlines()[-1])
-
-
-def render_page(page: str, parts: list, answers: dict) -> dict:
-    """Draw PAGES[page](parts) with the API answering `answers` (path, query string dropped, to JSON). The page's
-    text, its table headers and cells, and its links."""
-    files = [str(WEB / name) for name in ("app.js", "pages.js", "records.js", "setup.js")]
-    body = f"""
-context.signInFailed = false;
-context.authFetch = async (path) => {{
-  const answers = {json.dumps(answers)};
-  const key = path.split('?')[0];
-  if (!(key in answers)) return {{ status: 404, ok: false, json: async () => ({{ message: 'no ' + key }}) }};
-  return {{ status: 200, ok: true, json: async () => answers[key] }};
-}};
-{json.dumps(files)}.forEach(load);
-(async () => {{
-  const view = await vm.runInContext('PAGES[{json.dumps(page)}]', context)({json.dumps(parts)});
-  console.log(JSON.stringify({{
-    text: text(view),
-    headers: view.all('th').map(text),
-    cells: view.all('td').map(text),
-    tables: view.all('table').map(t => t.all('th').map(text)),
-    links: view.all('a').map(a => [text(a), a.getAttribute('href')]),
-  }}));
-}})().catch(e => {{ console.error(e && e.stack || e); process.exit(1); }});
-"""
-    return run_js(body)
-
 
 WS = {"name": "default", "demo": False, "label": ""}
 
@@ -234,3 +138,73 @@ def test_the_card_shows_held_emails_and_labels_a_met_quote():
     assert "2 emails held" in shown
     assert "May already be met: “Calls answered 24/7.”" in shown
     assert "0 of 0" in shown  # a limit of 0 keeps its denominator
+
+
+BROWSER_ASK = "Open the Hunter dashboard in the browser pane."
+VIEW_TOOLS = {"hunter_app_page", "hunter_app_preview", "hunter_app_run", "hunter_app_pause"}
+
+
+async def test_every_page_renders_through_the_bridge_and_through_fetch(con, tmp_path):
+    answers, account = await real_answers(con, tmp_path)
+    for page, parts in ALL_PAGES:
+        parts = [str(account) if p == "ACCOUNT" else p for p in parts]
+        for transport in ("fetch", "app"):
+            seen = render_page(page, parts, answers, transport)
+            where = f"{page}/{'/'.join(parts)} via {transport}"
+            assert seen["text"].strip(), where
+            for bad in ("undefined", "NaN", "[object Object]", "Infinity"):  # a real bug in that page: fix it there
+                assert bad not in seen["text"], (where, bad)
+            kinds = {c[0] for c in seen["calls"]}
+            if transport == "app":
+                assert kinds == {"tool"} and {c[1] for c in seen["calls"]} <= VIEW_TOOLS, where
+            else:
+                assert kinds == {"fetch"}, where
+
+
+def test_inside_claude_the_view_opens_on_the_page_the_tool_named_without_reading_it_again():
+    account = {"workspace": WS, "account_id": 7, "name": "Lakeview Dental", "domain": "lakeview.example",
+               "fit": "fits", "state": None, "checks": [], "need": None, "needs": [], "pages": [], "people": [],
+               "emails": [], "replies": [], "emailed": 0, "replied": 0, "history": [], "note": "n", "data_note": "d"}
+    first = {"view": "dashboard", "page": "accounts/7", "name": "account", "params": {"id": 7}, "data": account,
+             "version": "0123456789"}
+    seen = render_shell({}, "app", before=f"host.first = {json.dumps(first)};")
+    assert "Accounts" in seen["title"] or "Lakeview Dental" in seen["title"]
+    assert "Lakeview Dental" in seen["text"]  # title, actions, bar and page together
+    assert not [c for c in seen["calls"] if c[0] == "tool"]
+    assert seen["sent"][:2] == ["ui/initialize", "ui/notifications/initialized"]
+
+
+def test_a_host_that_never_passes_a_call_on_says_so_and_offers_the_browser_pane():
+    seen = render_shell({}, "app", before="host.silent = true;",
+                        ready="js('HUNTER.timeouts.read = 30; HUNTER.timeouts.initial = 10;');",
+                        after="await settle(80); const b = document.getElementById('page').find(e => e.tagName === 'BUTTON'); if (b) b.click(); await settle(20);")
+    assert "This view cannot reach Hunter here" in seen["page"]
+    assert seen["messages"] == [BROWSER_ASK]
+
+
+def test_the_view_follows_the_host_theme_and_the_pane_defaults_to_dark():
+    light = render_shell({"/api/home": home_answer()}, "app",
+                         before="host.context = { theme: 'light' }; host.first = { view: 'dashboard', page: 'home', name: 'home', params: {}, data: " + json.dumps(home_answer()) + " };")
+    assert light["theme"] == "light"
+    changed = render_shell({"/api/home": home_answer()}, "app",
+                           before="host.first = { view: 'dashboard', page: 'home', name: 'home', params: {}, data: " + json.dumps(home_answer()) + " };",
+                           after="hostSays({ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { theme: 'light' } });")
+    assert changed["theme"] == "light"
+    pane = render_shell({"/api/home": home_answer()}, "fetch")
+    assert pane["theme"] == "dark"
+
+
+def test_without_storage_or_clipboard_the_dashboard_still_works():
+    seen = render_shell({"/api/home": home_answer()}, "fetch",
+                        before="storage.throws = true; navigator.clipboard = undefined;",
+                        after="js('remember')('hunter.sidebar', 'rail'); const ok = await js('askClaude')('How is the plan doing?'); document.body.appendChild(document.createTextNode(ok ? 'COPIED' : 'NOT COPIED'));")
+    assert "Home" in seen["title"]
+    assert "NOT COPIED" in seen["toasts"] and "Copying did not work here" in seen["toasts"]
+
+
+def test_ask_claude_inside_claude_sends_the_words_to_the_chat():
+    first = {"view": "dashboard", "page": "home", "name": "home", "params": {}, "data": home_answer()}
+    seen = render_shell({"/api/home": home_answer()}, "app", before=f"host.first = {json.dumps(first)};",
+                        after="await js('askClaude')('Check the next companies’ fit.');")
+    assert seen["messages"] == ["Check the next companies’ fit."]
+    assert "Sent to Claude" in seen["toasts"]

@@ -18,7 +18,7 @@ function stepsView(d) {
 function sendingView(d) {
   const pause = h('button', { type: 'button', class: 'btn danger', text: 'Pause sending now' });
   pause.addEventListener('click', () => busy(pause, async () => {
-    const done = await post('/api/pause', { reason: 'Paused from the dashboard' });
+    const done = await call('hunter_app_pause', { reason: 'Paused from the dashboard' });
     toast('Sending is paused on the “' + done.workspace + '” workspace. Nothing is sent until you resume.', 'good');
     route();
   }));
@@ -173,7 +173,7 @@ function fitChecksView(d) {
 }
 
 PAGES.setup = async function () {
-  const d = await api('/api/setup');
+  const d = await readPage('setup');
   return h('div', { class: 'grid' },
     widget('Setup', stepsView(d), { wide: true }),
     widget('Sending', sendingView(d), { wide: true }),

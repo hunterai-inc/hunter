@@ -41,6 +41,7 @@ def test_the_card_address_changes_with_the_page_and_the_font_is_inlined():
 def test_the_card_never_approves_sends_or_resumes():
     html = (app.WEB / "card.html").read_text()
     assert "outreach_dashboard" in html and "ui/open-link" in html and "ui/initialize" in html
+    assert "ui/message" in html
     for word in ("outreach_run", "outreach_preview", "/api/run", "/api/preview", "/api/pause", "approve_emails"):
         assert word not in html, word
 

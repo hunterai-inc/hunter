@@ -10,8 +10,6 @@ const TITLES = {
 };
 const STATE = { q: '', fit: '', tier: '', offset: 0 };
 
-class SignedOut extends Error {}
-
 // ── DOM ──
 
 function append(el, children) {
@@ -42,35 +40,6 @@ function h(tag, attrs, ...children) {
 function clear(el) {
   while (el.firstChild) el.removeChild(el.firstChild);
   return el;
-}
-
-// ── API ──
-
-// What the page being drawn read: route() makes one per render, and api() fills it in. Every page route answers with
-// the workspace it describes, and the router shows that in the sidebar, so no page has to remember to.
-let reading = null;
-
-async function api(path, opts) {
-  const into = reading;   // taken before the first await, so an older render's late answer lands in its own record
-  const response = await authFetch(path, opts);
-  let body = null;
-  try { body = await response.json(); } catch (e) { body = null; }
-  if (response.status === 401) throw new SignedOut('signed out');
-  if (!response.ok) throw new Error((body && body.message) || 'Hunter could not do that (' + response.status + ').');
-  const read = !(opts && opts.method && opts.method !== 'GET');
-  if (into && read && body && body.workspace && typeof body.workspace === 'object') into.workspace = body.workspace;
-  return body;
-}
-
-function post(path, data) {
-  return api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data || {}) });
-}
-
-function query(params) {
-  const q = new URLSearchParams();
-  Object.entries(params).forEach(([k, v]) => { if (v !== '' && v !== null && v !== undefined && v !== 0) q.set(k, String(v)); });
-  const s = q.toString();
-  return s ? '?' + s : '';
 }
 
 // ── Words and numbers ──
@@ -206,7 +175,7 @@ function toast(text, tone) {
 }
 
 function failed(err) {
-  if (err instanceof SignedOut) { route(); return; }
+  if (err instanceof SignedOut || err instanceof Unreachable) { route(); return; }
   toast((err && err.message) || String(err), 'bad');
 }
 
@@ -243,9 +212,9 @@ function confirmPreview(shown, extra) {
 }
 
 async function previewAndRun(action, inputs, details) {
-  const shown = await post('/api/preview', { action: action, inputs: inputs || {} });
+  const shown = await call('hunter_app_preview', { action: action, inputs: inputs || {} });
   if (!(await confirmPreview(shown, details ? details(shown) : null))) return null;
-  return post('/api/run', { preview_id: shown.preview_id, action: action });
+  return call('hunter_app_run', { preview_id: shown.preview_id, action: action });
 }
 
 function ran(result, goodWords) {
@@ -268,7 +237,7 @@ function setWorkspace(ws) {
 
 function parseHash() {
   let raw = 'home';
-  try { raw = decodeURIComponent((window.location.hash || '').slice(1)) || 'home'; } catch (e) { raw = 'home'; }
+  try { raw = decodeURIComponent(currentHash().slice(1)) || 'home'; } catch (e) { raw = 'home'; }
   const parts = raw.split('/').filter(Boolean);
   const page = PAGES[parts[0]] ? parts[0] : 'home';
   return { page: page, parts: page === parts[0] ? parts.slice(1) : [] };
@@ -279,6 +248,15 @@ function signedOutView() {
   return h('div', { class: 'signin' },
     h('h2', { text: usedUp ? 'This sign-in link was used already or has expired' : 'This tab is not signed in' }),
     h('p', { class: 'muted', text: 'Ask Claude to “open the Hunter dashboard”. Each sign-in link works once, within two minutes, on this computer only.' }));
+}
+
+const BROWSER_ASK = 'Open the Hunter dashboard in the browser pane.';
+const UNREACHABLE_TITLE = 'This view cannot reach Hunter here';
+const UNREACHABLE_WORDS = 'This chat app shows the dashboard but does not pass its clicks on to Hunter. The dashboard in the browser pane does the same things.';
+
+function unreachableView() {
+  return h('div', { class: 'signin' }, h('h2', { text: UNREACHABLE_TITLE }), h('p', { class: 'muted', text: UNREACHABLE_WORDS }),
+    h('button', { type: 'button', class: 'btn', text: 'Ask Claude to open it in the browser pane', onclick: () => askClaude(BROWSER_ASK) }));
 }
 
 let renders = 0;
@@ -295,14 +273,15 @@ async function route() {
   try {
     view = await PAGES[where.page](where.parts);
   } catch (err) {
-    view = err instanceof SignedOut ? signedOutView() : h('div', { class: 'error' }, h('p', { text: (err && err.message) || String(err) }));
+    view = err instanceof SignedOut ? signedOutView() : err instanceof Unreachable ? unreachableView() : h('div', { class: 'error' }, h('p', { text: (err && err.message) || String(err) }));
   }
   if (mine !== renders) return;
   setWorkspace(seen.workspace);
   clear(root).appendChild(view);
 }
 
-function boot() {
+async function boot() {
+  applyHost();
   const search = document.getElementById('search');
   let timer = null;
   search.addEventListener('input', () => {
@@ -312,14 +291,30 @@ function boot() {
       STATE.offset = 0;
       const where = parseHash();
       if (where.page === 'accounts' && !where.parts.length) route();
-      else window.location.hash = '#accounts';
+      else go('#accounts');
     }, 250);
   });
-  window.addEventListener('hashchange', route);
-  route();
+  document.addEventListener('click', onLinkClick);
+  if (HUNTER.mode === 'app') {
+    await startBridge();
+    const first = await waitForInitial();
+    HUNTER.where = first && first.view === 'dashboard' && first.page ? '#' + first.page : '#home';
+  } else {
+    window.addEventListener('hashchange', route);
+  }
+  return route();
 }
 
-document.addEventListener('DOMContentLoaded', boot);
+// Inside Claude a link to a page moves within the view, and an outside link asks the host to open it.
+function onLinkClick(event) {
+  const a = event.target && event.target.closest ? event.target.closest('a[href]') : null;
+  if (!a || HUNTER.mode !== 'app') return;
+  const href = a.getAttribute('href') || '';
+  if (href.startsWith('#')) { event.preventDefault(); go(href); }
+  else if (a.getAttribute('target') === '_blank') { event.preventDefault(); openLink(href); }
+}
+
+document.addEventListener('DOMContentLoaded', () => { boot(); });
 
 // ── Home ──
 
@@ -340,7 +335,7 @@ function leadQuote(r) {
 }
 
 PAGES.home = async function () {
-  const d = await api('/api/home');
+  const d = await readPage('home');
   const t = d.tiles;
   const tiles = h('div', { class: 'tiles' },
     stat('Pipeline', fmt.amount(t.pipeline.value), fmt.num(t.pipeline.count) + ' open deals'),
@@ -370,7 +365,7 @@ PAGES.home = async function () {
     { label: 'Evidence', render: leadQuote },
   ], d.top_leads, {
     empty: 'No company fits yet. Ask Claude to check the next companies’ fit.',
-    onRow: r => { window.location.hash = '#accounts/' + r.account_id; },
+    onRow: r => { go('#accounts/' + r.account_id); },
   });
 
   const ins = d.insights;
