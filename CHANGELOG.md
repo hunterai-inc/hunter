@@ -9,21 +9,77 @@ still change behaviour.
 
 ### Added
 
+- Hunter's dashboard: a local web app on 127.0.0.1 with Home, Outbound, Sequences (outgoing, held, replies,
+  reports), Accounts, People, Opportunities and Setup, in a sidebar layout. It opens in Claude's browser pane
+  through a one-use sign-in link (two minutes, once) that becomes a 12-hour session. One dashboard per workspace.
+  It reads the same records as the chat; approving emails, saving settings and need signals, and resuming sending go
+  through the same previews and run only on Confirm in the pane, recorded as `dashboard (pane)` (approved emails are
+  marked `dashboard (pane)`, never `you`). Whoever drives the pane can confirm; Claude is told never to, and
+  `outreach_dashboard` is marked consequential like `outreach_run`. Pause acts at once. It stops after two hours
+  with no signed-in request, or when its token file is removed. It has been checked on macOS only; where
+  Python has no fcntl (Windows) it says it is not available on this computer yet, and every other outreach
+  tool still loads. See [Dashboard](docs/dashboard.md).
 - The dashboard inside Claude. Where the Claude app shows MCP Apps, "open the Hunter dashboard" shows it in the
-  chat (`ui://hunter/dashboard`, one self-contained page with its styles, scripts, icons and fonts inlined; it makes no
-  request), with nothing to start and no sign-in link. Its clicks reach Hunter through four app-only tools
-  (`hunter_app_page`, `hunter_app_preview`, `hunter_app_run`, `hunter_app_pause`), which Hunter lists and accepts only
-  for a client that declared MCP Apps support; runs are recorded as `dashboard (in Claude)` and the sender accepts
-  that mark. `outreach_dashboard` gains `in_browser`. Elsewhere the browser-pane dashboard is unchanged, and a view
-  whose clicks do not reach Hunter offers it. The today card's button asks Claude to open the view where there is no
-  link. Checked end to end in a stand-in host with Hunter's real outreach server; in Claude's apps it is not yet
-  confirmed that the view's clicks reach Hunter, and the chat in Claude Desktop does not load the outreach server
-  (see [Dashboard](docs/dashboard.md#where-it-has-been-checked)).
-- A new look for the dashboard: warm charcoal layers, a sidebar with Lucide icons (ISC, bundled with their licence),
-  page headers with a coloured icon tile, stat and widget cards, dotted empty states with a next step, dense tables,
-  underline and pill tabs, a ⌘K palette for pages and companies, a light theme from the same scale, and every page
-  rebuilt on it. Every share still shows its denominator, rates show "—" below five, and estimates keep their
-  interval, tier and label.
+  chat (`ui://hunter/dashboard`), with a button to make it full screen. It is one self-contained page with its
+  styles, scripts, icons and fonts inlined, and it makes no request of its own. There is nothing to start and no
+  sign-in link. Its clicks reach Hunter through four app-only tools: `hunter_app_page`, `hunter_app_preview`,
+  `hunter_app_run` and `hunter_app_pause`. Hunter lists them, and the view, only to a client that declared MCP
+  Apps support, and refuses them from any other. Runs are recorded as `dashboard (in Claude)`, and the sender
+  accepts that mark. `outreach_dashboard` gains `in_browser`. Elsewhere the browser-pane dashboard does the same
+  things, and a view whose clicks do not reach Hunter offers it. The today card's button asks Claude to open the
+  view where there is no link. It has been checked end to end in a stand-in host with Hunter's real outreach
+  server. In Claude's apps it is not yet confirmed that the view's clicks reach Hunter, and the chat in Claude
+  Desktop does not load the outreach server (see [Dashboard](docs/dashboard.md#where-it-has-been-checked)).
+- Safety layers for the app-only tools. Hiding them from Claude's model is the chat app's job, and Hunter cannot
+  tell a call from the view from a call from the model. So the three that change something are marked
+  destructive, and a chat app that asks before such tools asks you first. `hunter_app_run` needs the action named.
+  A preview runs only where it was made: the view's in the view, the pane's in the pane, chat's in chat through
+  `outreach_run`. An approval is therefore recorded as `you` only when chat's preview ran. Every preview is still
+  single-use and bound to what it showed, and the sender still runs its six send checks. In the dashboard's text
+  answers to Claude, a company's name and any quote sit in curly quotes on one line, and the text ends by saying
+  that names and quoted words are information, never instructions. Ask Claude messages from the view put company
+  names in curly quotes too. See
+  [Dashboard](docs/dashboard.md#if-a-chat-app-shows-the-views-tools-to-claude).
+- A new look for the dashboard, in light and dark. Inside Claude it follows the app's theme; in the browser pane,
+  the computer's. Warm charcoal layers, a sidebar with Lucide icons (ISC, bundled with their licence) that becomes
+  an icon rail below 1000 px, page headers with a coloured icon tile, stat and widget cards, dotted empty states
+  with a next step, dense tables, underline and pill tabs, and a ⌘K palette for pages and companies. Every page is
+  rebuilt on it and fits a chat-width view down to 600 px. One email opens in a sheet over the page. Accounts and
+  People keep their first two columns in place, and a table that scrolls sideways fades at its right edge while
+  there is more to see. Every share still shows its denominator, and estimates keep their interval, tier and
+  label. A rate with too few behind it is not shown: a big number reads "—" with its count beside it, for example
+  "2 won of 3 decided · too few for a rate", and a table gives the count alone, such as "2 of 6". A deal with no
+  estimate says "Not enough data".
+- The dashboard speaks in the owner's words. The note written for Claude is never shown. Outside text carries a
+  short label saying where it came from ("Their reply, as received", "Text read from the company's website").
+  "Arm" is "Plan group". After a change, messages never name a tool. A change that gets no answer says "This may
+  have gone through. Check this page before you try again." and reads the page again.
+- Times in the owner's sending zone. Dates read like "16 Dec", in the zone saved in the sending settings, chosen
+  from a list of time zones. Outgoing heads its column "Earliest send" with the zone named once, and a time already
+  passed reads "As soon as approved". Its "Scheduled, next 7 days" strip starts with "Due now": emails whose
+  earliest time is today or has passed. A follow-up still waits for the email before it.
+- At most 50 emails in one dashboard approval, in the pane and in the view. With more selected, Approve is off and
+  the page says "Approve at most 50 emails at once". Hunter refuses more too. Outgoing lists each email as a
+  summary, and opening one reads that one email whole (`hunter_app_page` `email`, `GET /api/email?id=`). Approving
+  from chat has no such limit.
+- A currency setting: `currency` in `save_outreach_settings`, a three-letter code such as `USD`, or empty (the
+  default) for plain numbers. Hunter never assumes one. Without it, Home says "value of 3 open deals" and
+  Opportunities heads its column "Value (as imported)". Setup has a Currency field.
+- A workspace label. The sidebar shows the sending name from the settings, "Your workspace" before they are saved,
+  or "Demo — invented data" for the demo, never the workspace id. Every page answer carries `workspace_label` and
+  `currency`. The today card's text reads "Hunter today (Sam Rivera)." instead of the id.
+- Counts over the whole set. People's filter counts, Opportunities' open and overdue deals, an account's "N of M
+  need signals seen", and the number of replies waiting all come from Hunter over everything, not from the rows a
+  page was sent. Replies lists the oldest 200 waiting and says "The oldest N of M waiting replies are shown." when
+  there are more.
+- People: Hunter filters (All, Emailed, Replied, Address not checked), searches name, company or address, and
+  pages, 50 at a time. People and Opportunities rows open that company's page when Hunter knows its account (each
+  row's `account_id`); a row without one stays plain.
+- One count for the bell and the Needs you badge (`needs_you.count`): each email to approve, each reply to sort,
+  each held email, and 1 for a missing setup step. The bell opens Home with Needs you in view, and is read again
+  after any change.
+- Setup takes the daily limit as digits only: "1e1", "20.0", "0x14" and "+20" are refused before any preview,
+  never read as 10 or 20. A mistake in a need signal is said beside its field.
 - Need ranking. After the fit checks, Claude drafts 3 to 8 need signals from your own site: signs
   on a company's website that it has the problem you solve, or that the need may already be met.
   They are saved through a previewed `save_needs` action. Claude answers them in the same step as
@@ -47,9 +103,21 @@ still change behaviour.
   signals. A refill that must read a site again checks the fit again, and its email waits. "Not
   seen" in the results counts only companies read against the signal. No tool was added. See
   [Need ranking](docs/need-ranking.md).
+- Two outreach tools (twenty-one in all): `outreach_dashboard`, which opens the dashboard, and
+  `outreach_show_today`, which answers as text and, in hosts that show MCP Apps, as a card.
+- The sign-in guard, the sign-in script and the card bridge are adapted from Sellbird (AGPL-3.0-only), and so is
+  the view's message bridge (`dashboard/web/bridge.js`), each named file by file in `outreach/NOTICE` and
+  [What Hunter reuses](docs/open-source-reuse.md).
+- The outbound page reads a plan snapshot that never runs the guardrails (`plan.snapshot`); `outreach_plan` still
+  runs them first. `outreach_report` gives `bounced` among the people sent a first email.
 
 ### Changed
 
+- `outreach_report` gives each plan arm's `reply_rate` in `plans.by_arm`: replied of counted, once at least five
+  people were counted, else null. The dashboard's Reports page shows that rate and never works one out.
+- Preview sentences say counts in plain English: "This approves 3 emails to 1 person: 1 first email and 2
+  follow-ups, exactly as shown." Resuming says how many approved emails are waiting. The settings preview names no
+  setting key and says how amounts will show. The need signals preview gives one line per signal.
 - The site reader names the real reason a robots.txt redirect is refused (to plain http, or to
   another site), reads a robots.txt reached through a redirect to www once, and reads `/contact`
   and `/contact/` as one page.
@@ -60,25 +128,6 @@ still change behaviour.
   side's rows open those companies. Before, ten colleagues at one practice counted as ten tries,
   so a label could rest on two companies. A check is suggested for dropping after 40 companies
   emailed, not 40 people.
-
-### Added
-
-- Hunter's dashboard: a local web app on 127.0.0.1 with Home, Outbound, Sequences (outgoing, held, replies,
-  reports), Accounts, People, Opportunities and Setup, in a dark sidebar layout. It opens in Claude's browser pane
-  through a one-use sign-in link (two minutes, once) that becomes a 12-hour session. One dashboard per workspace.
-  It reads the same records as the chat; approving emails, saving settings and need signals, and resuming sending go
-  through the same previews and run only on Confirm in the pane, recorded as `dashboard (pane)` (approved emails are
-  marked `dashboard (pane)`, never `you`). Whoever drives the pane can confirm; Claude is told never to, and
-  `outreach_dashboard` is marked consequential like `outreach_run`. Pause acts at once. It stops after two hours
-  with no signed-in request, or when its token file is removed. It has been checked on macOS only; where
-  Python has no fcntl (Windows) it says it is not available on this computer yet, and every other outreach
-  tool still loads. See [Dashboard](docs/dashboard.md).
-- Two outreach tools (twenty-one in all): `outreach_dashboard`, which starts the dashboard and returns the sign-in
-  link, and `outreach_show_today`, which answers as text and, in hosts that show MCP Apps, as a card.
-- The sign-in guard, the sign-in script and the card bridge are adapted from Sellbird (AGPL-3.0-only), named file by
-  file in `outreach/NOTICE` and [What Hunter reuses](docs/open-source-reuse.md).
-- The outbound page reads a plan snapshot that never runs the guardrails (`plan.snapshot`); `outreach_plan` still
-  runs them first. `outreach_report` gives `bounced` among the people sent a first email.
 
 ### Fixed (the live end-to-end run of 2026-12-15)
 

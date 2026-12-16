@@ -254,24 +254,25 @@ Every parameter and return value: [Tools](docs/tools.md).
 
 ## Dashboard
 
-Say "open the Hunter dashboard". Where your Claude app shows interactive views, it opens inside the chat; elsewhere
-Claude opens it in its browser pane. It has a sidebar with Home, Outbound, Sequences, Accounts, People, Opportunities
-and Setup, and follows your app's light or dark theme. Home shows the pipeline, the win rate with its denominator,
-what waits for you, today's sends and the top leads by need. Approving a batch, saving settings or need signals and
-resuming sending each show Hunter's sentence of what will happen, and run only when Confirm is pressed; Hunter records
-those clicks as the dashboard's, never as yours. See [Dashboard](docs/dashboard.md).
+Say "open the Hunter dashboard". Where your Claude app shows interactive views, it opens inside the chat, with a
+button for full screen; elsewhere Claude opens it in its browser pane. It has a sidebar with Home, Outbound,
+Sequences, Accounts, People, Opportunities and Setup, in light and dark. Home shows the pipeline, the win rate with
+its denominator, the top leads by need, what needs you, today's sends and the strongest patterns. Approving emails
+(at most 50 at once), saving settings or need signals and resuming sending each show Hunter's sentence of what will
+happen, and run only when Confirm is pressed; Hunter records those clicks as the dashboard's, never as yours. Times
+are in your sending zone, and amounts carry a currency only if you choose one. See [Dashboard](docs/dashboard.md).
 
-![Hunter's dashboard Home page on invented data: pipeline, win rate, what needs you, today's sends and the top leads by need, each with the quote from its own site behind its need tier where there is one](docs/screenshots/dashboard-home.png)
+![Hunter's dashboard Home page on invented data: pipeline, win rate, won and overdue deals, the top leads by need with the quote from each company's own site behind its need tier where there is one, then what needs you, today's sends and insights](docs/screenshots/dashboard-home.png)
 
 The Accounts page lists every company with its fit and need tier, and each company's page shows the quote behind
-every finding.
+every finding. People and deals open their company's page too.
 
-![Hunter's Accounts page on invented data: four companies, each with its fit and need tier, from Strong need evidence to Need may already be met](docs/screenshots/dashboard-accounts.png)
+![Hunter's Accounts page on invented data: four companies, each with its fit, its need tier from Strong need evidence to Need may already be met, and how many need signals were seen](docs/screenshots/dashboard-accounts.png)
 
 Sequences lists every email waiting for your approval, grouped by company with its need tier, beside what was sent
-today and what the sender is holding.
+today, what the sender is holding and what is due now and over the next seven days.
 
-![Hunter's Sequences page on invented data: three emails to one company waiting for approval, with today's sends against the daily limit and the emails due by day](docs/screenshots/dashboard-sequences.png)
+![Hunter's Sequences page on invented data: three emails to one company waiting for approval, with today's sends against the daily limit, three emails due now, and the earliest send of each in the sending zone](docs/screenshots/dashboard-sequences.png)
 
 These screenshots use invented companies on .example domains, not real data.
 
@@ -435,7 +436,7 @@ The full list, including what has never been tried: [Roadmap](docs/roadmap.md).
 | [Need ranking](docs/need-ranking.md) | Need signals, the four states, the five tiers, the level that holds email, and the results by tier |
 | [Outreach](docs/outreach.md) | Finding, fit checks, drafts, approval, the sender and its six checks, Gmail, and connecting an existing Sellbird |
 | [Dashboard](docs/dashboard.md) | Opening the dashboard inside Claude or in the browser pane, where each has been checked, each page, sign-in and what it can change |
-| [Tools](docs/tools.md) | All forty-four tools, with parameters and return values |
+| [Tools](docs/tools.md) | All forty-four tools, and the four only the dashboard view calls, with parameters and return values |
 | [Privacy and data](docs/privacy-and-data.md) | Where files live, what Hunter reads and writes, and what leaves your computer |
 | [Benchmark](docs/benchmark.md) | How the pattern finder is graded, the measured results, and what they do not show |
 | [Troubleshooting](docs/troubleshooting.md) · [Known issues](docs/known-issues.md) · [Roadmap](docs/roadmap.md) | Fixing common problems, what is known to be wrong, and what is built, untried and not built |

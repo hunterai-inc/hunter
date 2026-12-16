@@ -2,8 +2,8 @@
 
 Hunter's dashboard shows outreach and your deals in one place. Where your Claude app shows interactive views (MCP
 Apps), it opens inside the chat, with a button to make it full screen. Elsewhere it opens in Claude's browser pane.
-Both read the same records the chat reads, look the same, follow your app's light or dark theme, and change nothing
-until you press **Confirm**.
+Both read the same records the chat reads, look the same, and change nothing until you press **Confirm**. Each comes
+in light and dark: inside Claude it follows the app's theme, in the browser pane your computer's.
 
 ## Opening it
 
@@ -47,6 +47,8 @@ dashboard itself, a message asking Claude to open it. A chat app that shows no c
   the today card's buttons; the card's text answer always works.
 - Cowork loads the plugin's servers when the session runs on this computer. Whether it shows the view, and passes its
   clicks on, has not been tested.
+- The browser-pane dashboard has been checked on macOS only. Where Python has no POSIX file locks (Windows), Claude
+  says the dashboard is not available on this computer yet, and every other outreach tool still works.
 - Claude Desktop's chat does not load a plugin's own servers, and the Hunter desktop extension holds only Hunter's
   brain, not outreach. So the chat in Claude Desktop does not show the dashboard yet: use the Code tab, or the
   browser pane.
@@ -75,34 +77,42 @@ What does not hold: Claude could make a view preview and run it without the dial
 recorded as `dashboard (in Claude)`. That is no more than Claude can do in chat with `outreach_run`, which its
 instructions say to run only after your yes. Check the Sequences pages and the outreach status, which show every
 approval and who made it.
-- The browser-pane dashboard has been checked on macOS only. Where Python has no POSIX file locks (Windows), Claude
-  says the dashboard is not available on this computer yet, and every other outreach tool still works.
 
 ## The pages
 
 | Page | What it shows | What you can do there |
 |---|---|---|
-| Home | Pipeline (open deals' value and count), win rate (won of decided, with "—" for the rate under 5 decided), won, overdue deals; what needs you, and your next step in plain words; today's sends and limit; the top five leads by need, each with the quote that goes with its tier (a need sign seen for Strong or Some, the words that say the need may already be met for that tier, none otherwise); the strongest win and loss patterns with their labels | Follow a link to the page that needs you; Ask Claude sends a ready question to the chat (inside Claude) or copies it (in the pane) |
-| Outbound | The approved plan: segments, angles, each arm's counts, chance and label, the caveat; every company search and list import; lines to ask Claude | Copy a line into the chat; write what to look for next; it goes to Claude |
-| Sequences: Outgoing | Every email waiting for approval, grouped by company, with its arm and the company's need tier; each row shows the subject and the first words, and opening it reads that one email whole | Approve selected emails, at most 50 at once (more are approved in steps; the dialog shows each one in full) |
-| Sequences: Held | Approved emails the sender is holding, each with its company and the reason (for example, the email before it has not been sent) | — (ask Claude to cancel one) |
-| Sequences: Replies | Replies waiting to be sorted, as text (the oldest 200, with how many wait in all, which is the number the bell counts), and the ones sorted | Sorting stays in chat in this version |
-| Sequences: Reports | Contacted, and the reply, interested, opt-out and bounce rates, each with its denominator; the same by plan arm, with the caveat; results by angle; need results by tier and by signal: companies emailed with a decided answer, how many were interested, the rate with its denominator, the same for the rest, and the label | — |
-| Accounts | The companies found, ranked: fit first, then need evidence ("N of M need signs seen", counting need signs only; a sign that the need may already be met is shown apart). Filter by fit and need tier; the sidebar search finds a name or domain. A row opens the company: its fit checks and need evidence with quotes and links, its people, emails, replies, pages read and history | — |
-| People | Everyone found, newest first, 50 a page, with company, title, address grade, and whether they were emailed and replied. Hunter filters (emailed, replied, address not graded) and searches (name, company or address) over everyone; each filter's count is over everyone | — |
-| Opportunities | Open deals with stage, value, close date, and Hunter's estimated chance with its interval, tier and label, or "not enough data" | — |
-| Setup | The setup steps and where to do each; the sending settings; Gmail; the sending domain's last check; need signals; fit checks; sending on or paused | Save sending settings and need signals; pause and resume sending |
+| Home | Four numbers: pipeline (open deals' value and count), win rate (won of decided; under 5 decided the rate reads "—" and says "too few for a rate"), won, and overdue deals. Then the top five leads by need, each with the quote that goes with its tier (a need sign seen for Strong or Some, the words that say the need may already be met for that tier, a dash otherwise). Then three cards: Needs you, with your next step in plain words; Today, with today's sends against the limit; Insights, the strongest win and loss patterns with their labels | Pipeline and Overdue open Opportunities; a lead opens its company; a row in Needs you opens the page that needs you |
+| Outbound | The approved plan: its plan groups with their counts, chance and label, the segments, the angles, the caveat, and Hunter's suggestions in plain words; every company search and list import | Write what to look for next; it goes to Claude |
+| Sequences: Outgoing | A strip with Gmail, today's sends against the limit, and how many emails are held. A To do card: emails to approve, replies to sort, and "Scheduled, next 7 days", which starts with "Due now" (emails whose earliest time is today or has passed). Every email waiting for approval, grouped by company with its need tier, and its plan group when it has one. The "Earliest send" column names your sending zone once; a time already passed reads "As soon as approved". Each row shows the subject; opening it reads that one email whole in a sheet over the page | Approve selected emails, at most 50 at once (more are approved in steps; the dialog shows each one in full) |
+| Sequences: Held | Approved emails the sender is holding, each with its company and the reason (for example, the email before it has not been sent) | Open one to see it and its company (ask Claude to cancel one) |
+| Sequences: Replies | Replies waiting to be sorted, as text labelled "Their reply, as received" (the oldest 200, saying how many wait in all when there are more), and the ones sorted | Sorting stays in chat in this version |
+| Sequences: Reports | Contacted, and the reply, interested, opt-out and bounce rates, each with its count ("3 of 40 contacted"); each plan group's reply rate from Hunter, with the caveat; results by angle; need results by tier and by signal: companies emailed with a decided answer, how many were interested, the rate with its denominator, the same for the rest, and the label. With nobody contacted yet it says so once. How each rate is counted is behind an (i) button | — |
+| Accounts | The companies found, ranked: fit first, then need evidence ("N of M seen", counting need signals only; a sign that the need may already be met is shown apart). One row of controls: search, the fit chips (a Fit menu in a narrow view), Need and Columns. A thin bar shows the need tiers of the companies in view. A row opens the company: its fit checks and need evidence with quotes and links, its people, emails, replies, pages read and history | Search, filter by fit and need tier, and choose which columns show |
+| People | Everyone found, newest first, 50 a page, with company, title, address grade, and whether they were emailed and replied. Hunter filters (All, Emailed, Replied, Address not checked) and searches (name, company or address) over everyone; each filter's count is over everyone. A row opens the person's company when Hunter knows which account it is; a row without one stays plain | — |
+| Opportunities | Open deals with stage, value, close date, and Hunter's estimated chance with its interval, tier and label, or "Not enough data"; how many are open and how many are past their close date. A row opens the deal's company when the deal is linked to one; a row without one stays plain | Show only the overdue deals |
+| Setup | Four tabs. Checklist: the setup steps, how many are done and where to do each, and the cold email checklist. Sending: one status (paused, "Not sending yet" with the first missing step, or "Sending is on"), Gmail, the sending domain's last check, and the sending settings, with the time zone and currency as lists. Need signals. Fit checks | Save sending settings and need signals; pause and resume sending |
 
 The sidebar names the workspace: your sending name from the settings, or "Your workspace" before they are saved.
-The invented company of the demo reads "Demo — invented data". Amounts carry a currency only when you choose one in
-the sending settings (a three-letter code such as USD); otherwise they are plain numbers.
+The invented company of the demo reads "Demo — invented data". It never shows the workspace id. The bell beside it
+counts what needs you, the same number as the Needs you badge on Home: each email to approve, each reply to sort,
+each held email, and 1 for a missing setup step. Pressing it opens Home with Needs you in view.
+
+Amounts carry a currency only when you choose one in the sending settings (a three-letter code such as USD);
+otherwise they are plain numbers, said as a value ("value of 3 open deals", "Value (as imported)"). Dates and
+times are in the time zone saved in the sending settings. The daily limit takes digits only: "1e1", "20.0" or "+20"
+is refused before any preview. ⌘K (Ctrl K) searches pages and companies.
+
+A rate with too few behind it is never shown. A big number reads "—" with its count beside it; a table gives the
+count alone, such as "2 of 6". Hunter counts every number over the whole set, not over the rows a page was sent.
 
 ## What it can change
 
 Four things, each the same way the chat does them: approving emails, saving the sending settings, saving need
 signals, and resuming sending. The dashboard asks Hunter for a preview, shows its sentence of what will happen (for a
-batch, every email in it, who is left out and why, and the split between the plan's arms), and runs it only when
-**Confirm** is pressed. Making the preview changes nothing: the only thing it stores is the preview itself, which
+batch, every email in it, who is left out and why, and the split between the plan's groups), and runs it only when
+**Confirm** is pressed. One approval covers at most 50 emails; Hunter refuses more, and the page says so before you
+try. Making the preview changes nothing: the only thing it stores is the preview itself, which
 binds what Confirm runs. (The plan's guardrails run in the sender's cycle, not when the approve dialog opens.) A
 preview works once and for 30 minutes, and only where it was made: the view's in the view, the pane's in the pane,
 chat's in chat.
@@ -112,7 +122,11 @@ the actor `dashboard (pane)`, and a run from the view inside Claude with `dashbo
 carry the same mark in the outreach records, where chat's approvals are marked `you`. The sender sends all three, and
 holds any of them whose text, recipient or time changed after the approval.
 
-**Pause sending** acts at once, as "pause outreach" does in the chat, on the workspace the sender sends from.
+**Pause sending** acts at once, as "pause outreach" does in the chat, on the workspace the sender sends from. It shows
+only once something can send: Gmail connected, the settings saved and the sender started.
+
+If Hunter does not answer a change in time, the dashboard says it may have gone through, and reads the page again so
+you can check before you try again.
 
 Everything else stays in chat: connecting Gmail (it needs the sign-in file from Google Cloud), checking the sending
 domain, changing the fit checks, making a plan, finding companies and people, drafting, and sorting replies.
@@ -145,7 +159,8 @@ confirmed: the Sequences pages and the outreach status show every approval.
 - Before Hunter asks a dashboard for a sign-in code or stops it, the dashboard must answer a fresh random challenge
   with a proof made from that token, its own port and its id. Another program on the port, or one that passes the
   challenge on to a dashboard on another port, cannot make that proof and never sees the token.
-- Text from websites, replies, imports and Wikidata is shown as text, never run as part of the page.
+- Text from websites, replies, imports and Wikidata is shown as text, never run as part of the page, with a short
+  label saying where it came from, such as "Their reply, as received".
 - It stops by itself after two hours with no signed-in request. Its address is in `<workspace>/outreach/dashboard.json` and
   what it prints in `<workspace>/outreach/dashboard.log`.
 

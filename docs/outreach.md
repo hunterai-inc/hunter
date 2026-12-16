@@ -353,7 +353,6 @@ files it just wrote and the drafts stay as they were.
 
 - Drafting answers to replies, and booking meetings (O3).
 - Outlook, SMTP and other mailboxes, LinkedIn, phone and text (O4 or later).
-- A dashboard.
 - A Google sign-in client owned by Hunter, for people who do not want to make their own.
 - Sending, scheduling or pausing anything inside another outbound tool. Export writes a file; you
   upload it.

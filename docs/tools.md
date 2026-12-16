@@ -580,8 +580,9 @@ For the trial's fit share.
 
 No parameters. Replied (opt-outs left out), opted out and interested, by angle, by source, by fit
 check and by plan arm, with Hunter's labels (`measures`), sends by other tools from imported results, kept
-apart, by tool and by exported plan arm (`measures.sent_by_another_tool`), the plans tried (`plans`), and the
-trial's counts and timings (`trial`).
+apart, by tool and by exported plan arm (`measures.sent_by_another_tool`), the plans tried (`plans`: each arm in
+`plans.by_arm` has its counts, its label and `reply_rate`, replied of counted once at least five people were counted,
+else null), and the trial's counts and timings (`trial`).
 
 ### `outreach_plan`
 
@@ -647,7 +648,7 @@ label, else the sending name in the settings, else "Your workspace"), `currency`
 
 | Tool | Parameters | Answers |
 |---|---|---|
-| `hunter_app_page` | `name` (`home`, `outbound`, `outgoing`, `held`, `replies`, `reports`, `accounts`, `account`, `email`, `people`, `opportunities`, `setup`), `params` (`accounts`: `fit`, `tier`, `q`, `offset`, `limit`; `account`: `id`; `email`: `id`; `people`: `q`, `filter` (`all`, `emailed`, `replied`, `not_graded`), `offset`, `limit`) | What the browser dashboard's `/api` route for that page answers. `outgoing` lists each email as a summary (`id`, `step`, `to`, `person`, `subject`, `preview`: its first 160 characters, `send_at`, `arm_name`); `email` gives one email whole. `replies` gives `waiting` (the oldest 200), `waiting_total` and `cut`. `people` is filtered and searched here, 50 a page (at most 200), with `total` (the matches) and `counts` over everyone |
+| `hunter_app_page` | `name` (`home`, `outbound`, `outgoing`, `held`, `replies`, `reports`, `accounts`, `account`, `email`, `people`, `opportunities`, `setup`), `params` (`accounts`: `fit`, `tier`, `q`, `offset`, `limit`; `account`: `id`; `email`: `id`; `people`: `q`, `filter` (`all`, `emailed`, `replied`, `not_graded`), `offset`, `limit`) | What the browser dashboard's `/api` route for that page answers. `outgoing` lists each email as a summary (`id`, `step`, `to`, `person`, `subject`, `preview`: its first 160 characters, `send_at`, `arm_name`); `email` gives one email whole. `replies` gives `waiting` (the oldest 200), `waiting_total` and `cut`. `people` is filtered and searched here, 50 a page (at most 200), with `total` (the matches) and `counts` over everyone. Each person in `people` and each deal in `opportunities` carries `account_id`, the company's account (a person's from their company, a deal's from its link to an account), or null when Hunter knows none |
 | `hunter_app_preview` | `action` (`approve_emails`, at most 50 emails, `save_outreach_settings`, `save_needs`, `resume_outreach`), `inputs` | The same preview chat makes, with `will_happen` and `preview_id`, marked as made in the view; nothing changes but the stored preview |
 | `hunter_app_run` | `preview_id`, `action` (required: must match the preview) | Runs a view-made preview once, as `dashboard (in Claude)`. The step after it is said in the owner's words. |
 | `hunter_app_pause` | `reason` (optional) | Stops every send at once, as `outreach_pause` does, as `dashboard (in Claude)` |
