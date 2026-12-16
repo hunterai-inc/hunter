@@ -369,7 +369,8 @@ companies), `suggestions` (changes
 Hunter proposes to the checks), `pattern_candidates` (winning patterns that could become
 checks), `need_set` (the active need signals and the level that holds email) and `need_results`
 (interested-reply rates by need tier, and for each signal seen against not seen, each with a label;
-counted per emailed company, not per person).
+counted per emailed company, not per person; not seen holds only companies read against that
+signal, and `not checked` counts the others, left out).
 
 A row reference that is malformed is refused with a sentence saying what is wrong: an unknown
 fit, `released` that is not yes or no, a check without an answer or an answer without a check,
@@ -600,13 +601,14 @@ source id), `unreadable` and `next`. Sends nothing and changes no plan.
 
 | Parameter | Meaning |
 |---|---|
-| `page` | `home` (the default), `outbound`, `sequences`, `sequences/outgoing`, `sequences/replies`, `sequences/reports`, `accounts`, `accounts/<id>`, `people`, `opportunities` or `setup` |
+| `page` | `home` (the default), `outbound`, `sequences`, `sequences/outgoing`, `sequences/held`, `sequences/replies`, `sequences/reports`, `accounts`, `accounts/<id>`, `people`, `opportunities` or `setup` |
 
 Starts Hunter's dashboard on this computer (`127.0.0.1`) if it is not running, and returns a one-use sign-in link
 for Claude to open in its browser pane. Returns `url` (`http://127.0.0.1:<port>/#code=…`), `page`, `expires_in`
 (120 seconds), `workspace` and `advice`. The link works once and becomes a 12-hour session for that pane. Changes in
-the dashboard run only when the owner presses Confirm. Refused while the sender sends from another workspace. See
-[Dashboard](dashboard.md).
+the dashboard run only when Confirm is pressed in the pane. The link is approval-grade (whoever drives the pane can
+confirm), so the tool carries the same annotations as `outreach_run`: not read-only, destructive, open-world.
+Refused while the sender sends from another workspace. See [Dashboard](dashboard.md).
 
 ### `outreach_show_today`
 

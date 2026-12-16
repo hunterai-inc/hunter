@@ -33,45 +33,64 @@ For example, for an AI receptionist offered to dental practices:
 - "24/7 answering service" (met);
 - "book online" (met).
 
-You see the signals in a preview and save them with a yes. Saving them holds no email, unless you
-also choose a level (see below).
+You see the signals in a preview, each with what counts as evidence and why, and save them with a
+yes. The preview always says the level (see below). Saving them holds no email, unless you also
+choose a level.
+
+Saving the signals again keeps what each company was found to show for every signal whose
+question, observable and polarity are unchanged, so changing only the points or the level reads
+nothing again. A new or changed signal is not checked until Claude reads the company again, and
+the preview names those signals.
 
 ## How a company is read
 
 When Claude checks a company's fit, it answers the need signals from the same saved pages, in the
 same step. For each signal it gives a quote and the page it is on, or says it was not seen.
-Hunter keeps a quote only if it is on a saved page of that company's own site, word for word.
-Otherwise the signal stays not checked, with the reason.
+Hunter keeps a quote only if it is on a saved page of that company's own site, word for word, and
+is at most 400 characters. Otherwise the signal stays not checked, with the reason. A reading
+records only the signals Claude names: the others keep their earlier finding. A signal named twice
+in one reading is refused, and nothing in that reading is recorded.
 
 | State | Meaning |
 |---|---|
 | Evidenced | A quote shows the sign |
 | Met | A quote says they already handle it |
-| Not found | Claude read the pages and did not see it. Hunter shows this as "not seen on N pages", never as "they don't have it" |
-| Not checked | No answer, the site could not be read, the quote did not check out, or the signal was added later |
+| Not found | Claude read the pages and did not see it. Hunter shows this as "not seen on N pages", never as "they don't have it". N counts pages shown in full; a page over 15,000 characters is shown cut, and Hunter says so ("nor in the first 15,000 characters of 1 longer page") |
+| Not checked | No answer, the site could not be read, the quote did not check out or is no longer on the page, or the signal was added or changed later |
 
 Companies checked before you saved the signals come back once, so Claude can answer the signals.
-Hunter reuses pages it read in the last 30 days, so this usually reads nothing new. A company that
-does not fit is not asked. If you reject a quote, that signal goes back to not checked. If you
-confirm a quote, it stands even when a later reading misses it, as long as it is on a saved page of
-the company's current site: a confirmed "need may already be met" keeps the company held at
-`some` or `strong`. A confirmed finding is kept by the signal's id, so a later set of signals that
-reuses the id keeps it too.
+Hunter reuses pages it read in the last 30 days, so this usually reads nothing new. When it must
+read the site again, the fit is checked again too, because the pages its answers came from were
+replaced: the company's email waits until the fit answers are recorded. A company that does not
+fit is not asked.
+
+A finding counts only while its quote is still on its page as Hunter saved it last. When the page
+changes, or its text is cleared after 90 days, the signal goes back to not checked ("its quote is
+no longer on a saved page of the company's own site") and the company comes back to be read again.
+
+If you reject a quote, that signal goes back to not checked, and those words stay rejected for that
+company on every page. A different quote, even on the same page, can still be recorded. If you
+confirm a quote, it is shown first whenever a reading sees the signal. A confirmed "need may already
+be met" also stands when a later reading misses it, so it keeps the company held at `some` or
+`strong`; a confirmed sign of need never outweighs a later reading. Either way a confirmed quote
+counts only while it is on its page. A confirmed finding is kept by the signal's id, so a later set
+of signals that reuses the id keeps it too.
 
 ## Tiers
 
 | Tier | When |
 |---|---|
-| Strong need evidence | Two or more signs seen, one of them worth 3 points |
+| Strong need evidence | Two or more signs seen, with different quotes, one of them worth 3 points |
 | Some need evidence | At least one sign seen |
-| No need evidence found | Nothing seen, with at least half the signals checked |
+| No need evidence found | Nothing seen, with at least half the signals checked, at least one of them a sign of need |
 | Not checked enough | Fewer than half the signals checked |
 | Need may already be met | A `met` sign was seen. This comes first, whatever else was seen |
 
 Leads are listed with the companies that fit first. Within each fit group the order is Strong, Some,
 No need evidence found, Not checked enough, then Need may already be met. Then come the companies
 with more signs seen, then those with more points. The number of signs counts before points, so
-generous points cannot lift a company above one with more quotes. "Need may already be met" goes
+generous points cannot lift a company above one with more quotes. Signs backed by the same quote
+(or quotes that share their words) count once. "Need may already be met" goes
 last within its fit group. With the default level (`any`) its email is not held: a company with an
 answering service may still switch.
 
@@ -90,6 +109,10 @@ below the level you chose" and its label. That includes a company whose need may
 Saving new signals at that level holds email to every company not yet checked against them. A
 company you released keeps getting email.
 
+Saving the signals again without a level keeps the level you chose. When a save lowers it, the
+preview says so; when it removes it (back to `any`), the preview says how many companies that fit
+are waiting only for need evidence, and their email will go.
+
 ## In the emails
 
 Claude may quote the evidence in a draft, for example: your site says "if we miss your call,
@@ -99,7 +122,9 @@ Claude only as a reason for care.
 ## Results
 
 Once replies come in, `hunter_leads` shows interested-reply rates by tier, and for each signal
-where it was seen against where it was not. It counts companies, not people, because a tier
+where it was seen against where it was not. "Not seen" holds only companies whose pages were read
+for that signal without showing it; companies never checked against it are on neither side, and
+are counted beside the comparison as "not checked". It counts companies, not people, because a tier
 belongs to a company and colleagues at one company are not separate tries. A company is yes as soon
 as anyone emailed there replied and the reply was sorted interested. It is no only when everyone
 emailed there has a decided answer and none is yes; while anyone there is still open, the company

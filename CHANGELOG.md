@@ -19,11 +19,22 @@ still change behaviour.
   (`some` or `strong`) holds email below it, with the reason. Drafts may quote the evidence and
   never mention a sign not seen. `hunter_leads` gives interested-reply rates by tier and by signal,
   counted per emailed company, not per person: a company is yes as soon as anyone there replied
-  interested, and no only once everyone emailed there has a decided answer. A quote you confirmed stands over a later reading
-  that misses it. No tool was added. See [Need ranking](docs/need-ranking.md).
+  interested, and no only once everyone emailed there has a decided answer. A finding counts only
+  while its quote is still on its page as saved now; a confirmed "need may already be met" stands
+  over a later reading that misses it, a confirmed sign of need does not. A reading records only
+  the signals it names. A rejected quote stays rejected for that company on every page. Saving the
+  signals again keeps the level when none is given and keeps each company's findings for unchanged
+  signals. A refill that must read a site again checks the fit again, and its email waits. "Not
+  seen" in the results counts only companies read against the signal. No tool was added. See
+  [Need ranking](docs/need-ranking.md).
 
 ### Changed
 
+- The site reader names the real reason a robots.txt redirect is refused (to plain http, or to
+  another site), reads a robots.txt reached through a redirect to www once, and reads `/contact`
+  and `/contact/` as one page.
+- A draft uses only a person Sellbird keeps at that company: an address shared by two companies
+  belongs to the first, and the second has no person until one is found for it.
 - Reply rates per check (`results` in `hunter_leads`, `by_check` in `outreach_report`) count
   emailed companies, not people: a company replied when anyone emailed there replied, and each
   side's rows open those companies. Before, ten colleagues at one practice counted as ten tries,
@@ -32,12 +43,14 @@ still change behaviour.
 
 ### Added
 
-- Hunter's dashboard: a local web app on 127.0.0.1 with Home, Outbound, Sequences (outgoing, replies, reports),
-  Accounts, People, Opportunities and Setup, in a dark sidebar layout. It opens in Claude's browser pane through a
-  one-use sign-in link (two minutes, once) that becomes a 12-hour session. It reads the same records as the chat;
-  approving emails, saving settings and need signals, and resuming sending go through the same previews and run
-  only on the owner's Confirm, recorded as `owner-dashboard`. Pause acts at once. It stops after two idle hours.
-  See [Dashboard](docs/dashboard.md).
+- Hunter's dashboard: a local web app on 127.0.0.1 with Home, Outbound, Sequences (outgoing, held, replies,
+  reports), Accounts, People, Opportunities and Setup, in a dark sidebar layout. It opens in Claude's browser pane
+  through a one-use sign-in link (two minutes, once) that becomes a 12-hour session. One dashboard per workspace.
+  It reads the same records as the chat; approving emails, saving settings and need signals, and resuming sending go
+  through the same previews and run only on Confirm in the pane, recorded as `dashboard (pane)` (approved emails are
+  marked `dashboard (pane)`, never `you`). Whoever drives the pane can confirm; Claude is told never to, and
+  `outreach_dashboard` is marked consequential like `outreach_run`. Pause acts at once. It stops after two idle
+  hours, or when its token file is removed. See [Dashboard](docs/dashboard.md).
 - Two outreach tools (twenty-one in all): `outreach_dashboard`, which starts the dashboard and returns the sign-in
   link, and `outreach_show_today`, which answers as text and, in hosts that show MCP Apps, as a card.
 - The sign-in guard, the sign-in script and the card bridge are adapted from Sellbird (AGPL-3.0-only), named file by
