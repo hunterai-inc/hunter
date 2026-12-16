@@ -371,7 +371,9 @@ def account(con, account_id: int) -> dict:
                         "sort": sorts.get(p.get("conversation"))})
     found = _person_found(con)
     blank = {"email_status": None, "sendable": None, "reason": None}
-    return {**detail, "need": _need_by_account(con).get(account_id),
+    row = next((r for r in checks.rank(con, "", 1_000_000, 0)["leads"] if r["account_id"] == account_id), {})
+    return {**detail, "need": row.get("need"), "must_met": row.get("must_met"), "nice_met": row.get("nice_met"),
+            "last_checked": _last_checked(con).get(account_id),
             "people": [{"id": p["id"], "name": _name(p), "title": p["title"], "email": p["email"],
                         **blank, **found.get(str(p["id"]), {})} for p in people],
             "emails": emails, "replies": got, "data_note": actions.DATA_NOTE}

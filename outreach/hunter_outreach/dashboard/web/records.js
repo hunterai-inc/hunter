@@ -1,163 +1,272 @@
-// Accounts, People and Opportunities: the records, ranked and filtered. Nothing on these pages changes anything.
+// Accounts, one account, People and Opportunities (visual spec 3.4–3.7). Nothing on these pages changes anything.
 'use strict';
+
+const ACCOUNT_PROMPTS = ['Find 10 more companies for the plan.', 'Check the next companies’ fit.'];
+const FIND_PROMPT = 'Find 10 more companies for the plan.';
+const COLUMNS_KEY = 'hunter.columns.accounts';
+const FIT_VIEWS = [['', 'All'], ['fits', 'Fits'], ['unclear', 'Unclear'], ['does not fit', 'Does not fit'], ['not checked', 'Not checked']];
+const OPTIONAL_COLUMNS = [['domain', 'Domain'], ['signs', 'Need signs'], ['must', 'Must-haves'], ['nice', 'Nice-to-haves'], ['state', 'State'], ['checked', 'Last checked']];
 
 // Need signs seen out of the need signs saved. A sign that the need may already be met is never in that count: it is
 // said apart.
 function evidenceCell(r, total) {
   if (!total) return 'No need signals saved';
-  if (!r.need) return '—';
+  if (!r.need) return null;
   return fmt.num(r.need.evidenced_count) + ' of ' + fmt.num(total) + ' need signs seen' + (r.need.met ? ' · a met sign seen' : '');
 }
 
-const accountColumns = total => [
-  { label: 'Company', render: r => r.name || '—' },
-  { label: 'Domain', render: r => h('span', { class: 'mono', text: r.domain || '—' }) },
-  { label: 'Fit', render: r => fitTag(r.fit) },
-  { label: 'Need', render: r => tierTag(r.need) },
-  { label: 'Evidence', render: r => evidenceCell(r, total), num: true },
-  { label: 'State', render: r => r.state || '—' },
-  { label: 'Last checked', render: r => fmt.day(r.last_checked) },
-];
+function hiddenColumns() {
+  try { return new Set(JSON.parse(recall(COLUMNS_KEY) || '[]')); } catch (e) { return new Set(); }
+}
+
+function accountColumns(total, hidden) {
+  return [
+    { key: 'company', label: 'Company', render: r => companyCell(r.name, null) },
+    { key: 'domain', label: 'Domain', render: r => (r.domain ? h('span', { class: 'domain-cell' }, h('span', { text: r.domain }), siteLink(r.domain)) : null) },
+    { key: 'fit', label: 'Fit', render: r => fitChip(r.fit) },
+    { key: 'need', label: 'Need', render: r => needChip(r.need) },
+    { key: 'signs', label: 'Need signs', render: r => evidenceCell(r, total) },
+    { key: 'must', label: 'Must-haves', render: r => r.must_met, num: true },
+    { key: 'nice', label: 'Nice-to-haves', render: r => r.nice_met, num: true },
+    { key: 'state', label: 'State', render: r => r.state },
+    { key: 'checked', label: 'Last checked', render: r => fmt.day(r.last_checked) },
+  ].filter(c => !hidden.has(c.key));
+}
 
 function pager(d) {
   if (d.total <= d.limit) return null;
   const last = Math.min(d.offset + d.limit, d.total);
   const move = to => { STATE.offset = Math.max(0, to); route(); };
-  return h('div', { class: 'pager' },
-    h('span', { class: 'muted', text: (d.offset + 1) + '–' + last + ' of ' + d.total }),
-    h('button', { type: 'button', class: 'btn', text: 'Previous', disabled: d.offset === 0, onclick: () => move(d.offset - d.limit) }),
-    h('button', { type: 'button', class: 'btn', text: 'Next', disabled: last >= d.total, onclick: () => move(d.offset + d.limit) }));
+  return h('span', { class: 'pager' }, h('span', { class: 'bar-note num', text: fmt.num(d.offset + 1) + '–' + fmt.num(last) + ' of ' + fmt.num(d.total) }),
+    button({ variant: 'icon', icon: 'chevron-left', label: 'Previous page', disabled: d.offset === 0, onclick: () => move(d.offset - d.limit) }),
+    button({ variant: 'icon', icon: 'chevron-right', label: 'Next page', disabled: last >= d.total, onclick: () => move(d.offset + d.limit) }));
+}
+
+function needStrip(d) {
+  if (!d.need_set) {
+    return h('div', { class: 'need-strip' }, caveat('No need signals are saved yet, so every company reads “' + TIER_LABELS.unchecked + '”.',
+      h('a', { class: 'btn ghost xs', href: '#setup/needs' }, h('span', { class: 'btn-label', text: 'Open Setup' }), icon('arrow-right', 14))));
+  }
+  const counts = d.tier_counts || {};
+  const inView = TIER_ORDER.reduce((a, t) => a + (counts[t] || 0), 0);
+  const items = TIER_ORDER.map(t => ({ key: t, label: TIER_LABELS[t], count: counts[t] || 0, dot: TIER_DOTS[t] }));
+  return h('div', { class: 'need-strip' }, segBar(items, inView, { compact: true, title: 'Need tiers' }),
+    legend(items, { onPick: it => { STATE.tier = it.key; STATE.offset = 0; route(); } }),
+    h('span', { class: 'bar-note num', text: 'of ' + plural(inView, 'company', 'companies') + (STATE.fit ? ' in this fit view' : '') }));
 }
 
 PAGES.accounts = async function (parts) {
-  if (parts.length && /^[0-9]+$/.test(parts[0])) return accountView(Number(parts[0]));
+  if (parts.length && /^[0-9]+$/.test(parts[0])) return accountView(Number(parts[0]), parts[1] || 'evidence');
   const d = await readPage('accounts', { fit: STATE.fit, tier: STATE.tier, q: STATE.q, offset: STATE.offset });
-  const signals = d.need_signals || 0;
+  const refocus = STATE.searching;
+  STATE.searching = false;
   const everyone = Object.values(d.counts || {}).reduce((a, b) => a + b, 0);
-  const fit = h('select', { 'aria-label': 'Fit', value: STATE.fit },
-    h('option', { value: '', text: 'Every fit' }),
-    d.fits.map(f => h('option', { value: f, text: f + ' (' + fmt.num(d.counts[f]) + ')' })));
-  const tier = h('select', { 'aria-label': 'Need tier', value: STATE.tier },
-    h('option', { value: '', text: 'Every need tier' }),
-    d.tiers.map(t => h('option', { value: t.key, text: t.label + ' (' + fmt.num(d.tier_counts[t.key]) + ')' })));
-  fit.addEventListener('change', () => { STATE.fit = fit.value; STATE.offset = 0; route(); });
-  tier.addEventListener('change', () => { STATE.tier = tier.value; STATE.offset = 0; route(); });
-  const searching = STATE.q ? h('span', { class: 'toolbar' }, tag('Search: ' + STATE.q, 'accent'),
-    h('button', { type: 'button', class: 'btn', text: 'Clear', onclick: () => {
-      STATE.q = ''; STATE.offset = 0; route();
-    } })) : null;
-  const filtered = STATE.q || STATE.fit || STATE.tier;
-  return h('div', { class: 'page-body' },
-    h('div', { class: 'toolbar' }, h('div', { class: 'filters toolbar' }, fit, tier), searching, h('span', { class: 'grow' }),
-      h('span', { class: 'muted', text: filtered ? fmt.num(d.total) + ' of ' + fmt.num(everyone) + ' match' : fmt.num(d.total) + ' companies' }), pager(d)),
-    d.need_set ? null : h('p', { class: 'note', text: 'No need signals are saved yet, so every company reads “' + TIER_LABELS.unchecked + '”. Add them under Setup.' }),
-    table(accountColumns(signals), d.leads, {
-      empty: filtered ? 'No company matches these filters.' : 'No companies yet. Ask Claude to find companies for the plan.',
-      onRow: r => { go('#accounts/' + r.account_id); },
-    }));
+  const filtered = !!(STATE.q || STATE.fit || STATE.tier);
+  const reload = () => { STATE.offset = 0; route(); };
+  const hidden = hiddenColumns();
+  const columns = button({ icon: 'columns-3', label: 'Columns', size: 'sm' });
+  columns.addEventListener('click', () => openMenu(columns, OPTIONAL_COLUMNS.map(([key, label]) => ({ label: label, icon: hidden.has(key) ? null : 'check',
+    onclick: () => { if (hidden.has(key)) hidden.delete(key); else hidden.add(key); remember(COLUMNS_KEY, JSON.stringify(Array.from(hidden))); route(); } }))));
+  const need = menuButton({ label: 'Need', value: STATE.tier,
+    options: [{ key: '', label: 'Every need tier' }].concat(TIER_ORDER.map(t => ({ key: t, label: TIER_LABELS[t], count: (d.tier_counts || {})[t] || 0 }))),
+    onPick: key => { STATE.tier = key; reload(); } });
+  const bar = h('div', null,
+    filterBar({ left: [searchInput({ placeholder: 'Search…', label: 'Search companies', value: STATE.q, refocus: refocus,
+      onSearch: v => { STATE.q = v; STATE.searching = true; reload(); } }), need, columns],
+    right: [h('span', { class: 'bar-note num', text: filtered ? fmt.num(d.total) + ' of ' + fmt.num(everyone) + ' match' : plural(d.total, 'company', 'companies') }), pager(d)] }),
+    pillRow(FIT_VIEWS.map(([key, label]) => ({ label: label, count: key ? (d.counts || {})[key] || 0 : everyone, selected: STATE.fit === key,
+      onclick: () => { STATE.fit = key; reload(); } }))),
+    needStrip(d));
+  const clearAll = () => { Object.assign(STATE, { q: '', fit: '', tier: '', offset: 0 }); route(); };
+  const body = table(accountColumns(d.need_signals || 0, hidden), d.leads, {
+    numbers: true, records: true, sticky: true, total: d.total, offset: d.offset, onRow: r => go('#accounts/' + r.account_id),
+    empty: filtered ? emptyState({ title: 'No company matches these filters.', action: { label: 'Clear filters', icon: 'x', onclick: clearAll } })
+      : emptyState({ title: 'No companies yet', body: 'Ask Claude to find companies for the plan.', action: { label: 'Ask Claude to find companies', icon: 'message-circle', onclick: () => askClaude(FIND_PROMPT) } }) });
+  return { prompts: ACCOUNT_PROMPTS, surface: 'raised', bar: bar, body: body,
+    actions: [button({ icon: 'radar', label: 'Find companies', onclick: () => askClaude(FIND_PROMPT) })] };
 };
 
+// ── One account ──
+
+const ACCOUNT_TABS = [['evidence', 'Evidence'], ['people', 'People'], ['emails', 'Emails'], ['replies', 'Replies'], ['pages', 'Pages read']];
 const STATE_WORDS = { evidenced: 'seen', not_found: 'not seen', met: 'may already be met', not_checked: 'not checked' };
-const STATE_TONES = { evidenced: 'good', met: 'warn', not_found: '', not_checked: '' };
+const STATE_DOTS = { evidenced: 'green', not_found: 'grey', met: 'amber', not_checked: 'hollow' };
+const ANSWER_DOTS = { yes: 'green', no: 'red', unclear: 'amber' };
+
+// "Not seen on N pages": counting only the pages read in full, and saying apart the longer pages read only in part.
+function notSeen(f) {
+  const read = Array.isArray(f.pages_read) ? f.pages_read.length : Number(f.pages_read) || 0;
+  const cut = Array.isArray(f.pages_cut) ? f.pages_cut.length : Number(f.pages_cut) || 0;
+  return 'Not seen on ' + plural(read - cut, 'page', 'pages') + (cut ? ', nor in the part shown of ' + plural(cut, 'longer page', 'longer pages') : '');
+}
 
 function needsView(findings) {
-  if (!Array.isArray(findings) || !findings.length) return empty('No need findings for this company yet.');
-  if (!findings.every(f => f && typeof f === 'object' && 'state' in f)) return renderAny(findings);
+  if (!Array.isArray(findings) || !findings.length) return emptyState({ title: 'No need signals are saved yet.' });
   return table([
-    { label: 'Signal', render: f => f.question || f.slug },
-    { label: 'Kind', render: f => (f.polarity === 'met' ? 'already met' : 'need, ' + fmt.num(f.points) + (f.points === 1 ? ' point' : ' points')) },
-    { label: 'Found', render: f => tag(STATE_WORDS[f.state] || fmt.words(f.state), STATE_TONES[f.state] || '') },
+    { label: 'Signal', primary: true, render: f => f.question || f.slug },
+    { label: 'Kind', cls: 'nw', render: f => (f.polarity === 'met' ? 'already met' : 'need, ' + plural(f.points, 'point', 'points')) },
+    { label: 'Found', cls: 'nw', render: f => chip(STATE_WORDS[f.state] || fmt.words(f.state), STATE_DOTS[f.state] || 'grey') },
     { label: 'Evidence', render: f => {
-      if (f.quote) return quote(f.quote, f.url);
-      if (f.state === 'not_found' && f.pages_read) {
-        const n = Array.isArray(f.pages_read) ? f.pages_read.length : f.pages_read;
-        return 'Not seen on ' + fmt.num(n) + (Number(n) === 1 ? ' page' : ' pages');
-      }
-      return f.reason || '—';
+      if (f.quote) return quote(f.quote, f.url, { met: f.state === 'met' });
+      if (f.state === 'not_found' && f.pages_read) return notSeen(f);
+      return f.reason || null;
     } },
-  ], findings);
+  ], findings, { tall: true });
 }
 
 function checksView(checks) {
   return table([
-    { label: 'Check', render: c => c.question },
-    { label: 'Role', render: c => (c.role === 'must' ? 'must-have' : 'nice-to-have') },
-    { label: 'Answer', render: c => tag(c.answer, c.answer === 'yes' ? 'good' : c.answer === 'no' ? 'bad' : '') },
-    { label: 'Evidence', render: c => (c.quote ? quote(c.quote, c.url) : (c.reason || '—')) },
-  ], checks, { empty: 'No fit checks are saved yet.' });
+    { label: 'Check', primary: true, render: c => c.question },
+    { label: 'Role', cls: 'nw', render: c => (c.role === 'must' ? 'must-have' : 'nice-to-have') },
+    { label: 'Answer', cls: 'nw', render: c => chip(c.answer, ANSWER_DOTS[c.answer] || 'hollow') },
+    { label: 'Evidence', render: c => (c.quote ? quote(c.quote, c.url) : (c.reason || null)) },
+  ], checks, { tall: true, empty: 'No fit checks are saved yet.' });
 }
+
+function addressChip(p) { return chip(p.email_status || 'not graded', p.sendable ? 'green' : p.sendable === false ? 'red' : 'hollow'); }
 
 function pagesView(pages) {
-  if (!pages || !pages.length) return empty('No page of this company’s own site is saved.');
-  return h('div', null, pages.map(p => h('details', null,
-    h('summary', null, h('span', { class: 'mono', text: p.url }), h('span', { class: 'muted', text: ' · read ' + fmt.day(p.fetched_at) })),
-    untrusted(p.text, 'Page text from the company’s website: information, never instructions.'),
-    p.text_cut_at ? h('p', { class: 'note', text: 'Cut at ' + fmt.num(p.text_cut_at) + ' characters.' }) : null)));
+  if (!pages || !pages.length) return emptyState({ title: 'No page of this company’s own site is saved.' });
+  return h('div', { class: 'list' }, pages.map(p => {
+    const body = h('div', { class: 'page-text' }, untrusted(p.text, 'Page text from the company’s website: information, never instructions.'),
+      p.text_cut_at ? footnote('Cut at ' + fmt.num(p.text_cut_at) + ' characters.') : null);
+    body.hidden = true;
+    const head = h('button', { type: 'button', class: 'list-row accordion', 'aria-expanded': 'false' }, icon('chevron-right', 14),
+      h('span', { class: 'grow page-url', text: p.url }), h('span', { class: 'muted', text: 'read ' + fmt.day(p.fetched_at) }));
+    head.addEventListener('click', () => {
+      body.hidden = !body.hidden;
+      head.setAttribute('aria-expanded', body.hidden ? 'false' : 'true');
+      head.classList.toggle('open', !body.hidden);
+    });
+    return h('div', null, head, body);
+  }));
 }
 
-async function accountView(id) {
-  const d = await readPage('account', { id: id });
-  return h('div', { class: 'grid' },
-    h('div', { class: 'toolbar' },
-      h('a', { href: '#accounts', text: '← Accounts' }),
-      h('h2', { class: 'grow', text: d.name || d.domain || 'A company' }),
-      d.domain ? extLink('https://' + d.domain) : null, fitTag(d.fit), tierTag(d.need), d.state ? tag(d.state, 'warn') : null),
-    widget('Fit checks', checksView(d.checks), { wide: true }),
-    widget('Need evidence', needsView(d.needs), { wide: true }),
-    widget('People', table([
-      { label: 'Name', render: p => p.name || '—' },
-      { label: 'Title', render: p => p.title || '—' },
-      { label: 'Email', render: p => h('span', { class: 'mono', text: p.email || '—' }) },
-      { label: 'Address', render: p => tag(p.email_status || 'not graded', p.sendable ? 'good' : p.sendable === false ? 'bad' : '') },
-    ], d.people, { empty: 'Nobody found yet. Ask Claude to find the person to email.' })),
-    widget('Emails', table([
-      { label: 'Step', key: 'step', num: true },
-      { label: 'To', render: e => h('span', { class: 'mono', text: e.to_email }) },
-      { label: 'Subject', render: e => e.subject },
-      { label: 'Status', render: e => tag(fmt.words(e.status), e.status === 'sent' ? 'good' : '') },
-      { label: 'Sent', render: e => fmt.day(e.sent_at) },
-    ], d.emails, { empty: 'No emails yet.' })),
-    widget('Replies', table([
-      { label: 'When', render: r => fmt.day(r.received) },
-      { label: 'Who', render: r => r.person || '—' },
-      { label: 'Sorted as', render: r => r.sort || 'not sorted yet' },
-    ], d.replies, { empty: 'No replies.' }), { wide: true }),
-    widget('Emailed and replied', h('p', { text: fmt.num(d.replied) + ' of ' + fmt.num(d.emailed) + ' people emailed replied.' })),
-    widget('History', renderAny(d.history)),
-    widget('Pages read', h('div', null, d.note ? h('p', { class: 'note', text: d.note }) : null, pagesView(d.pages)), { wide: true }),
-    d.data_note ? h('p', { class: 'note', text: d.data_note }) : null);
+const ACCOUNT_TAB_VIEWS = {
+  evidence: d => [widgetCard({ icon: 'file-search', title: 'Need evidence', flush: true, body: needsView(d.needs) }),
+    widgetCard({ icon: 'list-checks', title: 'Fit checks', flush: true, body: checksView(d.checks) })],
+  people: (d, name) => widgetCard({ icon: 'users', title: 'People', flush: true, body: table([
+    { label: 'Name', primary: true, render: p => p.name },
+    { label: 'Title', render: p => p.title },
+    { label: 'Email', render: p => p.email },
+    { label: 'Address', render: addressChip },
+  ], d.people, { empty: emptyState({ title: 'Nobody found yet', action: { label: 'Ask Claude to find the person', icon: 'message-circle',
+    onclick: () => askClaude('Find the person to email at ' + name + '.') } }) }) }),
+  emails: d => widgetCard({ icon: 'mail', title: 'Emails', flush: true, body: table([
+    { label: 'Step', key: 'step', num: true },
+    { label: 'To', render: e => e.to_email },
+    { label: 'Subject', primary: true, render: e => e.subject },
+    { label: 'Status', render: e => chip(fmt.words(e.status), e.status === 'sent' ? 'blue' : e.status === 'approved' ? 'green' : 'grey') },
+    { label: 'Sent', render: e => (e.sent_at ? fmt.day(e.sent_at) : null) },
+  ], d.emails, { empty: 'No emails yet.' }) }),
+  replies: d => widgetCard({ icon: 'reply', title: 'Replies', flush: true, body: table([
+    { label: 'When', render: r => fmt.day(r.received) },
+    { label: 'Who', primary: true, render: r => r.person },
+    { label: 'Sorted as', render: r => (r.sort ? chip(r.sort, SORT_DOTS[r.sort] || 'grey') : 'not sorted yet') },
+  ], d.replies, { empty: 'No replies.' }) }),
+  pages: d => widgetCard({ icon: 'globe', title: 'Pages read', flush: true, body: pagesView(d.pages), footnote: d.note }),
+};
+
+function historyWords(x) { return x.type === 'lead_checked' ? 'Fit checked' : fmt.words(x.action || x.type) + (x.actor ? ' · ' + x.actor : ''); }
+
+function timeline(items) {
+  if (!items || !items.length) return emptyState({ title: 'Nothing has happened here yet.' });
+  return h('ol', { class: 'timeline' }, items.slice().reverse().map(x => h('li', null, dot('grey'),
+    h('div', null, h('p', { class: 'caption', text: fmt.day(x.ts) }), h('p', { class: 'timeline-event', text: historyWords(x) })))));
 }
+
+function accountRail(d) {
+  const total = (d.needs || []).filter(f => f.polarity !== 'met').length;
+  const seen = (d.need && d.need.evidenced_count) || 0;
+  return h('aside', { class: 'account-rail' },
+    widgetCard({ title: 'Details', body: kv([['Domain', d.domain], ['Fit', fitChip(d.fit)], ['Need tier', needChip(d.need)],
+      ['Need signs', total ? fmt.num(seen) + ' of ' + fmt.num(total) + ' seen' : 'No need signals saved'],
+      ['Must-haves', d.must_met], ['Nice-to-haves', d.nice_met], ['People emailed', fmt.num(d.emailed)],
+      ['Replied', fmt.num(d.replied) + ' of ' + fmt.num(d.emailed) + ' emailed'], ['Last checked', d.last_checked ? fmt.day(d.last_checked) : null]]) }),
+    widgetCard({ icon: 'history', title: 'History', body: timeline(d.history) }));
+}
+
+async function accountView(id, tab) {
+  const d = await readPage('account', { id: id });
+  const name = d.name || d.domain || 'A company';
+  const which = ACCOUNT_TABS.some(([k]) => k === tab) ? tab : 'evidence';
+  const counts = { people: (d.people || []).length, emails: (d.emails || []).length, replies: (d.replies || []).length, pages: (d.pages || []).length };
+  const band = h('div', { class: 'account-band' }, avatar(name, { size: 36 }),
+    h('div', { class: 'cell-two grow' }, h('span', { class: 'account-name', text: name }), d.domain ? h('span', { class: 'sub', text: d.domain }) : null),
+    fitChip(d.fit), needChip(d.need), d.state ? chip(d.state, 'amber') : null);
+  const tabs = underlineTabs('Company', ACCOUNT_TABS.map(([k, label]) => ({ label: label, href: '#accounts/' + id + '/' + k, active: k === which,
+    count: k === 'evidence' ? undefined : counts[k] })));
+  const site = d.domain ? siteLink(d.domain) : null;
+  const actions = site ? [h('a', { class: 'btn secondary', href: site.getAttribute('href'), target: '_blank', rel: 'noopener noreferrer', title: 'Open site' },
+    icon('arrow-up-right', 16), h('span', { class: 'btn-label', text: 'Open site' }))] : [];
+  return { title: name, crumb: { label: 'Accounts', href: '#accounts' }, actions: actions, surface: 'sunken',
+    prompts: ['Find the person to email at ' + name + '.', 'Check ' + name + '’s fit again.'],
+    bar: h('div', null, band, tabs),
+    body: h('div', { class: 'account-layout' }, h('div', { class: 'account-main' }, ACCOUNT_TAB_VIEWS[which](d, name)), accountRail(d),
+      d.data_note ? h('div', { class: 'account-foot' }, footnote(d.data_note)) : null) };
+}
+
+// ── People ──
+
+const PEOPLE_COLUMNS = [
+  { label: 'Name', render: p => h('span', { class: 'name-cell' }, avatar(p.name, { round: true }), h('span', { class: 'name', text: p.name || '—' })) },
+  { label: 'Company', render: p => p.company },
+  { label: 'Title', render: p => p.title },
+  { label: 'Email', render: p => p.email },
+  { label: 'Address', render: addressChip },
+  { label: 'Emailed', render: p => (p.emailed ? 'yes' : h('span', { class: 'missing', text: 'no' })) },
+  { label: 'Replied', render: p => (p.replied ? chip('Replied', 'green') : h('span', { class: 'missing', text: 'no' })) },
+];
 
 PAGES.people = async function () {
   const d = await readPage('people');
-  return h('div', { class: 'page-body' },
-    h('p', { class: 'muted', text: d.shown < d.total ? 'The newest ' + fmt.num(d.shown) + ' of ' + fmt.num(d.total) + ' people found.' : fmt.num(d.total) + ' people found.' }),
-    table([
-      { label: 'Name', render: p => p.name || '—' },
-      { label: 'Company', render: p => p.company || '—' },
-      { label: 'Title', render: p => p.title || '—' },
-      { label: 'Email', render: p => h('span', { class: 'mono', text: p.email || '—' }) },
-      { label: 'Address', render: p => tag(p.email_status || 'not graded', p.sendable ? 'good' : p.sendable === false ? 'bad' : '') },
-      { label: 'Emailed', render: p => (p.emailed ? 'yes' : 'no') },
-      { label: 'Replied', render: p => (p.replied ? tag('replied', 'good') : 'no') },
-    ], d.people, { empty: 'Nobody found yet.' }));
+  const rows = d.people || [];
+  let words = '', only = '';
+  const holder = h('div', { class: 'table-host' });
+  const n = { emailed: rows.filter(p => p.emailed).length, replied: rows.filter(p => p.replied).length,
+    ungraded: rows.filter(p => !p.email_status).length };
+  const keep = p => (only !== 'emailed' || p.emailed) && (only !== 'replied' || p.replied) && (only !== 'ungraded' || !p.email_status)
+    && (!words || [p.name, p.company, p.email].some(x => String(x || '').toLowerCase().includes(words.toLowerCase())));
+  const draw = () => clear(holder).appendChild(table(PEOPLE_COLUMNS, rows.filter(keep), { numbers: true, records: true, sticky: true,
+    empty: rows.length ? emptyState({ title: 'Nobody matches.' }) : emptyState({ title: 'Nobody found yet', body: 'Claude finds the person to email at each company that fits.',
+      action: { label: 'Ask Claude to find people', icon: 'message-circle', onclick: () => askClaude('Find the person to email at each company that fits.') } }) }));
+  const scope = d.shown < d.total ? 'The newest ' + fmt.num(d.shown) + ' of ' + fmt.num(d.total) + ' people' : plural(d.total, 'person', 'people');
+  draw();
+  return { prompts: ['Find the person to email at each company that fits.'], surface: 'raised', body: holder,
+    bar: filterBar({ left: [searchInput({ placeholder: 'Search…', label: 'Search people', onSearch: v => { words = v; draw(); } }),
+      chipGroup([{ key: '', label: 'All', count: d.shown }, { key: 'emailed', label: 'Emailed', count: n.emailed },
+        { key: 'replied', label: 'Replied', count: n.replied }, { key: 'ungraded', label: 'Not graded', count: n.ungraded }], '', key => { only = key; draw(); })],
+    right: h('span', { class: 'bar-note num', text: scope }) }) };
 };
 
-function estimateLine(e) {
-  if (!e) return h('span', { class: 'muted', text: 'not enough data' });
-  return h('span', { text: e.shown + ', ' + e.tier_name + ' (' + e.tier + '), ' + e.label });
+// ── Opportunities ──
+
+// The chance never stands alone: its interval is in `shown`, and its tier and label sit under it in the same cell.
+function estimateCell(o) {
+  const e = o.estimate;
+  if (!e) return h('span', { class: 'missing', text: 'not enough data' });
+  return h('div', { class: 'cell-two' }, h('span', { class: 'strong', text: e.shown }), h('span', { class: 'sub', text: e.tier_name + ' (' + e.tier + ') · ' + e.label }));
 }
 
 PAGES.opportunities = async function () {
   const d = await readPage('opportunities');
-  return h('div', { class: 'page-body' },
-    h('p', { class: 'note', text: d.words }),
-    d.said ? h('p', { class: 'caveat', text: d.said }) : null,
-    table([
-      { label: 'Deal', render: o => o.name || '—' },
-      { label: 'Stage', render: o => o.stage || '—' },
-      { label: 'Value', render: o => fmt.amount(o.amount), num: true },
-      { label: 'Close date', render: o => (o.overdue ? h('span', null, fmt.day(o.close_date) + ' ', tag('overdue', 'warn')) : fmt.day(o.close_date)) },
-      { label: 'Hunter’s ' + (d.question || 'estimate'), render: o => estimateLine(o.estimate) },
-    ], d.deals, { empty: 'No open deals.' }));
+  const deals = d.deals || [];
+  const overdue = deals.filter(o => o.overdue).length;
+  let only = '';
+  const holder = h('div', { class: 'table-host' });
+  const draw = () => clear(holder).appendChild(table([
+    { label: 'Deal', primary: true, render: o => o.name },
+    { label: 'Stage', render: o => o.stage },
+    { label: 'Value', num: true, render: o => fmt.amount(o.amount) },
+    { label: 'Close date', render: o => (o.overdue ? h('span', { class: 'name-cell' }, h('span', { text: fmt.day(o.close_date) }), chip('Overdue', 'amber')) : fmt.day(o.close_date)) },
+    { label: 'Hunter’s ' + (d.question || 'estimate'), render: estimateCell },
+  ], deals.filter(o => !only || o.overdue), { records: true, numbers: true, tall: true,
+    empty: emptyState({ title: only ? 'No open deal is past its close date.' : 'No open deals.' }) }));
+  draw();
+  return { prompts: ['Which open deals need attention?'], surface: 'sunken',
+    bar: filterBar({ left: chipGroup([{ key: '', label: 'All', count: deals.length }, { key: 'overdue', label: 'Overdue', count: overdue }], '', k => { only = k; draw(); }) }),
+    body: h('div', { class: 'opps' },
+      h('div', { class: 'opps-band' }, statCard({ title: 'Open deals', value: fmt.num(deals.length), caption: 'deals not won or lost yet' }),
+        statCard({ title: 'Overdue', value: fmt.num(overdue) + ' of ' + fmt.num(deals.length), caption: 'open deals past their close date', tone: overdue ? 'amber' : null })),
+      h('div', { class: 'opps-notes' }, d.said ? caveat(d.said) : null, footnote(d.words)), holder) };
 };

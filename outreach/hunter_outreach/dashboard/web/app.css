@@ -525,3 +525,43 @@ select.field { appearance: none; padding-right: 30px; }
 .tab-body > .with-drawer { flex: 1 1 auto; }
 .tab-body > .page-pad:last-child { padding-top: 12px; }
 @container panel (max-width: 899px) { .todo { grid-template-columns: repeat(3, minmax(0, 1fr)); } .todo-week { grid-column: 1 / -1; } }
+
+/* Accounts, one account, People, Opportunities */
+.need-strip { min-height: 40px; flex: none; display: flex; align-items: center; gap: 14px; padding: 6px 14px; overflow-x: auto; background: var(--bg-sunken); border-bottom: 1px solid var(--line); }
+.need-strip > .caveat { flex: 1 1 auto; }
+.need-strip > .legend { flex: none; flex-wrap: nowrap; }
+.need-strip .legend-item { white-space: nowrap; }
+.account-band { height: 64px; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: var(--bg-sunken); border-bottom: 1px solid var(--line); }
+.account-band .cell-two { line-height: normal; }
+.account-name { font: 500 18px/24px var(--sans); letter-spacing: -0.01em; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; padding: 12px; align-items: start; }
+.account-main { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.account-rail { position: sticky; top: 12px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.account-rail .widget-body { padding: 4px 12px; }
+.account-rail .timeline { padding: 8px 0 0; }
+.account-foot { grid-column: 1 / -1; }
+.account-foot > .footnote { border-top: 0; padding: 0 2px; }
+.account-main .dt td { white-space: normal; max-width: 420px; }
+.account-main .dt td .chip, .account-main .dt td:first-child { white-space: nowrap; }
+.account-main .dt td .quote { padding: 6px 0; }
+.timeline { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.timeline li { position: relative; display: flex; gap: 10px; padding: 0 0 12px; }
+.timeline li > .dot { margin-top: 5px; flex: none; }
+.timeline li:not(:last-child)::before { content: ""; position: absolute; left: 2.5px; top: 14px; bottom: 0; width: 1px; background: var(--line); }
+.timeline p { margin: 0; }
+.timeline-event { color: var(--text-1); font: 400 13px/18px var(--sans); }
+.page-url { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-text { padding: 8px 12px 12px; border-bottom: 1px solid var(--line-soft); }
+.page-text > .footnote { border-top: 0; padding: 8px 0 0; }
+.palette-glyph { width: 20px; height: 20px; flex: none; display: grid; place-items: center; color: var(--icon); }
+.opps { display: flex; flex-direction: column; }
+.opps-band { display: flex; gap: 12px; padding: 12px 12px 0; }
+.opps-band > .stat-card { width: 240px; flex: none; }
+.opps-notes { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+.opps-notes > .footnote { border-top: 0; padding: 0 2px; }
+.opps .table-host { border-top: 1px solid var(--line); }
+@container panel (max-width: 1099px) { .account-layout { grid-template-columns: minmax(0, 1fr); } .account-rail { position: static; order: -1; } }
+.sticky-cols .dt.records th:not(.rownum), .sticky-cols .dt.records td:not(.rownum) { padding-left: 11px; padding-right: 11px; }
+.sticky-cols .dt.records td:has(> .domain-cell) { position: relative; padding-right: 20px; }
+.domain-cell > .site-link { position: absolute; right: 4px; top: 50%; margin: -6px 0 0; }
+.account-main .dt td.nw { white-space: nowrap; }

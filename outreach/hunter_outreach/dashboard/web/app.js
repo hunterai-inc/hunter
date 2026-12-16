@@ -200,13 +200,22 @@ async function route() {
 
 // ── ⌘K ──
 
-function paletteRows(q, companies) {
+// total: how many companies match the words in all, so the last row can open Accounts searched for them.
+function paletteRows(q, companies, total) {
   const words = q.toLowerCase();
   const pages = Object.entries(PAGE_META).filter(([, m]) => !words || m.title.toLowerCase().includes(words))
     .map(([key, m]) => ({ group: 'Pages', label: m.title, icon: m.icon, href: m.href, page: key }));
   const found = (companies || []).slice(0, 8).map(c => ({ group: 'Companies', label: c.name || c.domain || 'A company',
-    sub: c.name ? c.domain : null, need: c.need, href: '#accounts/' + c.account_id }));
-  return pages.concat(found);
+    sub: c.name ? c.domain : null, need: c.need, href: '#accounts/' + Number(c.account_id) }));
+  const all = q && found.length ? [{ group: 'Companies', label: 'Search Accounts for “' + q + '”', icon: 'search', search: q,
+    sub: plural(total || found.length, 'company', 'companies'), href: '#accounts' }] : [];
+  return pages.concat(found, all);
+}
+
+// Accounts, searched for the words, with no other filter left over from before.
+function searchAccounts(q) {
+  Object.assign(STATE, { q: q, fit: '', tier: '', offset: 0 });
+  go('#accounts');
 }
 
 let palette = null;   // the open ⌘K dialog, so a second ⌘K does not stack another
@@ -217,12 +226,12 @@ function openPalette() {
   const input = h('input', { type: 'text', class: 'palette-input', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'palette-list', 'aria-autocomplete': 'list',
     placeholder: 'Search pages and companies', 'aria-label': 'Search pages and companies', autocomplete: 'off', maxlength: 100 });
   const list = h('div', { class: 'palette-list', id: 'palette-list', role: 'listbox', 'aria-label': 'Results' });
-  let rows = [], active = 0, asked = 0, timer = null, companies = [], loading = false, opened = null;
-  const pick = r => { opened.close(); go(r.href); };
+  let rows = [], active = 0, asked = 0, timer = null, companies = [], total = 0, loading = false, opened = null;
+  const pick = r => { opened.close(); if (r.search) searchAccounts(r.search); else go(r.href); };
   const draw = () => {
     clear(list);
     const q = String(input.value || '').trim();
-    rows = paletteRows(q, companies);
+    rows = paletteRows(q, companies, total);
     active = Math.max(0, Math.min(active, rows.length - 1));
     if (!rows.length) {
       input.removeAttribute('aria-activedescendant');
@@ -234,9 +243,9 @@ function openPalette() {
     rows.forEach((r, i) => {
       if (r.group !== group) { group = r.group; list.appendChild(h('p', { class: 'palette-group', text: group })); }
       list.appendChild(h('button', { type: 'button', id: 'palette-opt-' + i, role: 'option', tabindex: '-1', class: cls('palette-row', i === active && 'active'), 'aria-selected': i === active ? 'true' : 'false', onclick: () => pick(r) },
-        r.icon ? h('span', { class: 'nav-tile', 'data-page': r.page }, icon(r.icon, 16)) : avatar(r.label),
+        r.page ? h('span', { class: 'nav-tile', 'data-page': r.page }, icon(r.icon, 16)) : r.icon ? h('span', { class: 'palette-glyph' }, icon(r.icon, 16)) : avatar(r.label),
         h('span', { class: 'palette-label', text: r.label }), r.sub ? h('span', { class: 'palette-sub', text: r.sub }) : null,
-        h('span', { class: 'grow' }), r.group === 'Companies' ? needChip(r.need) : null));
+        h('span', { class: 'grow' }), r.group === 'Companies' && !r.search ? needChip(r.need) : null));
     });
   };
   const search = () => {
@@ -244,7 +253,7 @@ function openPalette() {
     const mine = ++asked;
     if (!q) { companies = []; loading = false; draw(); return; }
     readPage('accounts', { q: q, limit: 8 })
-      .then(d => { if (mine === asked) { companies = d.leads || []; loading = false; active = 0; draw(); } })
+      .then(d => { if (mine === asked) { companies = d.leads || []; total = Number(d.total) || 0; loading = false; active = 0; draw(); } })
       .catch(() => { if (mine === asked) { companies = []; loading = false; draw(); } });
   };
   input.addEventListener('input', () => {

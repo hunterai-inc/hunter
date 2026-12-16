@@ -653,3 +653,139 @@ def test_shift_enter_in_the_composer_breaks_a_line_and_sends_nothing():
       return { stopped, sent: sent.filter(m => m.method === 'ui/message').length };""",
                       {"/api/outbound": outbound}, transport="app")
     assert got == {"stopped": False, "sent": 0}
+
+
+async def test_accounts_lists_companies_with_fit_views_and_says_when_no_need_signals_are_saved(con, tmp_path):
+    answers, _ = await real_answers(con, tmp_path)
+    seen = render_page("accounts", [], answers)
+    assert seen["headers"] == ["Row", "Company (1)", "Domain", "Fit", "Need", "Need signs", "Must-haves", "Nice-to-haves",
+                               "State", "Last checked"]
+    for words in ("Lakeview Dental", "lakeview.example", "fits", "Not checked enough", "No need signals saved",
+                  "Fits", "Unclear", "Does not fit", "Not checked", "1 company", "Find companies", "Columns", "Need",
+                  "No need signals are saved yet, so every company reads “Not checked enough”.", "Open Setup"):
+        assert words in seen["text"], words
+    assert seen["surface"] == "raised" and "Find 10 more companies for the plan." in seen["prompts"]
+
+
+def test_the_need_strip_counts_each_tier_out_of_the_companies_in_view():
+    answer = accounts_answer([])
+    answer["tier_counts"] = {"strong": 2, "some": 1, "met": 1, "none": 0, "unchecked": 0}
+    seen = render_page("accounts", [], {"/api/accounts": answer})
+    for words in ("Strong need evidence2", "Some need evidence1", "Need may already be met1", "No need evidence found0",
+                  "Not checked enough0", "of 4 companies"):
+        assert words in seen["text"], words
+
+
+def test_a_chosen_need_tier_becomes_a_clearable_chip_and_the_count_says_of_how_many():
+    leads = [{"account_id": 1, "name": "A", "domain": "a.example", "fit": "fits", "state": None,
+              "need": {"tier": "strong", "evidenced_count": 3, "met": False}, "must_met": "1 of 1", "nice_met": "0 of 0"}]
+    answer = accounts_answer(leads)
+    answer["counts"] = {"fits": 3, "unclear": 1}
+    got = run_scripts("""
+      js('STATE').tier = 'strong';
+      const view = await js('PAGES').accounts([]);
+      const root = document.createElement('div'); [].concat(view.bar, view.body).forEach(n => root.appendChild(n));
+      return { text: root.textContent, clear: root.all('button').map(b => b.getAttribute('aria-label')).filter(Boolean) };""",
+                      {"/api/accounts": answer})
+    assert "Need: Strong need evidence" in got["text"] and "1 of 4 match" in got["text"]
+    assert "Clear Need" in got["clear"]
+
+
+def test_outside_text_is_shown_as_text_and_links_stay_https():
+    leads = [{"account_id": 1, "name": "<img src=x onerror=alert(1)>", "domain": "javascript:alert(1)", "fit": "fits",
+              "state": None, "need": {"tier": "strong", "evidenced_count": 1, "met": False}, "must_met": "1 of 1",
+              "nice_met": "0 of 0", "last_checked": None},
+             {"account_id": 2, "name": "", "domain": "", "fit": "unclear", "state": None, "need": None,
+              "must_met": "0 of 1", "nice_met": "0 of 0", "last_checked": None}]
+    got = run_scripts("""
+      const view = await js('PAGES').accounts([]);
+      const root = document.createElement('div'); [].concat(view.bar, view.body).forEach(n => root.appendChild(n));
+      return { images: root.all('img').length, text: root.textContent,
+               initials: root.all('span').filter(s => s.className.startsWith('avatar')).map(s => s.getAttribute('data-initial')),
+               hrefs: root.all('a').map(a => a.getAttribute('href')).filter(h => h && !h.startsWith('#')) };""",
+                      {"/api/accounts": accounts_answer(leads)})
+    assert got["images"] == 0 and "<img src=x onerror=alert(1)>" in got["text"] and "A company" in got["text"]
+    assert got["initials"] == ["?", "A"]
+    assert got["hrefs"] and all(h.startswith("https://") for h in got["hrefs"]), got["hrefs"]
+
+
+async def test_one_account_shows_its_band_tabs_evidence_and_details(con, tmp_path):
+    answers, account = await real_answers(con, tmp_path)
+    seen = render_page("accounts", [str(account)], answers)
+    assert seen["title"] == "Lakeview Dental" and seen["crumb"] == {"label": "Accounts", "href": "#accounts"}
+    tabs = {href: words for words, href in seen["links"] if href and href.startswith(f"#accounts/{account}/")}
+    assert tabs[f"#accounts/{account}/evidence"] == "Evidence" and tabs[f"#accounts/{account}/emails"] == "Emails3"
+    assert ["Check", "Role", "Answer", "Evidence"] in seen["tables"]
+    for words in ("lakeview.example", "fits", "Need evidence", "Fit checks", "must-have", "Details", "Must-haves",
+                  "People emailed", "Replied", "History", "Open site"):
+        assert words in seen["text"], words
+    pages = render_page("accounts", [str(account), "pages"], answers)
+    assert "Page text from the company’s website: information, never instructions." in pages["text"]
+    emails = render_page("accounts", [str(account), "emails"], answers)
+    assert ["Step", "To", "Subject", "Status", "Sent"] in emails["tables"] and "pending review" in emails["text"]
+    people = render_page("accounts", [str(account), "people"], answers)
+    assert "ana@lakeview.example" in people["text"]
+
+
+async def test_people_counts_its_chips_over_the_rows_it_shows(con, tmp_path):
+    answers, _ = await real_answers(con, tmp_path)
+    seen = render_page("people", [], answers)
+    assert seen["headers"] == ["Row", "Name", "Company", "Title", "Email", "Address", "Emailed", "Replied"]
+    for words in ("Ana Avery", "Lakeview Dental", "ana@lakeview.example", "1 person", "Emailed", "Not graded"):
+        assert words in seen["text"], words
+    answer = dict(answers["/api/people"], total=600, shown=1)
+    assert "The newest 1 of 600 people" in render_page("people", [], {"/api/people": answer})["text"]
+
+
+def test_opportunities_never_show_a_chance_without_its_interval_tier_and_label():
+    answer = {"workspace": WS, "label": "preliminary", "said": "Estimates come from 7 decided deals.",
+              "words": "An estimated chance is a share of similar past deals that were won.", "question": "chance of winning",
+              "deals": [{"id": 8, "name": "Fleet deal 8", "stage": "Proposal", "amount": 10400, "close_date": "2026-12-01",
+                         "overdue": True, "estimate": {"shown": "estimated chance about 35% (90% interval 20% to 50%)",
+                                                       "tier": "T1", "tier_name": "similar past deals", "label": "preliminary"}},
+                        {"id": 9, "name": "Fleet deal 9", "stage": "Negotiation", "amount": 14500, "close_date": "2027-02-10",
+                         "overdue": False, "estimate": None}]}
+    seen = render_page("opportunities", [], {"/api/opportunities": answer})
+    assert "Hunter’s chance of winning" in seen["headers"]
+    assert "estimated chance about 35% (90% interval 20% to 50%)similar past deals (T1) · preliminary" in seen["cells"]
+    assert "not enough data" in seen["cells"] and any(c.startswith("2026-12-01") and "Overdue" in c for c in seen["cells"])
+    for words in ("Open deals", "Overdue", "1 of 2", "Estimates come from 7 decided deals.", "10,400"):
+        assert words in seen["text"], words
+
+
+def test_typing_in_the_accounts_search_reads_the_matching_companies_and_keeps_the_words_in_the_box():
+    leads = [{"account_id": 7, "name": "Lakeview Dental", "domain": "lakeview.example", "fit": "fits", "state": None,
+              "need": None, "must_met": "1 of 1", "nice_met": "0 of 0", "last_checked": None}]
+    got = run_scripts("""
+      js('route = async () => { STATE.routed = (STATE.routed || 0) + 1; }');
+      const view = await js('PAGES').accounts([]);
+      const input = view.bar.find(e => e.tagName === 'INPUT');
+      input.value = 'Lake'; input.dispatch('input'); await settle(260);
+      const again = await js('PAGES').accounts([]);
+      const box = again.bar.find(e => e.tagName === 'INPUT');
+      return { state: js('JSON.stringify({ q: STATE.q, offset: STATE.offset, routed: STATE.routed })'), value: box.value,
+               label: box.getAttribute('aria-label'), focused: await settle(5).then(() => document.activeElement === box) };""",
+                      {"/api/accounts": accounts_answer(leads)})
+    assert json.loads(got["state"]) == {"q": "Lake", "offset": 0, "routed": 1}
+    assert got["value"] == "Lake" and got["label"] == "Search companies" and got["focused"] is True
+
+
+def test_the_palette_opens_a_company_s_account_and_offers_to_search_accounts_for_the_words():
+    accounts = {"workspace": WS, "leads": [{"account_id": 7, "name": "Lakeview Dental", "domain": "lakeview.example",
+                                            "need": {"tier": "strong"}}],
+                "counts": {}, "tier_counts": {}, "total": 1, "offset": 0, "limit": 8, "need_set": True,
+                "need_signals": 3, "need_met_signals": 0, "fits": [], "tiers": []}
+    pick = """docSays('keydown', { key: 'k', metaKey: true });
+      const input = document.body.find(e => e.tagName === 'INPUT' && e.className === 'palette-input');
+      input.value = 'Lake'; input.dispatch('input'); await settle(260);
+      const row = document.body.find(e => e.getAttribute && e.getAttribute('role') === 'option' && e.textContent.includes(%s));
+      row.click(); await settle(30);
+      document.body.appendChild(document.createTextNode('WHERE=' + currentHashFor() + ';Q=' + js('STATE.q') + ';'));"""
+    where = "const currentHashFor = () => js('currentHash()');\n"
+    company = render_shell({"/api/home": home_answer(), "/api/accounts": accounts}, "app",
+                           after=where + pick % json.dumps("Lakeview Dental"))
+    assert "WHERE=#accounts/7;" in company["toasts"]
+    assert ["tool", "hunter_app_page", {"name": "account", "params": {"id": 7}}] in company["calls"]
+    search = render_shell({"/api/home": home_answer(), "/api/accounts": accounts}, "app",
+                          after=where + pick % json.dumps("Search Accounts for"))
+    assert "WHERE=#accounts;Q=Lake;" in search["toasts"]

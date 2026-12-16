@@ -301,3 +301,16 @@ async def test_held_emails_are_listed_with_their_company_and_reason(con, dash):
 async def test_the_favicon_is_public_so_no_page_load_logs_an_error(con, dash):
     r = await dash.get("/favicon.ico", headers={"Authorization": ""})
     assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+
+
+async def test_one_account_carries_its_must_and_nice_counts_and_when_it_was_last_checked(con):
+    from conftest import drafted
+
+    from hunter_outreach.dashboard import api
+
+    account, _ = await drafted(con)
+    one = api.account(con, account)
+    row = next(r for r in api.accounts(con)["leads"] if r["account_id"] == account)
+    assert one["must_met"] == row["must_met"] and one["nice_met"] == row["nice_met"]
+    assert one["last_checked"] == row["last_checked"] and one["last_checked"]
+    assert one["need"] == row["need"]
