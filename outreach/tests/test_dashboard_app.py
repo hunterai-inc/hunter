@@ -62,7 +62,7 @@ async def test_a_chat_app_without_views_is_not_told_of_them_and_is_refused_them(
         names = {t.name for t in (await c.list_tools()).tools}
         refused = {}
         for name, args in (("hunter_app_page", {"name": "home"}), ("hunter_app_preview", {"action": "resume_outreach"}),
-                           ("hunter_app_run", {"preview_id": "1-abc"}), ("hunter_app_pause", {})):
+                           ("hunter_app_run", {"preview_id": "1-abc", "action": "resume_outreach"}), ("hunter_app_pause", {})):
             out = await c.call_tool(name, args)
             refused[name] = out.is_error and VIEW_ONLY_WORDS in out.content[0].text
     assert names == set(mcp_server.TOOLS)

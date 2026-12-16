@@ -60,44 +60,52 @@ def _weight(signal: dict) -> str:
 RANK = {"any": 0, "some": 1, "strong": 2}
 
 
+def _clause(text) -> str:
+    """Owner-written words as one clause inside a list line: one line, no closing full stop of its own."""
+    return " ".join(str(text or "").split()).rstrip(" .")
+
+
 def _save_needs_describe(con, target_id, inputs):
+    """A short sentence, one line per signal, then what changes for the companies, each on its own line."""
     clean = needs.validate(inputs.get("signals") or [], inputs.get("min_tier") or "any")
     before, level = needs.active_set(con), clean["min_tier"]
-    listed = "; ".join(f"{s['question']} ({_weight(s)}; counts: {s['observable']}; why: {s['why']})"
-                       for s in clean["signals"])
-    out = f"This saves {len(clean['signals'])} need signals as the active set: {listed} "
+    lines = [f"This saves {len(clean['signals'])} need signals as the active set:"]
+    lines += [f"- {_clause(s['question'])} ({_weight(s)}). Counts as evidence: {_clause(s['observable'])}. "
+              f"Why: {_clause(s['why'])}." for s in clean["signals"]]
     if before:
         again = needs.changed(before, clean["signals"])
-        out += ("Every signal is unchanged, so each company keeps its findings. " if not again else
-                f"Each company keeps its findings for the unchanged signals, and is read again for {len(again)} new or "
-                f"changed signal{'' if len(again) == 1 else 's'}: {'; '.join(s['question'] for s in again)} ")
+        lines.append("Every signal is unchanged, so each company keeps its findings." if not again else
+                     f"Each company keeps its findings for the unchanged signals, and is read again for {len(again)} "
+                     f"new or changed signal{'' if len(again) == 1 else 's'}: "
+                     f"{'; '.join(s['question'] for s in again)}")
         asked = needs.asks_again(before, clean["signals"])
         if asked:
-            out += (f"{len(asked)} signal{' now asks' if len(asked) == 1 else 's now ask'} another question or "
-                    "the other polarity, so every finding for "
-                    f"{'it' if len(asked) == 1 else 'them'}, a quote a person confirmed included, is set aside: "
-                    f"{'; '.join(s['question'] for s in asked)} ")
+            lines.append(f"{len(asked)} signal{' now asks' if len(asked) == 1 else 's now ask'} another question or "
+                         "the other polarity, so every finding for "
+                         f"{'it' if len(asked) == 1 else 'them'}, a quote a person confirmed included, is set aside: "
+                         f"{'; '.join(s['question'] for s in asked)}")
     else:
-        out += "Each company is read against them the next time Claude checks it. "
+        lines.append("Each company is read against them the next time Claude checks it.")
     old = (before or {}).get("min_tier", "any")
     if RANK[level] < RANK[old]:
         if level == "any":
             n = needs.held_now(con)
-            out += (f"This removes the level you chose ({needs.LEVELS[old]}): cold email to the {n} "
-                    f"compan{'y' if n == 1 else 'ies'} that fit and wait only for need evidence will go. ")
+            lines.append(f"This removes the level you chose ({needs.LEVELS[old]}): cold email to the {n} "
+                         f"compan{'y' if n == 1 else 'ies'} that fit and wait only for need evidence will go.")
         else:
-            out += f"This lowers the level you chose from {needs.LEVELS[old]} to {needs.LEVELS[level]}. "
+            lines.append(f"This lowers the level you chose from {needs.LEVELS[old]} to {needs.LEVELS[level]}.")
     if level == "any":
-        return "needs", out + (
-            "The level is any: they only change the order of leads that fit, and no email waits for need evidence. A "
-            "company whose saved pages are over 30 days old has its site read again to answer them, and then its fit "
-            "is checked again in full: its email waits until those answers are recorded. Nothing is sent."
-        )
-    return "needs", out + (
-        f"The level is {level}: cold email then goes only to companies with {needs.LEVELS[level]}: email to every "
-        "other company, including each one not yet checked against these signals, waits until it qualifies. "
-        "A lead you released keeps getting cold email. Nothing is sent."
-    )
+        lines += ["The level is any: these signals only change the order of leads that fit, and no email waits for "
+                  "need evidence.",
+                  "A company whose saved pages are over 30 days old has its site read again to answer them, and then "
+                  "its fit is checked again in full: its email waits until those answers are recorded.",
+                  "Nothing is sent."]
+    else:
+        lines += [f"The level is {level}: cold email goes only to companies with {needs.LEVELS[level]}.",
+                  "Email to every other company, including each one not yet checked against these signals, waits "
+                  "until it qualifies. A lead you released keeps getting cold email.",
+                  "Nothing is sent."]
+    return "needs", "\n".join(lines)
 
 
 def _save_needs_apply(con, target_id, inputs, actor):
@@ -209,8 +217,9 @@ def _digest(row_id: int, created: str, payload: dict) -> str:
     return hashlib.sha256(f"{row_id}:{created}:{json.dumps(payload, sort_keys=True)}".encode()).hexdigest()[:12]
 
 
-def preview(con, name: str, target_id: int = 0, inputs: dict | None = None) -> dict:
-    """Say what an action will do, and return the id that runs it."""
+def preview(con, name: str, target_id: int = 0, inputs: dict | None = None, origin: str | None = None) -> dict:
+    """Say what an action will do, and return the id that runs it. `origin` names where the preview was made when it
+    is not chat (a dashboard); it is bound to the preview, so a run can check where its Confirm was shown."""
     if name not in ACTIONS:
         raise ValueError(f"'{name}' is not an action. Use one of: {', '.join(ACTIONS)}.")
     inputs = dict(inputs or {})
@@ -222,6 +231,8 @@ def preview(con, name: str, target_id: int = 0, inputs: dict | None = None) -> d
                 (cutoff,))
     created = now()
     payload = {"action": name, "target_id": target_id, "target": target, "inputs": inputs, "sentence": sentence}
+    if origin:
+        payload["origin"] = origin
     if name == "forget_source":  # what will be deleted is bound to the preview, by the ids of its records and facts
         payload["bind"] = ingest.forget_target(con, inputs)["digest"]
     cur = con.execute(

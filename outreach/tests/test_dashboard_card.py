@@ -15,7 +15,7 @@ async def test_the_card_counts_what_waits_and_names_the_top_leads(con):
     (lead,) = card["top_leads"]
     assert lead["name"] == "Lakeview Dental" and lead["tier_label"] == "Not checked enough"
     assert lead["quote"] is None and lead["quote_kind"] is None  # no need reading yet: a fit quote is not need evidence
-    assert card["workspace"] == "default" and card["workspace_label"] == "default"
+    assert card["workspace"] == "default" and card["workspace_label"] == "Sam Rivera"  # the owner's sending name
 
 
 async def test_the_text_answer_carries_the_same_counts_and_says_how_to_open_the_dashboard(con):
@@ -53,4 +53,4 @@ def test_the_text_answer_labels_a_met_quote_as_such():
                            "quote": "Calls answered 24/7.", "quote_kind": "met"}]}
     text = cards.as_text(card)
     assert "Emails held: 2" in text
-    assert "Lakeview Dental (Need may already be met): may already be met: “Calls answered 24/7.”" in text
+    assert "“Lakeview Dental” (Need may already be met): may already be met: “Calls answered 24/7.”" in text

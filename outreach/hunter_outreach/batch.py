@@ -26,6 +26,10 @@ DASHBOARD_ACTORS = (PANE_ACTOR, APP_ACTOR)
 APPROVERS = ("you", *DASHBOARD_ACTORS)
 
 
+def plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
 def fingerprint(item: dict) -> str:
     return hashlib.sha256(json.dumps({k: str(item.get(k) or "") for k in FIELDS}, sort_keys=True).encode()).hexdigest()[:16]
 
@@ -108,14 +112,17 @@ def _describe(con, target_id, inputs):
     split = ""
     if v:
         split = " It also approves this split: " + "; ".join(
-            f"{a['name']}: paused, 0 slots" if a["status"] != "live" else
-            f"{a['name']}: {a['first_emails']} first emails ({a['slots']} planned, {a['share']:.0%})"
+            f"{a['name']}: paused, no first emails" if a["status"] != "live" else
+            f"{a['name']}: {plural(a['first_emails'], 'first email', 'first emails')} ({a['slots']} planned, "
+            f"{a['share']:.0%})"
             for a in _split(con, v, inputs, rows)) + "."
+    kinds = [plural(n, one, many) for n, one, many in ((firsts, "first email", "first emails"),
+                                                        (len(rows) - firsts, "follow-up", "follow-ups")) if n]
     return "outreach:batch", (
-        f"This approves {len(rows)} emails to {people} people: {firsts} first emails and {len(rows) - firsts} "
-        f"follow-ups, exactly as shown.{split} Hunter's sender sends each one from {inputs['from']}, no earlier than "
-        "its time and only in the recipient's working hours on weekdays, after its six send checks pass. A reply, "
-        "bounce or opt-out cancels that person's remaining follow-ups. Nothing else is sent."
+        f"This approves {plural(len(rows), 'email', 'emails')} to {plural(people, 'person', 'people')}: "
+        f"{' and '.join(kinds)}, exactly as shown.{split} Hunter's sender sends each one from {inputs['from']}, no "
+        "earlier than its time and only in the recipient's working hours on weekdays, after its six send checks pass. "
+        "A reply, bounce or opt-out cancels that person's remaining follow-ups. Nothing else is sent."
     )
 
 
@@ -189,7 +196,8 @@ def contacted_canonical(con) -> dict[str, list[dict]]:
     return out
 
 
-def preview(con, item_ids=None, include=()) -> dict:
+def preview(con, item_ids=None, include=(), origin: str | None = None) -> dict:
+    """The batch preview. `origin` names the dashboard that made it (actions.preview binds it); chat gives none."""
     from . import plan
 
     s = settings.current(con)
@@ -210,7 +218,7 @@ def preview(con, item_ids=None, include=()) -> dict:
         _plan_inputs(con, v, rows, inputs)
     elif rows:
         _no_arms(con, rows)
-    shown = actions.preview(con, "approve_emails", 0, inputs)
+    shown = actions.preview(con, "approve_emails", 0, inputs, origin=origin)
     zone = ZoneInfo(s["timezone"])
     people = {p["id"]: p for p in sb.rows(
         "SELECT p.id, p.first_name, p.last_name, c.name AS company FROM prospects p LEFT JOIN companies c ON c.id=p.company_id")}
@@ -273,6 +281,13 @@ async def after_run(con, done: dict) -> dict:
     else:
         nxt = "The sender sends these at their times. If it is not started, preview start_sender."
     return {"approved": count, "skipped": skipped, "next": nxt}
+
+
+def owner_skipped(n: int) -> str:
+    """The owner's words for emails a yes did not approve: no tool or action names."""
+    return (f"{n} of the emails you approved {'was' if n == 1 else 'were'} not approved: "
+            f"{'it' if n == 1 else 'they'} changed or {'was' if n == 1 else 'were'} already decided. Select "
+            f"{'it' if n == 1 else 'them'} on Sequences and approve again.")
 
 
 ACTIONS = {"approve_emails": (_describe, _apply)}

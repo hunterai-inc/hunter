@@ -179,8 +179,10 @@ def test_saving_need_signals_is_previewed_and_says_whether_email_waits(con):
     calm = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "offer": "AI receptionists"})
     assert "only change the order of leads that fit" in calm["will_happen"]
     assert "no email waits for need evidence" in calm["will_happen"] and "until it qualifies" not in calm["will_happen"]
-    assert "(sign of need, 3 points;" in calm["will_happen"] and "(sign of need, 1 point;" in calm["will_happen"]
-    assert "(may already be met;" in calm["will_happen"] and calm["will_happen"].endswith("Nothing is sent.")
+    assert "(sign of need, 3 points). Counts as evidence:" in calm["will_happen"]
+    assert "(sign of need, 1 point). Counts as evidence:" in calm["will_happen"]
+    assert "(may already be met). Counts as evidence:" in calm["will_happen"]
+    assert calm["will_happen"].endswith("\nNothing is sent.")
     strict = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "min_tier": "some"})
     assert "Some need evidence or Strong need evidence" in strict["will_happen"]
     assert "waits" in strict["will_happen"] and "A lead you released keeps getting cold email." in strict["will_happen"]
@@ -225,6 +227,15 @@ def test_the_save_needs_preview_at_level_any_says_a_site_read_again_has_its_fit_
     said = actions.preview(con, "save_needs", 0, {"signals": NEEDS, "min_tier": "any"})["will_happen"]
     assert "never hold cold email" not in said
     assert said.endswith(
-        "The level is any: they only change the order of leads that fit, and no email waits for need evidence. A "
-        "company whose saved pages are over 30 days old has its site read again to answer them, and then its fit is "
-        "checked again in full: its email waits until those answers are recorded. Nothing is sent.")
+        "The level is any: these signals only change the order of leads that fit, and no email waits for need "
+        "evidence.\nA company whose saved pages are over 30 days old has its site read again to answer them, and then "
+        "its fit is checked again in full: its email waits until those answers are recorded.\nNothing is sent.")
+
+
+def test_the_need_preview_is_a_short_sentence_then_one_line_per_signal(con):
+    said = actions.preview(con, "save_needs", 0, {"signals": NEEDS})["will_happen"]
+    lines = said.split("\n")
+    assert lines[0] == f"This saves {len(NEEDS)} need signals as the active set:"
+    assert [line[2:].split(" (")[0] for line in lines[1:1 + len(NEEDS)]] == [s["question"] for s in NEEDS]
+    assert all(line.startswith("- ") and ";" not in line for line in lines[1:1 + len(NEEDS)])
+    assert not any(line.startswith("- ") for line in lines[1 + len(NEEDS):])

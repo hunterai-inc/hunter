@@ -35,7 +35,7 @@ def actor_of(con, action):
 async def test_approving_runs_the_same_batch_preview_as_chat_with_the_pane_as_actor(con, dash):
     _, ids = await drafted(con)
     shown = await preview(dash, "approve_emails", {"item_ids": ids})
-    assert shown["will_happen"].startswith("This approves 3 emails to 1 people") and len(shown["emails"]) == 3
+    assert shown["will_happen"].startswith("This approves 3 emails to 1 person") and len(shown["emails"]) == 3
     assert shown["left_out"] == []
     r = await dash.post("/api/run", json={"preview_id": shown["preview_id"], "action": "approve_emails"})
     done = r.json()

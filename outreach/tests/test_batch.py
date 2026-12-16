@@ -15,7 +15,7 @@ async def test_one_preview_shows_every_email_with_its_time_and_reasons(con):
     assert first["to"] == "ana@lakeview.example" and first["company"] == "Lakeview Dental" and first["person"] == "Ana Avery"
     assert first["angle"] == "Phone only booking misses evening callers" and first["sources"]
     assert "Tue 01 Dec 2026, 09:00" in first["not_before"]  # America/Chicago
-    assert "3 emails to 1 people" in shown["will_happen"] and "Nothing else is sent" in shown["will_happen"]
+    assert "3 emails to 1 person: 1 first email and 2 follow-ups" in shown["will_happen"] and "Nothing else is sent" in shown["will_happen"]
 
 
 async def test_approval_marks_each_email_approved_and_logs_its_fingerprint(con):

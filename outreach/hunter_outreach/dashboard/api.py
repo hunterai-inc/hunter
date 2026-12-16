@@ -1,4 +1,4 @@
-"""What each dashboard page shows, and (Task 3) the changes it may ask for.
+"""What each dashboard page shows, and the changes it may ask for.
 
 One function per page. Each reads through the same functions the outreach tools call, so the chat and the dashboard
 agree. Text from websites, replies, imports and Wikidata is returned as data; the page sets it as text, never markup.
@@ -17,7 +17,13 @@ from hunter import actions, analyze, checks, ingest, needs, predict, store
 from .. import batch, login, plan, registry, replies, report, sb, sender, sendcheck, settings, setup, target
 
 DEMO_LABEL = "Demo — invented data"
+YOUR_WORKSPACE = "Your workspace"
 PAGE_SIZE = 50
+MAX_PAGE = 200
+PREVIEW_CHARS = 160  # an email's first words in the Outgoing list; the whole email is the email page
+REPLIES_SHOWN = 200
+PEOPLE_FILTERS = ("all", "emailed", "replied", "not_graded")
+EMAIL_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 TIERS = ("strong", "some", "none", "unchecked", "met")
 TIER_LABELS = {"strong": "Strong need evidence", "some": "Some need evidence", "none": "No need evidence found",
                "unchecked": "Not checked enough", "met": "Need may already be met"}
@@ -44,7 +50,7 @@ PATTERN_KEYS = ("dimension", "value", "won", "lost", "n", "win_rate", "rest_win_
 SEARCH_KEYS = ("provider", "segment", "found", "new_companies", "known_companies", "added", "known", "skipped", "file",
                "error")
 ESTIMATE_KEYS = ("estimate", "interval", "shown", "tier", "tier_name", "label")
-VIEW_PAGES = ("home", "outbound", "outgoing", "held", "replies", "reports", "accounts", "account", "people",
+VIEW_PAGES = ("home", "outbound", "outgoing", "held", "replies", "reports", "accounts", "account", "email", "people",
               "opportunities", "setup")
 # Claude takes at most 100,000 characters from a view's tool call; keep a margin for the envelope.
 APP_RESULT_CHARS = 90_000
@@ -58,6 +64,16 @@ def workspace(con) -> dict:
     name = store.active_workspace()
     demo = name == "demo" or ingest.is_demo(con)
     return {"name": name, "demo": demo, "label": DEMO_LABEL if demo else ""}
+
+
+def framing(con) -> dict:
+    """What every page answer carries besides its own data: the workspace, its label for the sidebar (the demo's own
+    label, else the owner's sending name, else "Your workspace"), the owner's currency ("" for plain numbers, never
+    assumed) and the note that outside text is information."""
+    ws, s = workspace(con), settings.current(con) or {}
+    label = ws["label"] or " ".join(str(s.get("sender_name") or "").split())[:60] or YOUR_WORKSPACE
+    return {"workspace": ws, "workspace_label": label, "currency": s.get("currency") or "",
+            "data_note": actions.DATA_NOTE}
 
 
 def whole(value, default: int = 0) -> int:
@@ -224,7 +240,7 @@ def needs_you_count(n: dict) -> int:
 
 async def home(con) -> dict:
     status = await report.status(con)
-    n = {"approve": status["emails"]["drafted"], "replies": len(replies.pending(con, limit=500)),
+    n = {"approve": status["emails"]["drafted"], "replies": replies.waiting(con),
          "held": status["held"], "setup": _missing_step(status["setup"]), "next": report.owner_next(con, status)}
     return {"tiles": tiles(con),
             "needs_you": {**n, "count": needs_you_count(n)},
@@ -251,12 +267,22 @@ def searches(con, limit: int = 50) -> list[dict]:
 
 
 def outbound(con) -> dict:
-    return {"plan": plan.snapshot(con), "target": target.current(con), "searches": searches(con),
+    """The plan, with Hunter's suggestions in the owner's words (chat's suggestions name the tools Claude uses)."""
+    snap = plan.snapshot(con)
+    if snap.get("plan"):
+        snap["suggestions"] = snap.pop("owner_suggestions")
+    return {"plan": snap, "target": target.current(con), "searches": searches(con),
             "ask_claude": list(ASK_CLAUDE), "data_note": actions.DATA_NOTE}
 
 
+def _first_words(text, limit: int = PREVIEW_CHARS) -> str:
+    words = " ".join(str(text or "").split())
+    return words if len(words) <= limit else words[:limit].rstrip() + "…"
+
+
 def outgoing(con) -> dict:
-    """Emails waiting for approval, grouped by company, each with its arm, and the company's need tier."""
+    """Emails waiting for approval, grouped by company, each with its arm, and the company's need tier. Each email is
+    a summary (its first words, not its body): the email page gives one whole email, so the list fits inside Claude."""
     rows = batch.drafts()
     people, drafted, need, arms = _people(), _drafted(con), _need_by_account(con), _arm_names(con)
     groups: dict = {}
@@ -267,9 +293,27 @@ def outgoing(con) -> dict:
         group = groups.setdefault(key, {"account_id": account, "company": who.get("company"),
                                         "need": need.get(account), "emails": []})
         group["emails"].append({"id": r["id"], "step": r["step"], "to": r["to_email"], "person": _name(who),
-                                "subject": r["subject"], "body": r["body"], "send_at": r["send_at"],
-                                "arm": why.get("arm"), "arm_name": arms.get(why.get("arm")), "angle": why.get("angle")})
+                                "subject": r["subject"], "preview": _first_words(r["body"]), "send_at": r["send_at"],
+                                "arm_name": arms.get(why.get("arm"))})
     return {"groups": list(groups.values()), "total": len(rows), "data_note": actions.DATA_NOTE}
+
+
+def email(con, email_id) -> dict:
+    """One of Hunter's emails, whole: what the Outgoing drawer shows when it opens."""
+    text = str(email_id if email_id is not None else "").strip()
+    if not EMAIL_ID.fullmatch(text):
+        raise ValueError("That is not an email id.")
+    found = sb.rows("SELECT id, prospect_id, step, status, to_email, subject, body, send_at, sent_at FROM outbox "
+                    "WHERE id=? AND campaign_id LIKE 'hunter:%'", (text,))
+    if not found:
+        raise ValueError("No email has that id. It may have been cancelled or drafted again.")
+    r = found[0]
+    who, why = _people().get(str(r["prospect_id"]), {}), _drafted(con).get(f"outbox:{r['id']}", {})
+    return {"email": {"id": r["id"], "step": r["step"], "status": r["status"], "to": r["to_email"],
+                      "person": _name(who), "company": who.get("company"), "account_id": why.get("account"),
+                      "subject": r["subject"], "body": r["body"], "send_at": r["send_at"], "sent_at": r["sent_at"],
+                      "arm_name": _arm_names(con).get(why.get("arm")), "angle": why.get("angle")},
+            "data_note": actions.DATA_NOTE}
 
 
 def held(con) -> dict:
@@ -296,8 +340,9 @@ def replies_tab(con) -> dict:
         who = people.get(str(p["target"]).split(":", 1)[-1], {})
         done.append({"ts": r["ts"], "conversation_id": p.get("conversation"), "sort": p.get("sort"),
                      "quote": p.get("quote"), "person": _name(who), "company": who.get("company")})
-    return {"waiting": replies.pending(con, limit=200), "sorted": done, "note": REPLIES_NOTE,
-            "data_note": actions.DATA_NOTE}
+    waiting, total = replies.pending(con, limit=REPLIES_SHOWN), replies.waiting(con)
+    return {"waiting": waiting, "waiting_total": total, "cut": total > len(waiting), "sorted": done,
+            "note": REPLIES_NOTE, "data_note": actions.DATA_NOTE}
 
 
 def reports(con) -> dict:
@@ -390,8 +435,14 @@ def _need_signals(con) -> int:
     return sum(s["polarity"] == "need" for s in (needs.active_set(con) or {}).get("signals") or [])
 
 
-def people_list(con, limit: int = 500) -> dict:
-    """The newest people, and each filter's count over everyone, not only over the people shown."""
+def people_list(con, q: str = "", only: str = "", offset: int = 0, limit: int = PAGE_SIZE) -> dict:
+    """People, newest first, filtered (all, emailed, replied, not_graded) and searched by name, company or address
+    here, one page at a time; each filter's count is over everyone, not only over the people shown."""
+    only = str(only or "all")
+    if only not in PEOPLE_FILTERS:
+        raise ValueError(f"'{only}' is not a people filter. Use one of: {', '.join(PEOPLE_FILTERS)}.")
+    words = " ".join(str(q or "").split())[:100].lower()
+    offset, limit = max(int(offset), 0), min(max(int(limit), 1), MAX_PAGE)
     rows = list(_people().values())
     found = _person_found(con)
     emailed = {str(json.loads(r[0]).get("prospect")) for r in con.execute("SELECT payload FROM event WHERE "
@@ -402,10 +453,17 @@ def people_list(con, limit: int = 500) -> dict:
     everyone = [{"id": p["id"], "name": _name(p), "company": p["company"], "title": p["title"], "email": p["email"],
                  **blank, **found.get(str(p["id"]), {}), "emailed": str(p["id"]) in emailed,
                  "replied": str(p["id"]) in replied} for p in rows]
-    shown = everyone[:max(int(limit), 0)]
+    kept = {"all": lambda p: True, "emailed": lambda p: p["emailed"], "replied": lambda p: p["replied"],
+            "not_graded": lambda p: not p["email_status"]}[only]
+    matched = [p for p in everyone if kept(p) and (not words or any(
+        words in str(p[k] or "").lower() for k in ("name", "company", "email")))]
+    shown = matched[offset:offset + limit]
+    ungraded = sum(not p["email_status"] for p in everyone)
     counts = {"all": len(everyone), "emailed": sum(p["emailed"] for p in everyone),
-              "replied": sum(p["replied"] for p in everyone), "ungraded": sum(not p["email_status"] for p in everyone)}
-    return {"people": shown, "total": len(rows), "shown": len(shown), "counts": counts}
+              "replied": sum(p["replied"] for p in everyone), "not_graded": ungraded,
+              "ungraded": ungraded}  # the old name, kept until the page reads not_graded
+    return {"people": shown, "total": len(matched), "shown": len(shown), "offset": offset, "limit": limit,
+            "filter": only, "q": words, "counts": counts}
 
 
 def opportunities(con) -> dict:
@@ -455,6 +513,18 @@ ALLOWED = ("approve_emails", "save_outreach_settings", "save_needs", "resume_out
 # Whoever drives the signed-in pane: the owner, or Claude if it ignored its instructions. Hunter cannot tell which, so
 # it never records the click as the owner's ('you'); batch.after_run marks approved emails with this too.
 ACTOR = batch.PANE_ACTOR
+# Where a dashboard preview was made, bound into the preview (actions.preview's origin), and who its Confirm is
+# recorded as. A preview runs only where it was made: the pane's in the pane, the view's in the view, chat's in chat.
+ORIGINS = {"pane": batch.PANE_ACTOR, "view": batch.APP_ACTOR}
+# One approval in the dashboard covers at most a GTM batch's worth of emails, so the Confirm dialog can show each
+# one in full inside Claude. More waiting are approved in steps.
+MAX_APPROVE = plan.MAX_BATCH
+MADE_IN_CHAT = "That preview was made in chat. Confirm it in chat, or preview it again here."
+MADE_ELSEWHERE = "That preview was made in another dashboard window. Preview it again here."
+MADE_IN_DASHBOARD = ("That preview was made in the dashboard, so only its Confirm there runs it. To run it from chat, "
+                     "preview it again in chat.")
+STEP_FAILED = "The step after it did not finish."
+STEP_FAILED_NOTE = "Do not do it again. Check Sequences to see where things stand."
 
 
 def _same_workspace() -> None:
@@ -463,7 +533,7 @@ def _same_workspace() -> None:
         raise ValueError(login.refusal(pinned))
 
 
-async def preview(con, action: str, inputs) -> dict:
+async def preview(con, action: str, inputs, *, origin: str) -> dict:
     """The same preview chat makes. The dashboard shows its will_happen sentence; nothing changes until Confirm. The
     only thing written is the preview itself, which binds what Confirm runs. The plan's guardrails are not run here:
     they run in the sender's cycle, which pauses an arm and cancels its approved emails whatever was approved."""
@@ -474,30 +544,59 @@ async def preview(con, action: str, inputs) -> dict:
         inputs = {}
     if not isinstance(inputs, dict):
         raise ValueError("The inputs must be an object.")
+    if origin not in ORIGINS:
+        raise ValueError(f"'{origin}' is not a dashboard.")
     if action == "approve_emails":
-        return batch.preview(con, inputs.get("item_ids") or None, inputs.get("include") or ())
-    return actions.preview(con, action, 0, inputs)
+        ids = inputs.get("item_ids") or None
+        if len(ids or batch.drafts()) > MAX_APPROVE:
+            raise ValueError(f"Approve at most {MAX_APPROVE} emails at once. Select fewer and approve them in steps.")
+        return batch.preview(con, ids, inputs.get("include") or (), origin=origin)
+    return actions.preview(con, action, 0, inputs, origin=origin)
 
 
-def previewed_action(con, preview_id: str) -> str | None:
+def previewed(con, preview_id: str) -> dict | None:
+    """The stored preview's payload (its action, and its origin when a dashboard made it), or None."""
     number = str(preview_id).partition("-")[0]
     row = con.execute("SELECT payload FROM proposal WHERE id=? AND kind='action_preview'",
                       (int(number) if number.isdigit() else -1,)).fetchone()
-    return json.loads(row["payload"]).get("action") if row else None
+    return json.loads(row["payload"]) if row else None
 
 
-async def run(con, preview_id: str, action: str | None = None, actor: str = ACTOR) -> dict:
-    """Run a preview the owner confirmed, as the owner. Only previews of the four dashboard actions; and when the
-    page names the action it previewed, the preview must be for that action."""
+def previewed_action(con, preview_id: str) -> str | None:
+    return (previewed(con, preview_id) or {}).get("action")
+
+
+def _owner_words(then):
+    """The step after a dashboard change, in the owner's words: no tool or action names, no error type."""
+    if not isinstance(then, dict):
+        return then
+    if then.get("error"):
+        return {**then, "error": STEP_FAILED, "note": STEP_FAILED_NOTE}
+    if then.get("skipped"):
+        return {**then, "next": batch.owner_skipped(len(then["skipped"]))}
+    return then
+
+
+async def run(con, preview_id: str, action: str | None = None, *, origin: str) -> dict:
+    """Run a preview the owner confirmed, recorded as the dashboard that showed it. Only previews of the four
+    dashboard actions that this same dashboard made; and when the page names the action it previewed, the preview
+    must be for that action."""
     _same_workspace()
-    found = previewed_action(con, preview_id)
+    if origin not in ORIGINS:
+        raise ValueError(f"'{origin}' is not a dashboard.")
+    found = previewed(con, preview_id)
     if found is None:
         raise ValueError("No preview has that id. Preview the action again.")
-    if found not in ALLOWED:
+    if found.get("action") not in ALLOWED:
         raise ValueError(f"The dashboard runs only previews of {', '.join(ALLOWED)}. Ask Claude to run that one in chat.")
-    if action is not None and action != found:
+    if action is not None and action != found.get("action"):
         raise ValueError("That preview was made for another action. Preview it again here.")
-    return await registry.run(con, preview_id, actor)
+    if not found.get("origin"):
+        raise ValueError(MADE_IN_CHAT)
+    if found["origin"] != origin:
+        raise ValueError(MADE_ELSEWHERE)
+    done = await registry.run(con, preview_id, ORIGINS[origin])
+    return {**done, "then": _owner_words(done["then"])} if "then" in done else done
 
 
 async def pause(reason: str = "", actor: str = ACTOR) -> dict:
@@ -512,7 +611,7 @@ async def pause(reason: str = "", actor: str = ACTOR) -> dict:
 # --- The view inside Claude: one entry for every page, under the host's size limit -------------------------------
 
 _READS = {"outbound": outbound, "outgoing": outgoing, "held": held, "replies": replies_tab, "reports": reports,
-          "people": people_list, "opportunities": opportunities}
+          "opportunities": opportunities}
 
 
 async def page(con, name: str, params=None) -> dict:
@@ -531,42 +630,57 @@ async def page(con, name: str, params=None) -> dict:
                        whole(params.get("offset")), whole(params.get("limit"), PAGE_SIZE))
     elif name == "account":
         out = account(con, _account_id(params.get("id")))
+    elif name == "email":
+        out = email(con, params.get("id"))
+    elif name == "people":
+        out = people_list(con, str(params.get("q") or ""), str(params.get("filter") or ""), whole(params.get("offset")),
+                          whole(params.get("limit"), PAGE_SIZE))
     elif name in _READS:
         out = _READS[name](con)
     else:
         raise ValueError(f"'{name}' is not a dashboard page. Use one of: {', '.join(VIEW_PAGES)}.")
-    return {**out, "workspace": workspace(con)}
+    return {**out, **framing(con)}
 
 
 def _size(data) -> int:
     return len(json.dumps(data, ensure_ascii=False, default=str))
 
 
+def _fit(plain: dict, items: list[dict], key: str, limit: int, mark: str | None = None) -> bool:
+    """Cut every item's text under `key` to one same length, the longest that keeps the whole answer under the
+    limit. With `mark`, each item cut says at which character. True when it then fits."""
+    texts = [str(i.get(key) or "") for i in items]
+    marks = [i.get(mark) for i in items] if mark else []
+
+    def cut(n: int) -> None:
+        for k, (item, text) in enumerate(zip(items, texts)):
+            item[key] = text if len(text) <= n else (text[:n] if mark else text[:n].rstrip() + "…")
+            if mark:
+                item[mark] = n if len(text) > n else marks[k]
+
+    low, high = 0, max((len(t) for t in texts), default=0)
+    while low < high:
+        mid = (low + high + 1) // 2
+        cut(mid)
+        if _size(plain) <= limit:
+            low = mid
+        else:
+            high = mid - 1
+    cut(low)
+    return _size(plain) <= limit
+
+
 def for_view(data: dict, limit: int = APP_RESULT_CHARS, too_large: str = TOO_LARGE) -> dict:
-    """Data as plain JSON for the view inside Claude, under the host's limit. A company's saved pages are cut, all to
-    the same length, each saying where, before anything is refused."""
+    """Data as plain JSON for the view inside Claude, under the host's limit. A company's saved pages, or the first
+    words of each email in Outgoing, are cut, all to the same length (a page says where), before anything is refused."""
     plain = json.loads(json.dumps(data, ensure_ascii=False, default=str))
     if _size(plain) <= limit:
         return plain
     found = plain.get("pages") if isinstance(plain, dict) else None
-    if isinstance(found, list) and found:
-        texts = [str(p.get("text") or "") for p in found]
-        cuts = [p.get("text_cut_at") for p in found]
-
-        def cut(n: int) -> None:
-            for p, text, was in zip(found, texts, cuts):
-                p["text"] = text[:n]
-                p["text_cut_at"] = n if len(text) > n else was
-
-        low, high = 0, max(len(t) for t in texts)
-        while low < high:
-            mid = (low + high + 1) // 2
-            cut(mid)
-            if _size(plain) <= limit:
-                low = mid
-            else:
-                high = mid - 1
-        cut(low)
-        if _size(plain) <= limit:
-            return plain
+    if isinstance(found, list) and found and _fit(plain, found, "text", limit, mark="text_cut_at"):
+        return plain
+    groups = plain.get("groups") if isinstance(plain, dict) else None
+    emails = [e for g in groups or [] if isinstance(g, dict) for e in g.get("emails") or [] if "preview" in e]
+    if emails and _fit(plain, emails, "preview", limit):
+        return plain
     raise ValueError(too_large)

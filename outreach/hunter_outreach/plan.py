@@ -665,7 +665,9 @@ def labels(got: dict[str, dict]) -> dict[str, str]:
 async def view(con, *, now: datetime | None = None) -> dict:
     """What outreach_plan shows: the guardrails run first, so an arm that broke one is paused, then the snapshot."""
     await guard(con, now=now)
-    return snapshot(con, now=now)
+    out = snapshot(con, now=now)
+    out.pop("owner_suggestions", None)  # the dashboard's words; chat has the suggestions Claude acts on
+    return out
 
 
 def _guardrail_word(arm: dict, c: dict, paused: dict) -> str:
@@ -686,18 +688,20 @@ def snapshot(con, *, now: datetime | None = None) -> dict:
                         "sell to, save them with outreach_read_own_site, then use outreach_find_options and preview "
                         "save_plan."}
     got = counts(con, v, now)
-    notes = []
+    notes, owner_notes = [], []  # what Claude acts on, and the same in the owner's words (no tool or action names)
     try:
         is_open = open_allocation(con, create=False)
     except ValueError:  # the fit checks changed: the view is read-only, so it falls back to the next split
         is_open = None
         notes.append("The check set changed after this plan was approved, so no batch opens until a new plan version "
                      "names the new check set. Preview save_plan with it.")
+        owner_notes.append("Your fit checks changed after this plan was approved, so no new batch starts until the "
+                           "plan is updated to use them. Ask Claude to update the plan.")
     today = next_split(con, v, now)  # the chance is always from today's counts
     slots = (is_open or today)["slots"]  # the slots are the open batch's, once one is open
     marks, paused = labels({a["id"]: got[a["id"]] for a in live(con, v)}), pauses(con, v)
     enough = min((got[a["id"]]["counted"] for a in live(con, v)), default=0) >= LABEL_MIN
-    rows, suggestions = [], notes
+    rows, suggestions, owner_suggestions = [], notes, owner_notes
     for a in arms(con, v):
         c, chance = got[a["id"]], today["chance"].get(a["id"])
         shown = chance if chance is None or enough else "too few to say"  # never a percentage from a handful
@@ -708,13 +712,19 @@ def snapshot(con, *, now: datetime | None = None) -> dict:
         if a["id"] in paused:
             suggestions.append(f"The guardrail paused {arm_name(v, a)} ({paused[a['id']]['rule']}). Preview a version "
                                "with a new segment or angle to replace it, or retire_plan.")
+            owner_suggestions.append(f"Hunter paused {arm_name(v, a)} because of {paused[a['id']]['rule']}. Ask Claude "
+                                     "to replace it with a new group of companies or a new angle, or to end the plan.")
         elif chance is not None and allocate.retire_suggested(c["counted"], chance):
             suggestions.append(f"Hunter suggests retiring {arm_name(v, a)}: {c['counted']} counted first emails and a "
                                f"{chance:.0%} chance of being best, from these counts. Preview a version without it.")
+            owner_suggestions.append(f"Hunter suggests dropping {arm_name(v, a)}: {c['counted']} counted first emails "
+                                     f"and a {chance:.0%} chance of being best, from these counts. Ask Claude for a "
+                                     "plan without it.")
     everything_paused = not live(con, v)
     return {"plan": {k: v[k] for k in ("plan", "version", "parent", "segments", "offer", "angles", "batch_size",
                                        "spend_cap", "check_set")},
             "arms": rows, "split": "open" if is_open else "next", "suggestions": suggestions,
+            "owner_suggestions": owner_suggestions,
             "versions_tried": len(approved_versions(con)), "caveat": CAVEAT, "labels_note": LABELS_NOTE,
             "next": ("Every arm is paused: preview a version with a new segment or angle, or retire_plan."
                      if everything_paused else

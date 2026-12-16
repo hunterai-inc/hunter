@@ -20,12 +20,13 @@ MAX_DAILY = 50
 RAMP_START = 5   # first emails on the ramp's first day
 RAMP_STEP = 2    # more each day after, up to the daily limit
 DEFAULTS = {"signature": "", "daily_limit": 20, "hours_start": "09:00", "hours_end": "17:00",
-            "opt_out_line": sb.DEFAULT_OPT_OUT_LINE, "do_not_contact": [], "smtp_check": True}
+            "opt_out_line": sb.DEFAULT_OPT_OUT_LINE, "do_not_contact": [], "smtp_check": True, "currency": ""}
 SMTP_ON = ("When Hunter grades a person's address at a company with its own small mail server, it asks that server, "
-           "from this computer's internet address, whether the address exists (an SMTP check). Many networks block it; "
-           "where it works, the company's mail server sees your address. Save smtp_check false to grade from addresses "
-           "the company publishes and paid checks only.")
-SMTP_OFF = "Hunter never asks a company's mail server whether an address exists (smtp_check is off)."
+           "from this computer's internet address, whether the address exists (an SMTP check). Many networks block it, "
+           "and where it works, the company's mail server sees your address. Turn the mail server check off to grade "
+           "only from addresses the company publishes and from paid checks.")
+SMTP_OFF = "Hunter never asks a company's mail server whether an address exists (the SMTP check is off)."
+CURRENCY = re.compile(r"^[A-Z]{3}$")
 
 
 def smtp_check(s: dict | None) -> bool:
@@ -108,11 +109,15 @@ def validate(con, inputs: dict) -> dict:
     do_not_contact, _ = do_not_contact_change(con, inputs, postal, compliance.opt_out_line)
     if not isinstance(got.get("smtp_check", True), bool):
         raise ValueError("smtp_check is true or false: whether Hunter may ask a company's mail server about an address.")
+    currency = str(got.get("currency") or "").strip().upper()
+    if currency and not CURRENCY.match(currency):
+        raise ValueError("The currency is a three-letter code such as USD, EUR or GBP, or empty for plain numbers.")
     return {
         "sender_name": name, "address": address, "postal_address": postal, "signature": str(got["signature"]).strip(),
         "daily_limit": limit, "hours_start": start, "hours_end": end, "timezone": zone,
         "opt_out_line": compliance.opt_out_line, "do_not_contact": do_not_contact,
         "ramp_start": _ramp_start(con, got.get("ramp_start")), "smtp_check": got.get("smtp_check", True),
+        "currency": currency,
     }
 
 
@@ -127,13 +132,15 @@ def _describe(con, target_id, inputs):
     _, removed = do_not_contact_change(con, inputs, s["postal_address"], s["opt_out_line"])
     gone = (f"It removes {len(removed)} {'entry' if len(removed) == 1 else 'entries'} from your do-not-contact list: "
             f"{', '.join(removed)}. They can be emailed again. ") if removed else ""
+    money = (f"Amounts show in {s['currency']}." if s["currency"] else
+             "Amounts show as plain numbers, with no currency.")
     return "outreach:settings", (
         f"This saves the outreach settings. Emails go from {s['sender_name']} <{s['address']}>, at most "
         f"{s['daily_limit']} a day, starting at {RAMP_START} a day from {s['ramp_start']} and rising by {RAMP_STEP} "
         f"each day, between {s['hours_start']} and {s['hours_end']} on weekdays in each recipient's time zone. "
         f"Every email ends with {s['postal_address']} and the line \"{s['opt_out_line']}\". "
         f"{gone}Never emailed: {len(s['do_not_contact'])} addresses or domains on your do-not-contact list. "
-        f"{SMTP_ON if s['smtp_check'] else SMTP_OFF} Nothing is sent."
+        f"{SMTP_ON if s['smtp_check'] else SMTP_OFF} {money} Nothing is sent."
     )
 
 

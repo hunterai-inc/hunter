@@ -50,9 +50,10 @@ async def test_every_page_route_carries_its_workspace_for_the_sidebar(con, dash)
 
     from hunter_outreach.dashboard import app
 
-    account_id, _ = await drafted(con)
-    pages = [r.path.replace("{account_id:int}", str(account_id)) for r in app.API_ROUTES
-             if isinstance(r, Route) and "GET" in (r.methods or ())]
+    account_id, ids = await drafted(con)
+    one = ids[0]
+    pages = [r.path.replace("{account_id:int}", str(account_id)) + (f"?id={one}" if r.path == "/api/email" else "")
+             for r in app.API_ROUTES if isinstance(r, Route) and "GET" in (r.methods or ())]
     assert "/api/home" in pages and f"/api/accounts/{account_id}" in pages and "/api/setup" in pages
     for path in pages:
         body = await get(dash, path)
@@ -326,13 +327,13 @@ async def test_people_count_each_chip_over_everyone_not_only_the_people_shown(co
 
     await drafted(con)
     body = api.people_list(con)
-    assert body["counts"] == {"all": 1, "emailed": 0, "replied": 0, "ungraded": 0}
+    assert body["counts"] == {"all": 1, "emailed": 0, "replied": 0, "not_graded": 0, "ungraded": 0}
     person = body["people"][0]["id"]
     log(con, "outreach_sent", "hunter", target=f"prospect:{person}", prospect=person)
     reply_event(con, person)
-    none_shown = api.people_list(con, limit=0)
+    none_shown = api.people_list(con, offset=5)
     assert none_shown["people"] == [] and none_shown["shown"] == 0 and none_shown["total"] == 1
-    assert none_shown["counts"] == {"all": 1, "emailed": 1, "replied": 1, "ungraded": 0}
+    assert none_shown["counts"] == {"all": 1, "emailed": 1, "replied": 1, "not_graded": 0, "ungraded": 0}
 
 
 async def test_opportunities_count_the_open_and_the_overdue_deals(con, dash, tmp_path):

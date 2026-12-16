@@ -142,17 +142,14 @@ async def _read(fn, *args):
 
     def job():
         with closing(store.connect()) as con:
-            return {**fn(con, *args), "workspace": api.workspace(con)}
+            return {**fn(con, *args), **api.framing(con)}
 
     return await run_in_threadpool(job)
 
 
 async def _read_async(fn, *args):
     with closing(store.connect()) as con:
-        return {**(await fn(con, *args)), "workspace": api.workspace(con)}
-
-
-_whole = api.whole
+        return {**(await fn(con, *args)), **api.framing(con)}
 
 
 @answer
@@ -188,8 +185,8 @@ async def reports_page(request: Request):
 @answer
 async def accounts_page(request: Request):
     q = request.query_params
-    return await _read(api.accounts, q.get("fit", ""), q.get("tier", ""), q.get("q", ""), _whole(q.get("offset")),
-                       _whole(q.get("limit"), api.PAGE_SIZE))
+    return await _read(api.accounts, q.get("fit", ""), q.get("tier", ""), q.get("q", ""), api.whole(q.get("offset")),
+                       api.whole(q.get("limit"), api.PAGE_SIZE))
 
 
 @answer
@@ -198,8 +195,15 @@ async def account_page(request: Request):
 
 
 @answer
+async def email_page(request: Request):
+    return await _read(api.email, request.query_params.get("id"))
+
+
+@answer
 async def people_page(request: Request):
-    return await _read(api.people_list)
+    q = request.query_params
+    return await _read(api.people_list, q.get("q", ""), q.get("filter", ""), api.whole(q.get("offset")),
+                       api.whole(q.get("limit"), api.PAGE_SIZE))
 
 
 @answer
@@ -230,7 +234,7 @@ async def preview_action(request: Request):
         return refused
     given = await body(request)
     with closing(store.connect()) as con:
-        return await api.preview(con, str(given.get("action") or ""), given.get("inputs"))
+        return await api.preview(con, str(given.get("action") or ""), given.get("inputs"), origin="pane")
 
 
 @answer
@@ -240,7 +244,7 @@ async def run_action(request: Request):
     given = await body(request)
     action = given.get("action")
     with closing(store.connect()) as con:
-        return await api.run(con, str(given.get("preview_id") or ""), str(action) if action else None)
+        return await api.run(con, str(given.get("preview_id") or ""), str(action) if action else None, origin="pane")
 
 
 @answer
@@ -257,6 +261,7 @@ API_ROUTES: list[Route] = [
     Route("/api/sequences/reports", reports_page, methods=["GET"]),
     Route("/api/accounts", accounts_page, methods=["GET"]),
     Route("/api/accounts/{account_id:int}", account_page, methods=["GET"]),
+    Route("/api/email", email_page, methods=["GET"]),
     Route("/api/people", people_page, methods=["GET"]),
     Route("/api/opportunities", opportunities_page, methods=["GET"]),
     Route("/api/setup", setup_page, methods=["GET"]),
