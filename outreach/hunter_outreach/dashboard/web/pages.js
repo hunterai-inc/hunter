@@ -146,185 +146,399 @@ PAGES.outbound = async function () {
   return { prompts: d.ask_claude, surface: 'sunken', body: h('div', null, composer(p), h('div', { class: 'page-pad' }, parts)) };
 };
 
-// ── Sequences ──
+// ── Sequences (visual spec 3.3). Approving is a batch preview, every email shown, and the owner's Confirm. ──
 
 const SEQUENCE_TABS = [['outgoing', 'Outgoing'], ['held', 'Held'], ['replies', 'Replies'], ['reports', 'Reports']];
+const SEQUENCE_PROMPTS = ['Draft the emails for the companies that fit.', 'Sort the new replies.', 'Why is an email held?'];
+const DRAFT_PROMPT = 'Draft the emails for the companies that fit.';
+const SORT_PROMPT = 'Sort the new replies.';
+const GMAIL_PROMPT = 'Connect Gmail.';
+const MIN_N = 5;   // hunter.analyze.MIN_N: a rate is shown from five
+const SORT_DOTS = { interested: 'green', no: 'red', 'not interested': 'red' };
+const RATE_DOTS = { Replied: 'blue', Interested: 'green', 'Opted out': 'violet', Bounced: 'red' };
 
-function emailView(box, e) {
-  return h('div', { class: 'email' }, box, h('div', null,
-    h('div', { class: 'email-head' },
-      h('span', { text: 'Email ' + e.step }),
-      h('span', { text: 'to ' + (e.person ? e.person + ' <' + e.to + '>' : e.to) }),
-      e.arm_name ? tag(e.arm_name, 'accent') : null,
-      h('span', { text: 'not before ' + fmt.day(e.send_at) })),
-    h('div', { class: 'email-subject', text: e.subject }),
-    h('div', { class: 'email-body', text: e.body })));
+// "2026-12-16 09:00" from "2026-12-16T09:00:00": the not-before time as the sender reads it.
+function minute(ts) { return ts ? String(ts).slice(0, 16).replace('T', ' ') : null; }
+
+function heldCount(home) { return ((home && home.needs_you.held) || []).reduce((a, x) => a + (x.emails || 0), 0); }
+
+// Pause acts at once, as "pause outreach" does in chat; resuming is a preview and the owner's Confirm.
+function pauseResume(paused) {
+  if (paused) {
+    const resume = button({ variant: 'primary', icon: 'play', label: 'Resume sending' });
+    resume.addEventListener('click', () => busy(resume, async () => ran(await previewAndRun('resume_outreach', {}), 'Sending resumed.')));
+    return resume;
+  }
+  const pause = button({ variant: 'danger', icon: 'pause', label: 'Pause sending' });
+  pause.addEventListener('click', () => busy(pause, async () => {
+    const done = await call('hunter_app_pause', { reason: 'Paused from the dashboard' });
+    toast('Sending is paused on the “' + done.workspace + '” workspace. Nothing is sent until you resume.', 'good');
+    route();
+  }));
+  return pause;
+}
+
+function statStrip(home, setup) {
+  if (!home) return null;
+  const td = home.today;
+  const gmail = setup && setup.gmail;
+  const cell = (name, main, sub, extra) => h('div', { class: 'strip-cell' }, h('span', { class: 'strip-icon' }, icon(name, 16)),
+    h('div', { class: 'strip-text grow' }, h('span', { class: 'strip-main num', text: main }), h('span', { class: 'strip-sub', text: sub })), extra || null);
+  const sentToday = td.sent === null || td.sent === undefined ? 'Nothing sent today' : fmt.num(td.sent) + ' sent today';
+  const limit = td.limit === null || td.limit === undefined ? 'no daily limit yet' : 'of ' + fmt.num(td.limit) + ' allowed today';
+  return h('div', { class: 'stat-strip' },
+    gmail ? (gmail.connected ? cell('mail', 'Gmail connected', gmail.address || '')
+      : cell('mail', 'Gmail not connected', 'Connecting it stays in chat.', button({ label: 'How to connect', size: 'xs', onclick: () => askClaude(GMAIL_PROMPT) }))) : null,
+    cell('send', sentToday, limit),
+    cell('clock-alert', fmt.num(heldCount(home)) + ' held', 'approved, waiting on a send check'));
+}
+
+// The strip and any cards above a tab's table, then the table edge to edge.
+function withStrip(strip, parts, cards) {
+  const top = [strip].concat(cards || []).filter(Boolean);
+  return h('div', { class: 'tab-body' }, top.length ? h('div', { class: 'page-pad strip-pad' }, top) : null, parts);
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function localDay(t) { return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); }
+
+// Waiting emails by their not-before day over the next seven days, from today on this computer's calendar. An email
+// whose day has passed (or that has none) would go out at once once approved, so it counts as today.
+function nextSevenDays(emails) {
+  const start = new Date();
+  start.setHours(12, 0, 0, 0);
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const t = new Date(start);
+    t.setDate(start.getDate() + i);
+    return { iso: localDay(t), name: WEEKDAYS[t.getDay()], count: 0 };
+  });
+  let later = 0, earlier = 0;
+  emails.forEach(e => {
+    const day = e.send_at ? String(e.send_at).slice(0, 10) : '';
+    if (!day || day < days[0].iso) { days[0].count += 1; earlier += 1; return; }
+    const hit = days.find(x => x.iso === day);
+    if (hit) hit.count += 1; else later += 1;
+  });
+  return { days: days, later: later, earlier: earlier };
+}
+
+function seqCard(title, right, body, opts) {
+  return h('section', { class: cls('seq-card', opts && opts.cls) },
+    h('div', { class: 'seq-card-head' }, h('h2', { class: 'seq-card-title', text: title }), right || null), body);
+}
+
+// What waits for the owner, counted from the waiting emails and Home: never a task list Hunter does not keep.
+function todoCard(d, home) {
+  const col = (iconName, label, value, caption) => h('div', { class: 'todo-col' },
+    h('span', { class: 'todo-head' }, icon(iconName, 14), h('span', { text: label })),
+    h('span', { class: 'todo-num num', text: value }), h('span', { class: 'todo-caption', text: caption }));
+  const all = [].concat(...d.groups.map(g => g.emails));
+  const week = nextSevenDays(all);
+  const days = h('ul', { class: 'days' }, week.days.map((x, i) => h('li', {
+    class: cls('day', i === 0 && 'today', !x.count && 'none'),
+    'aria-label': x.name + ' ' + x.iso + ': ' + (x.count ? plural(x.count, 'email', 'emails') : 'no email'),
+    title: i === 0 && week.earlier ? 'Today, with ' + plural(week.earlier, 'email', 'emails') + ' whose day has passed' : null },
+  h('span', { class: 'day-name', text: i === 0 ? 'Today' : x.name }), h('span', { class: 'day-count num', text: fmt.num(x.count) }))));
+  return seqCard('To do', null, h('div', { class: 'todo' },
+    col('mail-check', 'To approve', fmt.num(d.total), 'emails waiting'),
+    col('briefcase-business', 'Companies', fmt.num(d.groups.length), 'with emails waiting'),
+    col('reply', 'Replies to sort', home ? fmt.num(home.needs_you.replies) : '—', 'sorted in chat'),
+    h('div', { class: 'todo-week' },
+      h('span', { class: 'todo-head' }, icon('calendar-clock', 14), h('span', { text: 'Not before, next 7 days' }),
+        week.later ? h('span', { class: 'todo-later num', text: fmt.num(week.later) + ' later' }) : null),
+      days)), { cls: 'todo-card' });
+}
+
+// The waiting emails by their company's need tier: one bar out of every waiting email, with its legend.
+function needCard(d, counts, pick) {
+  const items = TIER_ORDER.filter(t => counts[t]).map(t => ({ key: t, label: TIER_LABELS[t], count: counts[t], dot: TIER_DOTS[t] }));
+  return seqCard('Waiting emails by need', legend(items, { onPick: it => pick(it.key) }),
+    h('div', { class: 'need-row' }, h('span', { class: 'need-total num' }, h('span', { class: 'strong', text: fmt.num(d.total) }), ' total'),
+      segBar(items, d.total, { title: 'Waiting emails by need' })), { cls: 'need-card' });
 }
 
 // Everything the batch preview binds: every email, who is left out and why, and the split under a plan.
 function batchDetails(shown) {
-  const parts = [h('h3', { text: 'Every email in this batch (' + shown.emails.length + ')' })];
-  shown.emails.forEach(e => parts.push(h('div', { class: 'email' }, h('span'), h('div', null,
-    h('div', { class: 'email-head' },
-      h('span', { text: 'Email ' + e.step + ' to ' + e.to + (e.company ? ' at ' + e.company : '') }),
-      e.arm ? tag(e.arm, 'accent') : null,
-      e.also_contacted && e.also_contacted.length ? tag('Another tool already emailed this person', 'warn') : null),
-    h('div', { class: 'email-head', text: 'Not before ' + e.not_before }),
-    h('div', { class: 'email-subject', text: e.subject }),
-    h('div', { class: 'email-body', text: e.body })))));
+  const parts = [h('p', { class: 'group-label', text: 'Every email in this batch (' + fmt.num(shown.emails.length) + ')' })];
+  shown.emails.forEach(e => parts.push(h('div', { class: 'mail-card' },
+    h('div', { class: 'mail-meta' }, h('span', { text: 'Email ' + e.step + ' to ' + e.to + (e.company ? ' at ' + e.company : '') }),
+      e.arm ? chip(e.arm) : null, e.also_contacted && e.also_contacted.length ? chip('Another tool already emailed this person', 'amber') : null,
+      h('span', { text: 'Not before ' + e.not_before })),
+    h('p', { class: 'mail-subject', text: e.subject }), h('div', { class: 'mail-body', text: e.body }))));
   if (shown.left_out && shown.left_out.length) {
-    parts.push(h('h3', { text: 'Left out' }), rowsList(shown.left_out.map(x => h('li', { text: x.to + ': ' + x.reason }))));
+    parts.push(h('p', { class: 'group-label', text: 'Left out' }), h('div', { class: 'list' }, shown.left_out.map(x => h('div', { class: 'list-row static', text: x.to + ': ' + x.reason }))));
   }
   if (shown.split) {
-    parts.push(h('h3', { text: 'The split between the plan’s arms' }), table([
-      { label: 'Arm', render: a => a.name },
-      { label: 'Status', render: a => a.status },
+    parts.push(h('p', { class: 'group-label', text: 'The split between the plan’s arms' }), table([
+      { label: 'Arm', primary: true, render: a => a.name },
+      { label: 'Status', render: a => armStatus(a.status) },
       { label: 'First emails', key: 'first_emails', num: true },
       { label: 'Planned slots', key: 'slots', num: true },
       { label: 'Share', render: a => fmt.pct(a.share) },
-    ], shown.split), h('p', { class: 'caveat', text: shown.caveat }));
+    ], shown.split), caveat(shown.caveat));
   }
-  return h('div', null, parts);
+  return h('div', { class: 'batch' }, parts);
 }
 
-async function outgoingView() {
+// One drawer beside a tab's table: opening another replaces it; closing gives focus back to the row that opened it.
+function drawerHost() {
+  const wrap = h('div', { class: 'with-drawer' });
+  let open = null, from = null;
+  const close = () => {
+    if (!open) return;
+    open.remove(); open = null;
+    if (from && from.focus) from.focus();
+    from = null;
+  };
+  const show = (title, body, opener) => {
+    if (open) { open.remove(); open = null; }
+    from = opener || null;
+    open = drawer({ title: title, body: body, onClose: close });
+    open.tabIndex = -1;
+    wrap.appendChild(open);
+    open.focus({ preventScroll: true });
+  };
+  return { wrap: wrap, close: close, show: show };
+}
+
+async function outgoingTab(ctx) {
   const d = await readPage('outgoing');
-  if (!d.groups.length) return empty('No emails waiting for approval. Drafts appear here after Claude writes them with you.');
-  const boxes = [];
-  const groups = d.groups.map(g => {
-    const mine = g.emails.map(e => {
-      const box = h('input', { type: 'checkbox', 'aria-label': 'Select email ' + e.step + ' to ' + e.to });
-      box.dataset.id = e.id;
-      boxes.push(box);
-      return [box, e];
+  if (!d.groups.length) {
+    return { actions: [], body: withStrip(ctx.strip, h('div', { class: 'page-pad' }, h('section', { class: 'widget' }, emptyState({ title: 'No emails waiting',
+      body: 'Drafts appear here after Claude writes them with you.', action: { label: 'Ask Claude to draft', icon: 'message-circle', onclick: () => askClaude(DRAFT_PROMPT) } })))) };
+  }
+  const selected = new Set();
+  let words = '', tier = '';
+  const tierOf = g => (g.need && g.need.tier) || 'unchecked';
+  const approve = button({ variant: 'primary', icon: 'check-check', label: 'Approve selected', disabled: true, cls: 'approve' });
+  const sync = () => {
+    approve.disabled = selected.size === 0;
+    approve.labelEl.textContent = selected.size ? 'Approve ' + selected.size : 'Approve selected';
+  };
+  const tbody = h('tbody');
+  const host = drawerHost();
+  const openEmail = (g, e, from) => host.show('Email ' + e.step + ' to ' + (g.company || e.to), [
+    h('p', { class: 'mail-subject', text: e.subject }),
+    kv([['To', e.person ? e.person + ' <' + e.to + '>' : e.to], ['Need', needChip(g.need)], ['Arm', e.arm_name], ['Angle', e.angle],
+      ['Not before', minute(e.send_at)]]),
+    h('div', { class: 'mail-body', text: e.body }),
+    footnote('Nothing is sent from here. Select it and approve it, and you see it again before you confirm.')], from);
+  const draw = () => {
+    clear(tbody);
+    const q = words.toLowerCase();
+    d.groups.forEach(g => {
+      if (tier && tierOf(g) !== tier) return;
+      const emails = g.emails.filter(e => !q || [g.company, e.person, e.to].some(x => String(x || '').toLowerCase().includes(q)));
+      if (!emails.length) return;
+      const boxes = [];
+      const all = h('input', { type: 'checkbox', class: 'check', 'aria-label': 'Select every email to ' + (g.company || 'this company') });
+      all.dataset.group = String(g.account_id === null || g.account_id === undefined ? g.company : g.account_id);
+      const syncGroup = () => {
+        const n = emails.filter(e => selected.has(e.id)).length;
+        all.checked = n === emails.length;
+        all.indeterminate = n > 0 && n < emails.length;
+      };
+      all.addEventListener('change', () => {
+        emails.forEach(e => { if (all.checked) selected.add(e.id); else selected.delete(e.id); });
+        boxes.forEach(b => { b.checked = all.checked; b.row.classList.toggle('selected', all.checked); });
+        syncGroup(); sync();
+      });
+      tbody.appendChild(h('tr', { class: 'group-row' }, h('td', { class: 'rownum' }, all),
+        h('td', { colspan: 5 }, h('div', { class: 'name-cell' }, avatar(g.company), h('span', { class: 'name', text: g.company || 'A company' }),
+          needChip(g.need), h('span', { class: 'muted', text: plural(emails.length, 'email', 'emails') })))));
+      emails.forEach(e => {
+        const box = h('input', { type: 'checkbox', class: 'check', 'aria-label': 'Select email ' + e.step + ' to ' + e.to, checked: selected.has(e.id) || null });
+        box.dataset.id = e.id;
+        const tr = h('tr', { class: cls('click', selected.has(e.id) && 'selected'), tabindex: 0 }, h('td', { class: 'rownum' }, box), h('td', { class: 'muted', text: 'Email ' + e.step }),
+          h('td', null, h('div', { class: 'cell-two' }, h('span', { text: e.person || e.to }), e.person ? h('span', { class: 'sub', text: e.to }) : null)),
+          h('td', { class: 'primary', text: e.subject, title: e.subject }),
+          h('td', null, e.arm_name ? chip(e.arm_name) : h('span', { class: 'missing', text: '—' })),
+          h('td', { text: 'Not before ' + fmt.day(e.send_at) }));
+        box.addEventListener('change', () => {
+          if (box.checked) selected.add(e.id); else selected.delete(e.id);
+          tr.classList.toggle('selected', box.checked);
+          syncGroup(); sync();
+        });
+        box.row = tr;
+        boxes.push(box);
+        tr.addEventListener('click', ev => { if (!(ev.target && ev.target.closest && ev.target.closest('input'))) openEmail(g, e, tr); });
+        tr.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target === tr) openEmail(g, e, tr); });
+        tbody.appendChild(tr);
+      });
+      syncGroup();
     });
-    const all = h('input', { type: 'checkbox', 'aria-label': 'Select every email to ' + (g.company || 'this company') });
-    all.addEventListener('change', () => mine.forEach(([box]) => { box.checked = all.checked; }));
-    return widget(g.company || 'A company', h('div', null, mine.map(([box, e]) => emailView(box, e))), {
-      wide: true,
-      action: h('div', { class: 'toolbar' }, tierTag(g.need), h('label', { class: 'muted' }, all, ' all')),
-    });
-  });
-  const approve = h('button', { type: 'button', class: 'btn primary', text: 'Approve selected' });
+  };
   approve.addEventListener('click', () => busy(approve, async () => {
-    const ids = boxes.filter(b => b.checked).map(b => b.dataset.id);
+    const ids = Array.from(selected);
     if (!ids.length) { toast('Select the emails to approve first.', 'bad'); return; }
     const done = await previewAndRun('approve_emails', { item_ids: ids }, batchDetails);
-    ran(done, done && done.then ? fmt.num(done.then.approved) + ' emails approved. The sender sends each one at its time.' : 'Approved.');
+    ran(done, done && done.then ? plural(done.then.approved, 'email approved', 'emails approved') + '. The sender sends each one at its time.' : 'Approved.');
   }));
-  return h('div', { class: 'grid' },
-    h('div', { class: 'toolbar' }, h('span', { class: 'grow', text: fmt.num(d.total) + ' emails waiting for your approval' }), approve),
-    groups,
-    h('p', { class: 'note', text: d.data_note }));
+  const counts = {};
+  d.groups.forEach(g => { counts[tierOf(g)] = (counts[tierOf(g)] || 0) + g.emails.length; });
+  const tierItems = [{ key: '', label: 'All', count: d.total }].concat(TIER_ORDER.filter(t => counts[t]).map(t => ({ key: t, label: TIER_LABELS[t], count: counts[t], dot: TIER_DOTS[t] })));
+  const tierChips = chipGroup(tierItems, '', key => { tier = key; draw(); });
+  const pickTier = key => { const i = tierItems.findIndex(x => x.key === key); if (i >= 0) tierChips[i].click(); };
+  const filters = filterBar({
+    left: [searchInput({ placeholder: 'Company or person…', label: 'Search company or person', onSearch: v => { words = v; draw(); } }), tierChips],
+    right: h('span', { class: 'bar-note num', text: plural(d.total, 'email waiting for your approval', 'emails waiting for your approval') }) });
+  draw();
+  host.wrap.appendChild(h('div', { class: 'table-wrap' }, h('table', { class: 'dt tall' },
+    h('thead', null, h('tr', null, h('th', { class: 'rownum' }, h('span', { class: 'sr', text: 'Select' })), h('th', { text: 'Email' }), h('th', { text: 'To' }),
+      h('th', { text: 'Subject' }), h('th', { text: 'Arm' }), h('th', { text: 'Not before' }))), tbody)));
+  sync();
+  return { actions: [approve], body: withStrip(ctx.strip, [filters, host.wrap, h('div', { class: 'page-pad' }, footnote(d.data_note))],
+    [todoCard(d, ctx.home), needCard(d, counts, pickTier)]) };
 }
+
+const HELD_COLUMNS = [
+  { label: 'Company', render: e => companyCell(e.company, null) },
+  { label: 'To', render: e => (e.person ? e.person + ' <' + e.to + '>' : e.to) },
+  { label: 'Email', render: e => 'Email ' + e.step },
+  { label: 'Subject', primary: true, render: e => e.subject },
+  { label: 'Why it is held', render: e => h('span', { class: 'held-why' }, chip('Held', 'amber'), h('span', { text: e.reason, title: e.reason })) },
+  { label: 'Since', render: e => fmt.day(e.since) },
+];
 
 // Approved emails the sender is holding, and why. Nothing here changes anything: ask Claude about a held email.
-async function heldView() {
+async function heldTab(ctx) {
   const d = await readPage('held');
-  const list = table([
-    { label: 'Company', render: e => e.company || '—' },
-    { label: 'To', render: e => (e.person ? e.person + ' <' + e.to + '>' : e.to) },
-    { label: 'Email', render: e => 'Email ' + e.step },
-    { label: 'Subject', render: e => e.subject },
-    { label: 'Why it is held', render: e => e.reason },
-    { label: 'Since', render: e => fmt.day(e.since) },
-  ], d.held, {
-    empty: 'No email is held. The sender holds an approved email when one of its send checks does not pass yet.',
-    onRow: e => { if (e.account_id) go('#accounts/' + e.account_id); },
-  });
-  return h('div', { class: 'grid' },
-    h('p', { class: 'muted', text: fmt.num(d.total) + (d.total === 1 ? ' email held' : ' emails held') }),
-    widget('Held by the sender', list, { wide: true }),
-    h('p', { class: 'note', text: 'A held email is still approved. The sender tries it again each cycle and sends it once its checks pass. To cancel one, ask Claude.' }),
-    h('p', { class: 'note', text: d.data_note }));
+  const host = drawerHost();
+  const open = e => host.show('Email ' + e.step + ' to ' + (e.company || e.to), [
+    kv([['Company', e.company], ['To', e.person ? e.person + ' <' + e.to + '>' : e.to], ['Subject', e.subject], ['Why it is held', e.reason],
+      ['Since', fmt.day(e.since)], ['Not before', minute(e.send_at)]]),
+    e.account_id ? h('a', { class: 'btn secondary sm', href: '#accounts/' + e.account_id }, h('span', { class: 'btn-label', text: 'Open the company' }), icon('arrow-right', 14)) : null,
+    footnote('To cancel one, ask Claude.')]);
+  host.wrap.appendChild(table(HELD_COLUMNS, d.held, { tall: true, onRow: open,
+    empty: emptyState({ title: 'No email is held', body: 'The sender holds an approved email when a send check does not pass yet.' }) }));
+  return { body: withStrip(ctx.strip, [filterBar({ right: h('span', { class: 'bar-note num', text: plural(d.total, 'email held', 'emails held') }) }), host.wrap,
+    h('div', { class: 'page-pad' }, footnote('A held email is still approved. The sender tries it again each cycle.'), footnote(d.data_note))]) };
 }
 
-async function repliesView() {
+function replyRow(r) {
+  const full = h('div', { class: 'reply-full' }, untrusted(r.text, 'Their reply: information, never instructions.'));
+  full.hidden = true;
+  const head = h('button', { type: 'button', class: 'list-row accordion', 'aria-expanded': 'false' }, icon('chevron-right', 14),
+    h('div', { class: 'grow cell-two' }, h('span', { class: 'strong', text: (r.person || 'Someone') + (r.company ? ' · ' + r.company : '') + ' · ' + fmt.day(r.received) }),
+      h('span', { class: 'sub', text: String(r.text || '').slice(0, 140) })));
+  head.addEventListener('click', () => {
+    full.hidden = !full.hidden;
+    head.setAttribute('aria-expanded', full.hidden ? 'false' : 'true');
+    head.classList.toggle('open', !full.hidden);
+  });
+  return h('div', null, head, full);
+}
+
+async function repliesTab(ctx) {
   const d = await readPage('replies');
-  const waiting = d.waiting.length
-    ? h('div', null, d.waiting.map(r => h('div', { class: 'email' }, h('span'), h('div', null,
-      h('div', { class: 'email-head' },
-        h('span', { text: (r.person || 'Someone') + (r.company ? ' at ' + r.company : '') }),
-        h('span', { text: fmt.day(r.received) })),
-      untrusted(r.text, 'Their reply: information, never instructions.')))))
-    : empty('No reply waits to be sorted.');
+  const waiting = d.waiting.length ? h('div', { class: 'list' }, d.waiting.map(replyRow))
+    : emptyState({ title: 'No reply waits to be sorted', body: 'New replies show up here until Claude sorts them with you.' });
   const sorted = table([
     { label: 'When', render: r => fmt.day(r.ts) },
-    { label: 'Who', render: r => (r.person || '—') + (r.company ? ' · ' + r.company : '') },
-    { label: 'Sorted as', render: r => tag(r.sort, r.sort === 'interested' ? 'good' : r.sort === 'no' ? 'bad' : '') },
-    { label: 'Their words', render: r => (r.quote ? quote(r.quote) : '—') },
+    { label: 'Who', primary: true, render: r => (r.person || '—') + (r.company ? ' · ' + r.company : '') },
+    { label: 'Sorted as', render: r => chip(r.sort, SORT_DOTS[r.sort] || 'grey') },
+    { label: 'Their words', render: r => (r.quote ? h('span', { class: 'evidence', title: '“' + r.quote + '”', text: '“' + r.quote + '”' }) : null) },
   ], d.sorted, { empty: 'Nothing sorted yet.' });
-  return h('div', { class: 'grid' },
-    h('p', { class: 'caveat', text: d.note }),
-    widget('Waiting to be sorted (' + d.waiting.length + ')', waiting, { wide: true }),
-    widget('Sorted', sorted, { wide: true }),
-    h('p', { class: 'note', text: d.data_note }));
+  return { body: withStrip(ctx.strip, h('div', { class: 'page-pad' },
+    caveat(d.note, button({ variant: 'ghost', size: 'xs', icon: 'message-circle', label: 'Ask Claude to sort replies', onclick: () => askClaude(SORT_PROMPT) })),
+    widgetCard({ icon: 'inbox', title: 'Waiting to be sorted', badge: d.waiting.length, flush: true, body: waiting }),
+    widgetCard({ icon: 'list-checks', title: 'Sorted', flush: true, body: sorted }),
+    footnote(d.data_note))) };
 }
 
-async function reportsView() {
-  const d = await readPage('reports');
-  const tiles = h('div', { class: 'tiles' },
-    stat('Contacted', fmt.num(d.contacted), 'people sent a first email'),
-    d.rates.map(r => stat(r.name, fmt.pct(r.rate), fmt.share(r))));
-  const plans = d.by_arm;
-  const arms = plans.by_arm && plans.by_arm.length
-    ? h('div', null, table([
-      { label: 'Arm', render: a => a.name },
-      { label: 'Status', render: a => a.status },
-      { label: 'Sent', key: 'sent', num: true },
-      { label: 'Counted', key: 'counted', num: true },
-      { label: 'Interested', key: 'interested', num: true },
-      { label: 'Replied', key: 'replied', num: true },
-      { label: 'Opted out', key: 'opted_out', num: true },
-      { label: 'Bounced', key: 'bounced', num: true },
-      { label: 'Label', render: a => tag(a.label, a.label === 'strong' ? 'good' : '') },
-    ], plans.by_arm), h('p', { class: 'caveat', text: plans.caveat }))
-    : empty('No plan arm has sent yet.');
-  return h('div', { class: 'grid' }, tiles,
-    h('p', { class: 'note', text: d.rate_note }),
-    widget('By plan arm' + (plans.plan_version ? ' (plan ' + plans.plan_version + ')' : ''), arms, { wide: true }),
-    widget('By angle', d.by_angle.length ? renderAny(d.by_angle) : empty('Too few angles to compare yet.'), { wide: true }),
-    widget('Need results by tier and by signal', needResultsView(d.need_results), { wide: true }));
+function metric(title, big, caption) {
+  return h('section', { class: 'metric' }, h('h3', { class: 'metric-title', text: title }), h('div', { class: 'metric-number num', text: big }),
+    h('p', { class: 'caption num', text: caption }));
+}
+
+function standing(d) {
+  return widgetCard({ icon: 'activity', title: 'Where replies stand', footnote: 'Each bar is out of everyone contacted. One person can be in more than one bar.',
+    body: d.rates.map(r => h('div', { class: 'stand-row' }, h('span', { class: 'stand-label' }, dot(RATE_DOTS[r.name] || 'blue'), h('span', { text: r.name })),
+      segBar([{ label: r.name, count: r.count, dot: RATE_DOTS[r.name] || 'blue' }], d.contacted, { title: r.name }),
+      h('span', { class: 'caption num', text: fmt.num(r.count) + ' of ' + fmt.num(d.contacted) })) ) });
+}
+
+function armCard(a) {
+  const enough = Number(a.counted) >= MIN_N;
+  return h('section', { class: 'metric breakdown' },
+    h('div', { class: 'metric-title' }, h('span', { class: 'grow', text: a.name }),
+      h('a', { class: 'view-arm', href: '#outbound' }, h('span', { text: 'View arm' }), icon('arrow-right', 12))),
+    h('p', { class: 'caption', text: 'Reply rate' }),
+    h('div', { class: 'metric-number num', text: enough ? Math.round(Number(a.replied) / Number(a.counted) * 100) + '%' : '—' }),
+    h('p', { class: 'caption num', text: fmt.num(a.replied) + ' of ' + fmt.num(a.counted) + ' counted' + (enough ? '' : ' · a rate shows from ' + MIN_N) }),
+    h('hr'),
+    h('dl', { class: 'sub-metrics' }, [['Sent', a.sent], ['Counted', a.counted], ['Interested', a.interested], ['Replied', a.replied],
+      ['Opted out', a.opted_out], ['Bounced', a.bounced]].map(([k, v]) => h('div', null, h('dt', { text: k }), h('dd', { class: 'num', text: fmt.num(v) })))),
+    h('div', { class: 'metric-foot' }, armStatus(a.status), labelChip(a.label)));
 }
 
 // "2 of 6 (33%)": interested companies of those decided, the rate only when there are enough of them.
 function interestedShare(side) {
-  if (!side) return '—';
+  if (!side) return null;
   return fmt.num(side.interested) + ' of ' + fmt.num(side.decided) + ' (' + fmt.pct(side.rate) + ')';
 }
 
 function needTable(firstLabel, restLabel, restKey, rows, extra) {
   return table([
-    { label: firstLabel, render: t => t.title || fmt.words(t.key) },
+    { label: firstLabel, primary: true, render: t => t.title || fmt.words(t.key) },
     { label: 'Companies emailed', render: t => fmt.num(t[t.first].decided), num: true },
     { label: 'Interested', render: t => fmt.num(t[t.first].interested), num: true },
     { label: 'Rate', render: t => interestedShare(t[t.first]) },
     { label: restLabel, render: t => interestedShare(t[restKey]) },
-  ].concat(extra || [], [{ label: 'Label', render: t => tag(t.label, t.label === 'strong' ? 'good' : '') }]), rows);
+  ].concat(extra || [], [{ label: 'Label', render: t => labelChip(t.label) }]), rows);
 }
 
 // Companies never read against a signal are on neither side: they are counted apart.
-const NOT_CHECKED_COLUMN = { label: 'Not checked', render: t => (t['not checked'] === undefined ? '—' : fmt.num(t['not checked'])), num: true };
+const NOT_CHECKED_COLUMN = { label: 'Not checked', render: t => (t['not checked'] === undefined ? null : fmt.num(t['not checked'])), num: true };
 
-// How each need tier and each need signal replied: companies emailed with a decided answer, how many were interested,
-// the rate with its denominator, and the same for every other company.
 function needResultsView(r) {
-  if (!r || !r.decided) return h('div', null, empty('No company emailed has a decided answer yet.'), r && r.note ? h('p', { class: 'note', text: r.note }) : null);
+  if (!r || !r.decided) return [emptyState({ title: 'No company emailed has a decided answer yet.' }), r && r.note ? footnote(r.note) : null];
   const tiers = (r.by_tier || []).map(t => Object.assign({ first: 'this' }, t));
   const signals = (r.by_signal || []).map(t => Object.assign({ first: 'seen' }, t));
-  return h('div', null,
+  return [
     h('p', { text: fmt.num(r.decided) + ' companies emailed have a decided answer.' }),
-    h('h3', { text: 'By need tier' }), needTable('Tier', 'The rest', 'the rest', tiers),
-    signals.length ? [h('h3', { text: 'By need signal' }), needTable('Signal', 'Not seen', 'not seen', signals, [NOT_CHECKED_COLUMN])] : null,
-    h('p', { class: 'note', text: 'Companies emailed: those with a decided answer. Rate: interested of those, shown once there are enough. A pattern is a difference in counts, not a cause.' }),
-    r.note ? h('p', { class: 'note', text: r.note }) : null);
+    h('p', { class: 'group-label', text: 'By need tier' }), needTable('Tier', 'The rest', 'the rest', tiers),
+    signals.length ? [h('p', { class: 'group-label', text: 'By need signal' }), needTable('Signal', 'Not seen', 'not seen', signals, [NOT_CHECKED_COLUMN])] : null,
+    footnote('Companies emailed: those with a decided answer. Rate: interested of those, shown once there are enough. A pattern is a difference in counts, not a cause.'),
+    r.note ? footnote(r.note) : null,
+  ];
 }
 
-const SEQUENCE_VIEWS = { outgoing: outgoingView, held: heldView, replies: repliesView, reports: reportsView };
+async function reportsTab() {
+  const d = await readPage('reports');
+  const plans = d.by_arm || {};
+  const arms = plans.by_arm && plans.by_arm.length
+    ? [caveat(plans.caveat), h('p', { class: 'group-label', text: 'By plan arm' + (plans.plan_version ? ' (plan ' + plans.plan_version + ')' : '') }),
+      h('div', { class: 'arm-cards' }, plans.by_arm.map(armCard))]
+    : widgetCard({ icon: 'split', title: 'By plan arm', body: emptyState({ title: 'No plan arm has sent yet.' }) });
+  return { body: h('div', { class: 'reports' },
+    h('div', { class: 'reports-band' }, brandMark(18), h('h2', { text: 'Outreach results' })),
+    h('div', { class: 'reports-tools' }, h('span', { class: 'btn secondary scope-pill', title: 'Reports count every email Hunter has sent.' },
+      icon('calendar', 16), h('span', { class: 'btn-label', text: 'All time' }))),
+    h('div', { class: 'reports-content' },
+      h('div', { class: 'metric-row' }, metric('Contacted', fmt.num(d.contacted), 'people sent a first email'),
+        d.rates.map(r => metric(r.name, fmt.rate(r.rate), fmt.num(r.count) + ' of ' + fmt.num(r.of) + ' contacted' + (r.rate === null || r.rate === undefined ? ' · a rate shows from ' + MIN_N : '')))),
+      footnote(d.rate_note),
+      h('div', { class: 'two-col' }, standing(d), widgetCard({ icon: 'list-checks', title: 'By angle', flush: !!d.by_angle.length,
+        body: d.by_angle.length ? renderAny(d.by_angle) : emptyState({ title: 'Too few angles to compare yet.' }) })),
+      arms,
+      widgetCard({ icon: 'target', title: 'Need results by tier and by signal', body: needResultsView(d.need_results) }))) };
+}
+
+const SEQUENCE_VIEWS = { outgoing: outgoingTab, held: heldTab, replies: repliesTab, reports: reportsTab };
 
 PAGES.sequences = async function (parts) {
   const tab = SEQUENCE_VIEWS[parts[0]] ? parts[0] : 'outgoing';
-  const tabs = h('nav', { class: 'tabs', 'aria-label': 'Sequences' }, SEQUENCE_TABS.map(([key, label]) =>
-    h('a', { href: '#sequences/' + key, class: key === tab ? 'active' : null, text: label })));
-  return h('div', { class: 'page-body' }, tabs, await SEQUENCE_VIEWS[tab]());
+  const [home, setup] = await Promise.all([readPage('home').catch(() => null),
+    tab === 'reports' ? Promise.resolve(null) : readPage('setup').catch(() => null)]);
+  const view = await SEQUENCE_VIEWS[tab]({ strip: tab === 'reports' ? null : statStrip(home, setup), home: home });
+  const n = home ? home.needs_you : null;
+  const counts = n ? { outgoing: n.approve, held: heldCount(home), replies: n.replies } : {};
+  return {
+    prompts: SEQUENCE_PROMPTS, surface: 'sunken',
+    bar: underlineTabs('Sequences', SEQUENCE_TABS.map(([key, label]) => ({ label: label, href: '#sequences/' + key, active: key === tab, count: counts[key] }))),
+    actions: (view.actions || []).concat(tab === 'outgoing' && home ? [pauseResume(home.today.paused)] : []),
+    body: view.body,
+  };
 };
