@@ -13,12 +13,13 @@ each company's own site, and ranks by fit, nice-to-have checks met and matched w
 (`checks.rank`, sort key at `checks.py:473`). Nothing asks whether the company shows signs of
 *needing* what the owner sells.
 
-Public docs of Clay, Apollo, Common Room, Unify, Warmly and Rox all describe the same method: keep
-fit separate from need, define a few need signals, collect evidence per account (cheapest source
-first), score with transparent points, put accounts into tiers that map to an action, and show
-what drove each score with its source. No independent study shows need signals beat fit; every
-number is a vendor claim. So Hunter ships need ranking as a ranking with visible evidence and
-measures it on the owner's own replies. It never claims that ranking raises replies.
+Public docs of Clay, Apollo, Common Room, Unify, Warmly and one more revenue platform (named in the
+research note) all describe the same method: keep fit separate from need, define a few need
+signals, collect evidence per account (cheapest source first), score with transparent points, put
+accounts into tiers that map to an action, and show what drove each score with its source. No
+independent study shows need signals beat fit; every number is a vendor claim. So Hunter ships need
+ranking as a ranking with visible evidence and measures it on the owner's own replies. It never
+claims that ranking raises replies.
 
 ## 2. What the owner sees
 

@@ -24,8 +24,9 @@ check that the problem still happens there.
 
 ## Trust model
 
-Hunter is a local tool. It runs on your computer as your own user, started by Claude. It has
-no server of its own and no accounts. It has two packages. The brain, `hunter-ai`, has no
+Hunter is a local tool. It runs on your computer as your own user, started by Claude. It has no
+accounts, and its only server is the local dashboard described below, on `127.0.0.1`. It has two
+packages. The brain, `hunter-ai`, has no
 network code and holds no keys. The outreach package, `hunter-outreach`, reaches company
 websites, the search providers the owner approves and Gmail, and sends email the owner approved.
 The model below says what Hunter may read and write, and what it must never do. A way to make Hunter break one of these is a
@@ -94,6 +95,34 @@ reply, a CRM field, a transcript. Three places matter.
   checks pass; no tool writes outside Hunter's folder except the brief and the approved emails;
   and the brief needs a preview id. Hunter cannot stop an agent from misreporting a number in chat.
 
+### The local dashboard
+
+`hunter-outreach` can start a small web server, the dashboard, so the owner can browse and approve
+beside the chat ([Dashboard](docs/dashboard.md)). Its trust model:
+
+- **Loopback only.** It listens on `127.0.0.1`, one dashboard per workspace (an exclusive lock on
+  `<workspace>/outreach/dashboard.lock`). It answers only to a `localhost` or loopback `Host`, so a
+  DNS name pointed at `127.0.0.1` is refused. A browser request must come from the dashboard's own
+  origin (`Origin`, `Sec-Fetch-Site`); no CORS header is ever sent; framing is refused; a change
+  must carry a JSON body.
+- **The owner token.** A random token in `<workspace>/outreach/dashboard-token` (mode 0600, owned by
+  you; refused when it is shared, linked or a symbolic link). Only Hunter's own outreach process reads it, and uses it only to make sign-in
+  codes: it cannot preview or confirm a change. Before Hunter sends it anywhere, the dashboard must
+  prove it holds it (an HMAC over a fresh nonce, the dashboard's port and its id). Removing the file
+  signs every tab out: the running dashboard stops.
+- **One-use links.** `outreach_dashboard` returns a link whose code, after `#`, works once within
+  two minutes and becomes a 12-hour session for the pane that opens it. Cookies and query strings
+  are never read; the session is sent as a bearer header.
+- **Pane sessions, and who can approve.** A signed-in pane can do what the dashboard offers:
+  approve emails, save sending settings and need signals, resume sending (each a preview, then
+  Confirm), and pause. The link goes to Claude, so whoever drives the pane can approve: Claude is
+  told never to, and that instruction is the only control on that path. `outreach_dashboard` is
+  therefore marked consequential like `outreach_run`, and a pane's runs are recorded as
+  `dashboard (pane)`, never as the owner's own (`you`).
+
+A way past any of these, for a web page in your browser or another account on your computer, is in
+scope. Something that needs code already running as you is not: it can read the token file.
+
 ## What is in scope
 
 - Any way to make Hunter write outside its own folder, other than the approved section.
@@ -108,6 +137,9 @@ reply, a CRM field, a transcript. Three places matter.
 - Script or markup from imported data running in the report.
 - Imported text breaking out of the marked section in Sellbird's knowledge file.
 - Real data and the demo's invented data ending up in one workspace.
+- Any way for a web page or another local user to use the dashboard: read through it, get a
+  session or the owner token, or preview, confirm or pause anything.
+- Any way to approve from the dashboard that is not recorded as `dashboard (pane)`.
 
 ## What is out of scope
 

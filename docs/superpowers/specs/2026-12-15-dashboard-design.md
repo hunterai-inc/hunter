@@ -10,11 +10,11 @@ in §10, each with what it costs if wrong.
 Setting Hunter up in chat, the owner said "its making it so difficult". Every setting, check and
 approval is a question and an answer in chat. Sellbird, which outreach is built on, shows the same
 work in a dashboard that opens beside the chat, and as small cards inside it. The owner wants
-that for Hunter, and wants it to look like Rox's app: a dark sidebar, a Home page of widgets, and
-pages for outbound, sequences, accounts, people and opportunities.
+that for Hunter, and wants it to look like the CRM screenshots the owner shared: a dark sidebar, a
+Home page of widgets, and pages for outbound, sequences, accounts, people and opportunities.
 
-Hunter copies Rox's layout and feel, never its name, logo or wording. The site and docs never
-name Rox.
+Hunter takes the layout and feel from those screenshots, never another product's name, logo or
+wording.
 
 ## 2. How it works
 
@@ -30,8 +30,8 @@ name Rox.
   leads. Its one button asks the host to open the dashboard.
 - Every change the dashboard makes goes through `actions.preview` → `actions.run`, the same
   single-use, 30-minute previews the chat uses. The dashboard shows the preview's `will_happen`
-  sentence in a confirm dialog, and the owner's click on **Confirm** runs it with actor
-  `owner-dashboard`. **Pause sending** acts at once, as `outreach_pause` does.
+  sentence in a confirm dialog, and **Confirm** in the pane runs it with actor `dashboard (pane)`
+  (see ruling 4). **Pause sending** acts at once, as `outreach_pause` does.
 
 ## 3. The server
 
@@ -59,7 +59,7 @@ Package `outreach/hunter_outreach/dashboard/` (AGPL, like the rest of outreach):
   workspace rule applies). Its header names the workspace; the demo workspace is labelled
   "Demo — invented data".
 
-## 4. Pages (Rox-style)
+## 4. Pages
 
 Left sidebar, top to bottom: workspace name; **Search** (filters Accounts by name or domain);
 **Home**, **Outbound**, **Sequences**; a divider; **Accounts**, **People**, **Opportunities**;
@@ -114,7 +114,7 @@ and the history.
 
 ## 5. Look
 
-Rox-like dark theme: page `#0e0e10`, panels `#151518`, raised `#1c1c20`, borders `#26262b`, text
+Dark theme, as in the owner's screenshots: page `#0e0e10`, panels `#151518`, raised `#1c1c20`, borders `#26262b`, text
 `#ececef`, muted `#8b8b93`, accent `#4f7cff`, good `#3fb68b`, warn `#d9a441`, bad `#e5484d`. Geist
 for text, Geist Mono for numbers (the Geist fonts Sellbird ships, OFL). Base size 13 px, tight
 spacing, 8 px radius, 1 px borders, no shadows. Widgets have a small title row and a clear empty
@@ -136,7 +136,7 @@ All under `/api`, bearer-signed, JSON:
 | `GET /api/people`, `/api/opportunities` | lists |
 | `GET /api/setup` | checklist, settings, Gmail, domain, need set, check set |
 | `POST /api/preview` | `{action, inputs}` for the allow-listed actions `approve_emails`, `save_outreach_settings`, `save_needs`, `resume_outreach` → `{preview_id, will_happen, …}` |
-| `POST /api/run` | `{preview_id}` → runs it with actor `owner-dashboard`, then the outreach hook, as `outreach_run` does |
+| `POST /api/run` | `{preview_id}` → runs it with actor `dashboard (pane)` (pane sessions only), then the outreach hook, as `outreach_run` does |
 | `POST /api/pause` | pauses sending at once |
 | `POST /api/pane/code` | owner token only: mints a one-use code (used by `outreach_dashboard`) |
 
@@ -172,7 +172,7 @@ sends or resumes.
   mutations; security headers present.
 - API: each page route returns the shape above on the demo workspace and on an empty one; the
   outbound route writes nothing (no `gtm_arm_paused` events); preview/run refuses a non-listed
-  action and a preview made for another action; run records actor `owner-dashboard`; pause sets
+  action and a preview made for another action; run records actor `dashboard (pane)`; pause sets
   the paused flag.
 - Untrusted text: a page quote containing `<script>` comes back as plain data; `app.js` contains no
   `innerHTML`, `outerHTML`, `insertAdjacentHTML` or `document.write`.
@@ -188,15 +188,19 @@ sends or resumes.
 1. **Starlette, not FastAPI.** Both are already installed through Sellbird; Starlette alone is
    enough for about 15 routes. Cost if wrong: none worth noting.
 2. **No Chat, Automations, Meetings or Apps pages.** Hunter has no meeting booking or automation
-   builder; empty pages would pretend it does. Cost if wrong: the sidebar is shorter than Rox's.
+   builder; empty pages would pretend it does. Cost if wrong: the sidebar is shorter than the screenshots'.
 3. **Gmail connection and reply sorting stay in chat in v1.** Connecting needs the downloaded
    client file and a browser sign-in; sorting replies needs Claude to read them. Cost if wrong:
    two trips back to chat.
-4. **An agent-opened pane may confirm.** The pane is the owner's session; Claude could technically
-   click Confirm in it, as it could call `outreach_run` after an unclear yes. Hunter's
-   instructions forbid it. Cost if wrong: an approval the owner did not make; the same exposure as
-   chat today.
-5. **Dark only.** Rox's look is dark. Cost if wrong: owners who want light mode wait.
+4. **Whoever drives the pane can approve.** The sign-in link Claude receives is approval-grade:
+   the pane it signs in can confirm approvals, settings, need signals and resuming, with three HTTP
+   requests and no click. Claude is told never to; that instruction is the only control on this
+   path. So `outreach_dashboard` carries the same consequential annotation as `outreach_run` (a host
+   that asks before consequential tools asks before opening it), the owner token cannot preview or
+   run, and a pane's runs are recorded honestly: actor `dashboard (pane)`, and approved emails
+   marked `dashboard (pane)`, never `you`. Cost if wrong: an approval the owner did not make, wider
+   than chat's (no per-run prompt), visible afterwards in the log and the outreach records.
+5. **Dark only.** The screenshots' look is dark. Cost if wrong: owners who want light mode wait.
 6. **One workspace at a time.** The dashboard serves outreach's workspace. Cost if wrong: switching
    workspaces needs a restart.
 7. **Copying Sellbird code** (auth, card bridge, fonts) changes the statement in

@@ -257,8 +257,10 @@ Every parameter and return value: [Tools](docs/tools.md).
 Say "open the Hunter dashboard" and Claude opens it in its browser pane: a dark sidebar with Home, Outbound,
 Sequences, Accounts, People, Opportunities and Setup. Home shows the pipeline, the win rate with its denominator,
 what waits for you, today's sends and the top leads by need. Approving a batch, saving settings or need signals and
-resuming sending each show Hunter's sentence of what will happen, and run only when you press Confirm. It runs on
-this computer only, at 127.0.0.1, behind a one-use sign-in link. See [Dashboard](docs/dashboard.md).
+resuming sending each show Hunter's sentence of what will happen, and run only when Confirm is pressed. It runs on
+this computer only, at 127.0.0.1, behind a one-use sign-in link. Whoever drives the signed-in pane can approve, so
+Claude is told never to, and a pane's approvals are recorded as the pane's, not as yours. See
+[Dashboard](docs/dashboard.md).
 
 ## Outreach
 
