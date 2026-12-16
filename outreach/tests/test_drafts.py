@@ -231,3 +231,17 @@ async def test_the_context_carries_need_evidence_and_cautions_but_never_a_sign_n
     shown = json.dumps(out)
     assert "not_found" not in shown and "pages_read" not in shown and NEEDS[1]["question"] not in shown
     assert drafts.NEED_RULE in out["rules"] and "Never mention a sign that was not seen" in drafts.NEED_RULE
+
+
+async def test_a_person_sellbird_keeps_at_another_company_never_reaches_this_company_s_draft(con):
+    save_settings(con)
+    first, first_account = await add_company(con)
+    fit_company(con, first_account)
+    await add_person(con, first, first_account, email="frontdesk@shared.example")
+    second, second_account = await add_company(con, name="Harbor Dental", domain="harbor.example")
+    fit_company(con, second_account, domain="harbor.example")
+    pid = await add_person(con, second, second_account, email="frontdesk@shared.example")  # Sellbird keeps one row
+    assert sb.rows("SELECT company_id FROM prospects WHERE id=?", (pid,))[0]["company_id"] == first
+    assert drafts.context(con, first_account)["person"]["email"] == "frontdesk@shared.example"
+    with pytest.raises(ValueError, match="has no person with an address that can be emailed.*another company"):
+        drafts.context(con, second_account)

@@ -65,14 +65,27 @@ def buyer_quotes(con) -> list[dict]:
 IMPORTED = analyze.IMPORTED_ORIGINS
 
 
-def _person(con, account_id: int) -> dict | None:
+OTHER_COMPANY = "the address Hunter found belongs to a person Sellbird keeps at another company"
+
+
+def _found(con, account_id: int) -> tuple[dict | None, dict | None]:
+    """Hunter's latest find for this company, and the person it names when that person is Sellbird's person at this
+    company. Sellbird keeps one person per address, so an address shared by two companies is the other company's
+    person: then there is no person here (fail closed)."""
     row = con.execute("SELECT payload FROM event WHERE type='person_found' AND json_extract(payload, '$.target')=?"
                       " ORDER BY id DESC LIMIT 1", (f"account:{account_id}",)).fetchone()
     found = json.loads(row["payload"]) if row else None
     if not found or not found["sendable"] or not found["prospect"]:
-        return None
-    people = sb.rows("SELECT id, first_name, last_name, email, title FROM prospects WHERE id=?", (found["prospect"],))
-    return people[0] if people else None
+        return found, None
+    people = sb.rows("SELECT id, first_name, last_name, email, title, company_id FROM prospects WHERE id=?",
+                     (found["prospect"],))
+    if not people or checks.account_for_company(con, people[0]["company_id"]) != account_id:
+        return found, None
+    return found, {k: v for k, v in people[0].items() if k != "company_id"}
+
+
+def _person(con, account_id: int) -> dict | None:
+    return _found(con, account_id)[1]
 
 
 def footer(s: dict) -> str:
@@ -100,11 +113,11 @@ def _why_no_person(con, account_id: int) -> str:
     """The reason from Hunter's latest find, and what would unblock it; or, when nobody was looked for, the step."""
     from . import people
 
-    row = con.execute("SELECT payload FROM event WHERE type='person_found' AND json_extract(payload, '$.target')=?"
-                      " ORDER BY id DESC LIMIT 1", (f"account:{account_id}",)).fetchone()
-    if not row:
+    found, _ = _found(con, account_id)
+    if not found:
         return "Use outreach_find_person first."
-    found = json.loads(row["payload"])
+    if found["sendable"] and found["prospect"]:
+        return f"{OTHER_COMPANY[0].upper()}{OTHER_COMPANY[1:]}. {people.unblock(con)}"
     reason = (found.get("reason") or "Hunter's last search found no address it may email").rstrip(".")
     return f"{reason}. {people.unblock(con)}"
 
