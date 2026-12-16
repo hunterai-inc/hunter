@@ -9,6 +9,21 @@ still change behaviour.
 
 ### Added
 
+- The dashboard inside Claude. Where the Claude app shows MCP Apps, "open the Hunter dashboard" shows it in the
+  chat (`ui://hunter/dashboard`, one self-contained page with its styles, scripts, icons and fonts inlined; it makes no
+  request), with nothing to start and no sign-in link. Its clicks reach Hunter through four app-only tools
+  (`hunter_app_page`, `hunter_app_preview`, `hunter_app_run`, `hunter_app_pause`), which Hunter lists and accepts only
+  for a client that declared MCP Apps support; runs are recorded as `dashboard (in Claude)` and the sender accepts
+  that mark. `outreach_dashboard` gains `in_browser`. Elsewhere the browser-pane dashboard is unchanged, and a view
+  whose clicks do not reach Hunter offers it. The today card's button asks Claude to open the view where there is no
+  link. Checked end to end in a stand-in host with Hunter's real outreach server; in Claude's apps it is not yet
+  confirmed that the view's clicks reach Hunter, and the chat in Claude Desktop does not load the outreach server
+  (see [Dashboard](docs/dashboard.md#where-it-has-been-checked)).
+- A new look for the dashboard: warm charcoal layers, a sidebar with Lucide icons (ISC, bundled with their licence),
+  page headers with a coloured icon tile, stat and widget cards, dotted empty states with a next step, dense tables,
+  underline and pill tabs, a ⌘K palette for pages and companies, a light theme from the same scale, and every page
+  rebuilt on it. Every share still shows its denominator, rates show "—" below five, and estimates keep their
+  interval, tier and label.
 - Need ranking. After the fit checks, Claude drafts 3 to 8 need signals from your own site: signs
   on a company's website that it has the problem you solve, or that the need may already be met.
   They are saved through a previewed `save_needs` action. Claude answers them in the same step as

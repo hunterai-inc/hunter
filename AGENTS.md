@@ -116,9 +116,12 @@ Python 3.11 and 3.12. The suite has never been run on Windows.
   `.claude-plugin/plugin.json` carry the same version. `scripts/build_bundle.py` stops if
   the first two differ.
 - **The tool list is a contract.** `tests/test_mcp.py` holds the twenty-three tool names, and
-  `outreach/tests/test_mcp.py` holds the twenty-one outreach tool names, under the same rule. Adding,
-  renaming or removing a tool means updating that test, [docs/tools.md](docs/tools.md), the
-  README's tools tables and the skills that name the tool.
+  `outreach/tests/test_mcp.py` holds the twenty-one outreach tool names, under the same rule.
+  The outreach server also has four app-only tools for the dashboard view
+  (`mcp_server.APP_TOOLS`), listed apart in the same test, in [docs/tools.md](docs/tools.md) and
+  nowhere in the model's tool tables. Adding, renaming or removing a tool means updating that
+  test, [docs/tools.md](docs/tools.md), the README's tools tables and the skills that name the
+  tool.
 - **Docs follow the code.** A behaviour change updates the matching guide in `docs/` and
   [CHANGELOG.md](CHANGELOG.md) in the same change. Numbers in the README's benchmark section
   are copied from [bench/RESULTS.md](bench/RESULTS.md) as printed, never rounded again.

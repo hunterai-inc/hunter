@@ -224,7 +224,7 @@ Claude talks to the brain through twenty-three tools.
 
 ### Outreach tools
 
-The outreach server has twenty-one more.
+The outreach server has twenty-one more. Four more tools belong to the dashboard view inside Claude and are never shown to Claude's model ([Tools](docs/tools.md#dashboard-view-app-only-tools)).
 
 | Tool | What it does |
 |---|---|
@@ -247,27 +247,31 @@ The outreach server has twenty-one more.
 | `outreach_report` | Replied (opt-outs left out), opted out and interested, by angle, source, fit check and plan arm, with Hunter's labels, other tools' sends on their own line, and the trial's counts. |
 | `outreach_plan` | The approved plan and each arm's counts, chance of being best from these counts, label and guardrail state, the next split, and the caveat. |
 | `outreach_read_own_site` | Reads your own website and saves it, with your description of who you sell to, for the plan to quote. |
-| `outreach_dashboard` | Opens Hunter's dashboard in Claude's browser pane, signed in through a one-use link. |
+| `outreach_dashboard` | Opens Hunter's dashboard: inside the chat where your Claude app shows interactive views, else in Claude's browser pane through a one-use link. |
 | `outreach_show_today` | What waits for you, today's sends and the top leads by need, as a card in the chat. |
 
 Every parameter and return value: [Tools](docs/tools.md).
 
 ## Dashboard
 
-Say "open the Hunter dashboard" and Claude opens it in its browser pane: a dark sidebar with Home, Outbound,
-Sequences, Accounts, People, Opportunities and Setup. Home shows the pipeline, the win rate with its denominator,
+Say "open the Hunter dashboard". Where your Claude app shows interactive views, it opens inside the chat; elsewhere
+Claude opens it in its browser pane. It has a sidebar with Home, Outbound, Sequences, Accounts, People, Opportunities
+and Setup, and follows your app's light or dark theme. Home shows the pipeline, the win rate with its denominator,
 what waits for you, today's sends and the top leads by need. Approving a batch, saving settings or need signals and
-resuming sending each show Hunter's sentence of what will happen, and run only when Confirm is pressed. It runs on
-this computer only, at 127.0.0.1, behind a one-use sign-in link. Whoever drives the signed-in pane can approve, so
-Claude is told never to, and a pane's approvals are recorded as the pane's, not as yours. See
-[Dashboard](docs/dashboard.md).
+resuming sending each show Hunter's sentence of what will happen, and run only when Confirm is pressed; Hunter records
+those clicks as the dashboard's, never as yours. See [Dashboard](docs/dashboard.md).
 
-![Hunter's dashboard Home page on invented data: pipeline, win rate, what needs you, today's sends and the top leads by need, each with a quote from its own site](docs/screenshots/dashboard-home.png)
+![Hunter's dashboard Home page on invented data: pipeline, win rate, what needs you, today's sends and the top leads by need, each with the quote from its own site behind its need tier where there is one](docs/screenshots/dashboard-home.png)
 
 The Accounts page lists every company with its fit and need tier, and each company's page shows the quote behind
 every finding.
 
 ![Hunter's Accounts page on invented data: four companies, each with its fit and need tier, from Strong need evidence to Need may already be met](docs/screenshots/dashboard-accounts.png)
+
+Sequences lists every email waiting for your approval, grouped by company with its need tier, beside what was sent
+today and what the sender is holding.
+
+![Hunter's Sequences page on invented data: three emails to one company waiting for approval, with today's sends against the daily limit and the emails due by day](docs/screenshots/dashboard-sequences.png)
 
 These screenshots use invented companies on .example domains, not real data.
 
@@ -430,7 +434,7 @@ The full list, including what has never been tried: [Roadmap](docs/roadmap.md).
 | [Setting up outreach](docs/setup-outreach.md) | uv and git, the Google sign-in client and its 7-day limit, the sending domain, the postal address and the daily ramp |
 | [Need ranking](docs/need-ranking.md) | Need signals, the four states, the five tiers, the level that holds email, and the results by tier |
 | [Outreach](docs/outreach.md) | Finding, fit checks, drafts, approval, the sender and its six checks, Gmail, and connecting an existing Sellbird |
-| [Dashboard](docs/dashboard.md) | Opening the dashboard, each page, sign-in and what it can change |
+| [Dashboard](docs/dashboard.md) | Opening the dashboard inside Claude or in the browser pane, where each has been checked, each page, sign-in and what it can change |
 | [Tools](docs/tools.md) | All forty-four tools, with parameters and return values |
 | [Privacy and data](docs/privacy-and-data.md) | Where files live, what Hunter reads and writes, and what leaves your computer |
 | [Benchmark](docs/benchmark.md) | How the pattern finder is graded, the measured results, and what they do not show |

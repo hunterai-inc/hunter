@@ -1,38 +1,66 @@
 # Dashboard
 
-Hunter's dashboard shows outreach and your deals in one place, beside the chat. It runs on this computer only,
-reads the same records the chat reads, and changes nothing until you press **Confirm**.
-
-It has been checked on macOS only. Where Python has no POSIX file locks (Windows), Claude says the dashboard is not
-available on this computer yet, and every other outreach tool still works.
+Hunter's dashboard shows outreach and your deals in one place. Where your Claude app shows interactive views (MCP
+Apps), it opens inside the chat, with a button to make it full screen. Elsewhere it opens in Claude's browser pane.
+Both read the same records the chat reads, look the same, follow your app's light or dark theme, and change nothing
+until you press **Confirm**.
 
 ## Opening it
 
 Say "open the Hunter dashboard" (or "show me my leads", "let me approve the emails"). Claude calls
-`outreach_dashboard`, which starts the dashboard if it is not running and gives Claude a sign-in link to open in its
-browser pane. The link works once, within two minutes. Opening it signs that pane in for 12 hours. You can also
-open the link in your own browser on this computer.
+`outreach_dashboard`.
 
-The link is an approval capability: whoever drives the signed-in pane can approve emails, save settings and need
-signals, and resume sending there. Claude's instructions tell it never to press **Confirm**, **Approve** or
+- **Inside Claude.** When the Claude app says it can show MCP Apps, the answer is the dashboard itself, in the chat,
+  and a few lines of text with what waits for you. There is nothing to start, no port and no sign-in link: every
+  click in the view goes to Hunter as a call only the view can make (one of four app-only tools, which Claude's model
+  is never shown). Hunter refuses those calls from a chat app that did not say it can show views.
+- **In the browser pane.** Everywhere else (the Claude Code terminal, for one), or when you ask for the browser,
+  Claude starts the dashboard on this computer if it is not running and opens a sign-in link in its browser pane. The
+  link works once, within two minutes. Opening it signs that pane in for 12 hours. You can also open the link in
+  your own browser on this computer.
+
+If a chat app shows the view but does not pass its clicks on to Hunter, the view says so after a few seconds and
+offers to ask Claude to open the dashboard in the browser pane instead.
+
+The sign-in link is an approval capability: whoever drives the signed-in pane can approve emails, save settings and
+need signals, and resume sending there. Claude's instructions tell it never to press **Confirm**, **Approve** or
 **Resume** itself, but that is an instruction, not a lock. So `outreach_dashboard` is marked like `outreach_run`: a
 chat app that asks before consequential tools asks before it opens the dashboard. There is one dashboard per
 workspace; asking again reuses it.
 
 "What's waiting for me?" shows a small card in the chat (`outreach_show_today`): emails to approve, replies to sort,
 today's sends against today's limit, how many emails the sender is holding (when any are), and the top three leads
-by need. Its **Open dashboard** button asks
-Claude's app to open the dashboard. A chat app that shows no cards gives the same as text.
+by need. Its **Open dashboard** button opens the dashboard: a link in the browser pane, or, where the app shows the
+dashboard itself, a message asking Claude to open it. A chat app that shows no cards gives the same as text.
 
-Where the card has been checked: it has not been confirmed that the card's buttons work in Claude Code. The text
-answer always works there, and "open the Hunter dashboard" always opens the dashboard.
+## Where it has been checked
+
+- The view inside Claude has been checked in a stand-in host (a test page that frames it as a chat app does, with
+  scripts only and no same origin) against Hunter's real outreach server: every page, full screen, a theme change,
+  Ask Claude and approving emails through **Confirm**. It makes no request of any kind. A stand-in host is not a
+  Claude app: what follows says where it has, and has not, been seen in one.
+- The Claude Code terminal shows no MCP Apps. There, "open the Hunter dashboard" always opens the browser pane.
+- The desktop app's Code tab loads the plugin and shows MCP App views. Whether it passes the view's clicks on to
+  Hunter has not been confirmed. If it does not, the view says so and offers the browser pane. The same is true of
+  the today card's buttons; the card's text answer always works.
+- Cowork loads the plugin's servers when the session runs on this computer. Whether it shows the view, and passes its
+  clicks on, has not been tested.
+- Claude Desktop's chat does not load a plugin's own servers, and the Hunter desktop extension holds only Hunter's
+  brain, not outreach. So the chat in Claude Desktop does not show the dashboard yet: use the Code tab, or the
+  browser pane.
+- To check it yourself in the Code tab: say "open the Hunter dashboard". The view should appear in the chat; click
+  **Accounts** in its sidebar (the page should change); open **Sequences**, select an email and press **Approve**,
+  then **Cancel** in the dialog (nothing is approved). If the view says it cannot reach Hunter, the browser pane
+  works the same way.
+- The browser-pane dashboard has been checked on macOS only. Where Python has no POSIX file locks (Windows), Claude
+  says the dashboard is not available on this computer yet, and every other outreach tool still works.
 
 ## The pages
 
 | Page | What it shows | What you can do there |
 |---|---|---|
-| Home | Pipeline (open deals' value and count), win rate (won of decided, or "not enough data" under 5 decided), won, overdue deals; what needs you, and your next step in plain words; today's sends and limit; the top five leads by need, each with the quote that goes with its tier (a need sign seen for Strong or Some, the words that say the need may already be met for that tier, none otherwise); the strongest win and loss patterns with their labels | Follow a link to the page that needs you |
-| Outbound | The approved plan: segments, angles, each arm's counts, chance and label, the caveat; every company search and list import; lines to ask Claude | Copy a line into the chat |
+| Home | Pipeline (open deals' value and count), win rate (won of decided, with "—" for the rate under 5 decided), won, overdue deals; what needs you, and your next step in plain words; today's sends and limit; the top five leads by need, each with the quote that goes with its tier (a need sign seen for Strong or Some, the words that say the need may already be met for that tier, none otherwise); the strongest win and loss patterns with their labels | Follow a link to the page that needs you; Ask Claude sends a ready question to the chat (inside Claude) or copies it (in the pane) |
+| Outbound | The approved plan: segments, angles, each arm's counts, chance and label, the caveat; every company search and list import; lines to ask Claude | Copy a line into the chat; write what to look for next; it goes to Claude |
 | Sequences: Outgoing | Every email waiting for approval, grouped by company, with its arm and the company's need tier | Approve selected emails |
 | Sequences: Held | Approved emails the sender is holding, each with its company and the reason (for example, the email before it has not been sent) | — (ask Claude to cancel one) |
 | Sequences: Replies | Replies waiting to be sorted, as text, and the ones sorted | Sorting stays in chat in this version |
@@ -53,11 +81,12 @@ batch, every email in it, who is left out and why, and the split between the pla
 binds what Confirm runs. (The plan's guardrails run in the sender's cycle, not when the approve dialog opens.) A
 preview works once and for 30 minutes.
 
-Hunter cannot tell who pressed Confirm in a pane, so it does not record it as yours. The run is logged with the
-actor `dashboard (pane)`, and approved emails are marked `dashboard (pane)` in the outreach records, where chat's
-approvals are marked `you`. The sender sends both.
+Hunter cannot tell who pressed Confirm, so it does not record it as yours. A run from the browser pane is logged with
+the actor `dashboard (pane)`, and a run from the view inside Claude with `dashboard (in Claude)`; approved emails
+carry the same mark in the outreach records, where chat's approvals are marked `you`. The sender sends all three, and
+holds any of them whose text, recipient or time changed after the approval.
 
-**Pause sending now** acts at once, as "pause outreach" does in the chat, on the workspace the sender sends from.
+**Pause sending** acts at once, as "pause outreach" does in the chat, on the workspace the sender sends from.
 
 Everything else stays in chat: connecting Gmail (it needs the sign-in file from Google Cloud), checking the sending
 domain, changing the fit checks, making a plan, finding companies and people, drafting, and sorting replies.
@@ -68,6 +97,11 @@ confirmed: the Sequences pages and the outreach status show every approval.
 
 ## Sign-in and safety
 
+- Inside Claude there is no server, port or sign-in: the view is one self-contained page that the chat app runs in
+  its sandbox, and it reaches Hunter only through four app-only tools (`hunter_app_page`, `hunter_app_preview`,
+  `hunter_app_run`, `hunter_app_pause`). Chat apps that follow MCP Apps never show those tools to Claude's model, and
+  Hunter leaves them out of the list, and refuses them, for a chat app that did not say it can show views. A preview
+  is still single-use and bound to what it showed.
 - It listens on `127.0.0.1` only, port 5577 or the next free one up to 5599. It answers only to `localhost` and
   loopback addresses (such as `127.0.0.1` and `[::1]`), and refuses requests from other sites.
 - Every request except the page itself, its files, its icon and its id check needs a session. Sessions come only

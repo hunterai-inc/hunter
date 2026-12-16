@@ -119,6 +119,13 @@ beside the chat ([Dashboard](docs/dashboard.md)). Its trust model:
   told never to, and that instruction is the only control on that path. `outreach_dashboard` is
   therefore marked consequential like `outreach_run`, and a pane's runs are recorded as
   `dashboard (pane)`, never as the owner's own (`you`).
+- **The view inside Claude.** Where the chat app shows MCP Apps, the dashboard is one self-contained page in the
+  app's sandbox, with a content policy that allows no request. Its clicks reach Hunter through four app-only tools
+  (`_meta.ui.visibility` `["app"]`): a chat app that follows MCP Apps never shows them to its model, and Hunter
+  leaves them out of the list, and refuses them, for a client that did not declare MCP Apps support. Hunter cannot
+  tell a view's call from a model's on the same connection, so this rests on the chat app enforcing visibility; the
+  view's own Confirm dialog, showing the preview's sentence and every email, is the consent step, and runs are
+  recorded as `dashboard (in Claude)`, never as `you`.
 
 A way past any of these, for a web page in your browser or another account on your computer, is in
 scope. Something that needs code already running as you is not: it can read the token file.
@@ -139,7 +146,8 @@ scope. Something that needs code already running as you is not: it can read the 
 - Real data and the demo's invented data ending up in one workspace.
 - Any way for a web page or another local user to use the dashboard: read through it, get a
   session or the owner token, or preview, confirm or pause anything.
-- Any way to approve from the dashboard that is not recorded as `dashboard (pane)`.
+- Any way to approve from the dashboard that is not recorded as `dashboard (pane)` or `dashboard (in Claude)`, and any
+  way for a chat app's model to reach the app-only tools in a client that did not declare MCP Apps support.
 
 ## What is out of scope
 

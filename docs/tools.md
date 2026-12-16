@@ -1,7 +1,8 @@
 # Tools
 
 Hunter has two Model Context Protocol servers: the brain's, with twenty-three tools, and
-outreach's, with twenty-one. Claude calls them; you never have to. This page lists each one, its
+outreach's, with twenty-one, plus four app-only tools that only the dashboard view inside Claude calls. Claude calls
+them; you never have to. This page lists each one, its
 parameters and what it returns, taken from `src/hunter/mcp_server.py`,
 `outreach/hunter_outreach/mcp_server.py` and the modules behind them.
 
@@ -21,6 +22,7 @@ name, and on a Mac one login item for the sender.
 | [Hand over](#hand-over) | `hunter_report`, `hunter_sellbird_brief` |
 | [The hunt](#the-hunt) | `hunter_leads`, `hunter_lead`, `hunter_record_checks`, `hunter_preview_action`, `hunter_run_action` |
 | [Outreach tools](#outreach-tools) | `outreach_status`, `outreach_preview`, `outreach_run`, `outreach_connect_gmail`, `outreach_check_domain`, `outreach_save_key`, `outreach_find_options`, `outreach_import_list`, `outreach_next_company`, `outreach_find_person`, `outreach_draft_context`, `outreach_save_drafts`, `outreach_replies`, `outreach_sort_reply`, `outreach_pause`, `outreach_mark_fit`, `outreach_report`, `outreach_plan`, `outreach_read_own_site`, `outreach_dashboard`, `outreach_show_today` |
+| [Dashboard view (app-only)](#dashboard-view-app-only-tools) | `hunter_app_page`, `hunter_app_preview`, `hunter_app_run`, `hunter_app_pause` |
 
 When the server connects, it gives the agent these standing instructions: the person is
 probably not technical, so never ask them to open a terminal; start with `hunter_status` and
@@ -604,13 +606,20 @@ source id), `unreadable` and `next`. Sends nothing and changes no plan.
 | Parameter | Meaning |
 |---|---|
 | `page` | `home` (the default), `outbound`, `sequences`, `sequences/outgoing`, `sequences/held`, `sequences/replies`, `sequences/reports`, `accounts`, `accounts/<id>`, `people`, `opportunities` or `setup` |
+| `in_browser` | `true` opens the browser-pane dashboard even where the chat app shows MCP Apps (when the owner asks for the browser, or the view says it cannot reach Hunter). Default `false`. |
 
-Starts Hunter's dashboard on this computer (`127.0.0.1`) if it is not running, and returns a one-use sign-in link
-for Claude to open in its browser pane. Returns `url` (`http://127.0.0.1:<port>/#code=…`), `page`, `expires_in`
+Where the client declared MCP Apps support (and `in_browser` is false), the tool's `_meta.ui.resourceUri`
+(`ui://hunter/dashboard?v=…`, a `text/html;profile=mcp-app` resource) is shown in the chat with the page open. The
+text answer says what waits for the owner; the structured content holds `view` (`"dashboard"`), `page`, `name` and
+`params` (the page the view reads), `data` (that page, so the view draws it at once) and `version`. Nothing is
+started.
+
+Otherwise it starts Hunter's dashboard on this computer (`127.0.0.1`) if it is not running, and returns a one-use
+sign-in link for Claude to open in its browser pane: `url` (`http://127.0.0.1:<port>/#code=…`), `page`, `expires_in`
 (120 seconds), `workspace` and `advice`. The link works once and becomes a 12-hour session for that pane. Changes in
-the dashboard run only when Confirm is pressed in the pane. The link is approval-grade (whoever drives the pane can
-confirm), so the tool carries the same annotations as `outreach_run`: not read-only, destructive, open-world.
-Refused while the sender sends from another workspace. See [Dashboard](dashboard.md).
+the dashboard run only when Confirm is pressed. The link is approval-grade (whoever drives the pane can confirm), so
+the tool carries the same annotations as `outreach_run`: not read-only, destructive, open-world. Refused while the
+sender sends from another workspace. See [Dashboard](dashboard.md).
 
 ### `outreach_show_today`
 
@@ -619,3 +628,18 @@ missing), what was sent today against today's limit, whether sending is paused, 
 one quote each. Every host gets it as text; a host that shows MCP Apps also shows it as a card (the tool's
 `_meta.ui.resourceUri` is `ui://hunter/today?v=…`, a `text/html;profile=mcp-app` resource) whose one button opens the
 dashboard. It changes nothing.
+
+## Dashboard view (app-only tools)
+
+Four tools only the dashboard view inside Claude calls. Their `_meta.ui.visibility` is `["app"]`, so a chat app that
+follows MCP Apps never shows them to the model; Hunter leaves them out of `tools/list`, and refuses them, for a client
+that did not declare MCP Apps support. `mcp_server.APP_TOOLS` lists them; `outreach/tests/test_mcp.py` and
+`outreach/tests/test_dashboard_app.py` hold the contract. Each answers in `structuredContent` (at most 90,000
+characters: a company's saved pages are cut to fit, each saying where; anything else that large is refused).
+
+| Tool | Parameters | Answers |
+|---|---|---|
+| `hunter_app_page` | `name` (`home`, `outbound`, `outgoing`, `held`, `replies`, `reports`, `accounts`, `account`, `people`, `opportunities`, `setup`), `params` (`accounts`: `fit`, `tier`, `q`, `offset`, `limit`; `account`: `id`) | What the browser dashboard's `/api` route for that page answers, with `workspace` |
+| `hunter_app_preview` | `action` (`approve_emails`, `save_outreach_settings`, `save_needs`, `resume_outreach`), `inputs` | The same preview chat makes, with `will_happen` and `preview_id`; nothing changes but the stored preview |
+| `hunter_app_run` | `preview_id`, `action` (optional: must match the preview) | Runs it once, as `dashboard (in Claude)` |
+| `hunter_app_pause` | `reason` (optional) | Stops every send at once, as `outreach_pause` does, as `dashboard (in Claude)` |

@@ -104,7 +104,7 @@ html[data-mode="app"][data-display="inline"] .shell { height: var(--view-height,
 .crumb:hover { color: var(--text-2); }
 .crumb-here { overflow: hidden; text-overflow: ellipsis; }
 .page-actions { flex: none; display: flex; align-items: center; gap: 6px; }
-@container panel (max-width: 899px) { .page-actions .btn:not(.icon) .btn-label { display: none; } .page-actions .btn:not(.icon) { width: 32px; padding: 0; } }
+@container panel (max-width: 899px) { .page-actions .btn:not(.icon) .btn-label { display: none; } .page-actions .btn:not(.icon) { width: 32px; min-width: 0; padding: 0; } }
 
 /* buttons */
 .btn { height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--bg-button); color: var(--text-1); box-shadow: var(--shadow-button); font: 500 13px/18px var(--sans); white-space: nowrap; cursor: pointer; transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }

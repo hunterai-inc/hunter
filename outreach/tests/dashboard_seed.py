@@ -88,7 +88,7 @@ async def need_evidence(con, lakeview: int) -> None:
             if quote else {"slug": slug, "state": "not_found"} for slug, quote in got.items()], "seed")
 
 
-async def main() -> None:
+async def seed() -> Path:
     registry.register()
     with closing(store.connect()) as con:
         lakeview, _ = await conftest.drafted(con)
@@ -98,7 +98,8 @@ async def main() -> None:
         ingest.import_csv(con, folder / "deals.csv")
         conftest.reply_event(con, "p-seed", sort="interested")
         await need_evidence(con, lakeview)
-    print(store.home())
+    return store.home()
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    print(asyncio.run(seed()))

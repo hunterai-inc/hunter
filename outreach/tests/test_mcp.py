@@ -274,3 +274,22 @@ async def test_opening_the_dashboard_is_marked_like_outreach_run_because_its_lin
     assert tools["outreach_dashboard"] is not None
     assert tools["outreach_dashboard"] == tools["outreach_run"]
     assert tools["outreach_dashboard"].destructive_hint is True and tools["outreach_dashboard"].read_only_hint is False
+
+
+def test_the_dashboard_view_its_tools_and_in_browser_are_documented():
+    from pathlib import Path
+
+    from hunter_outreach import mcp_server
+
+    root = Path(__file__).resolve().parents[2]
+    docs = (root / "docs" / "tools.md").read_text()
+    section = docs.split("### `outreach_dashboard`")[1].split("\n### ")[0]
+    for key in ("url", "page", "expires_in", "workspace", "advice", "in_browser", "view", "data"):
+        assert f"`{key}`" in section, key
+    for name in mcp_server.APP_TOOLS:
+        assert f"`{name}`" in docs, name
+    assert "four app-only tools" in (root / "AGENTS.md").read_text()
+    guide = (root / "docs" / "dashboard.md").read_text()
+    assert "dashboard (in Claude)" in guide and "in the browser pane" in guide
+    security = (root / "SECURITY.md").read_text()
+    assert "dashboard (in Claude)" in security and "app-only" in security
