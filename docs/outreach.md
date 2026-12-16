@@ -339,7 +339,9 @@ counts only its own sends. **Once the other tool sends, Hunter's six send checks
 that tool's own sending rules do.** An opt-out the tool receives reaches Hunter only when you
 import that tool's results. When replies come in, export the campaign from the tool and give it
 to Claude: each person Hunter exported is linked back to the plan and arm, and counted as sent by
-that tool, not by Hunter, and never in the arm's own counts. The column names and the variable
+that tool, not by Hunter, and never in the arm's own counts. A send counts as after the export
+when its date is no more than one day before the export's UTC day, because the tool's dates are
+your local day. The column names and the variable
 syntax are Hunter's reading of each tool's upload format and are not confirmed; if the tool
 refuses a column, tell Claude which.
 

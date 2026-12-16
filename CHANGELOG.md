@@ -60,6 +60,9 @@ still change behaviour.
 
 ### Fixed (the live end-to-end run of 2026-12-15)
 
+- Imported results link to an export when the send date is up to one day before the export's UTC day.
+  Before, an owner behind UTC lost results sent the same local evening, because the export day is
+  UTC and the tool's send dates are local.
 - A company's own published address is emailed when no named person has a verified address or
   one the site publishes as theirs. Before, a named person's unconfirmable guess won, and on live
   data no fitting company could be emailed with the SMTP check off and no paid key. A general
