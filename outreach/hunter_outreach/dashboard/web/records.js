@@ -65,7 +65,7 @@ function needsView(findings) {
   if (!findings.every(f => f && typeof f === 'object' && 'state' in f)) return renderAny(findings);
   return table([
     { label: 'Signal', render: f => f.question || f.slug },
-    { label: 'Kind', render: f => (f.polarity === 'met' ? 'already met' : 'need, ' + fmt.num(f.points) + ' points') },
+    { label: 'Kind', render: f => (f.polarity === 'met' ? 'already met' : 'need, ' + fmt.num(f.points) + (f.points === 1 ? ' point' : ' points')) },
     { label: 'Found', render: f => tag(STATE_WORDS[f.state] || fmt.words(f.state), STATE_TONES[f.state] || '') },
     { label: 'Evidence', render: f => {
       if (f.quote) return quote(f.quote, f.url);
