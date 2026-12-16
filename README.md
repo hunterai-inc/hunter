@@ -262,6 +262,15 @@ this computer only, at 127.0.0.1, behind a one-use sign-in link. Whoever drives 
 Claude is told never to, and a pane's approvals are recorded as the pane's, not as yours. See
 [Dashboard](docs/dashboard.md).
 
+![Hunter's dashboard Home page on invented data: pipeline, win rate, what needs you, today's sends and the top leads by need, each with a quote from its own site](docs/screenshots/dashboard-home.png)
+
+The Accounts page lists every company with its fit and need tier, and each company's page shows the quote behind
+every finding.
+
+![Hunter's Accounts page on invented data: four companies, each with its fit and need tier, from Strong need evidence to Need may already be met](docs/screenshots/dashboard-accounts.png)
+
+These screenshots use invented companies on .example domains, not real data.
+
 ## Outreach
 
 Hunter can find and email new customers for you. You stay in chat, and nothing goes out until
