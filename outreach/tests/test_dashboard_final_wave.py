@@ -42,7 +42,7 @@ def test_people_chips_show_the_api_s_counts_over_everyone_not_the_rows_shown():
                            counts={"all": 40, "emailed": 12, "replied": 3, "ungraded": 5})
     seen = render_page("people", [], {"/api/people": answer})
     chips = [words for words, _ in seen["buttons"]]
-    for words in ("All40", "Emailed12", "Replied3", "Not graded5"):
+    for words in ("All40", "Emailed12", "Replied3", "Address not checked5"):
         assert words in chips, (words, chips)
 
 
@@ -141,9 +141,9 @@ def test_the_columns_menu_says_which_columns_are_on_and_keeps_focus_on_the_item_
                stored: window.localStorage.getItem('hunter.columns.accounts'), reads: calls.length };""",
                       {"/api/accounts": accounts_answer([LEAD])})
     assert got["before"] and all(checked == "true" for _, checked in got["before"])
-    assert ["Domain", "false"] in got["after"] and ["Need signs", "true"] in got["after"]
+    assert ["Domain", "false"] in got["after"] and ["Need signals", "true"] in got["after"]
     assert got["focus"] == ["Domain", "menuitemcheckbox"]
-    assert "Domain" not in got["headers"] and "Need signs" in got["headers"]
+    assert "Domain" not in got["headers"] and "Need signals" in got["headers"]
     assert got["stored"] == '["domain"]' and got["reads"] == 1   # a column is drawn again here, never read again
 
 
@@ -177,13 +177,14 @@ def test_choosing_a_need_tier_keeps_focus_on_the_need_filter():
     assert got["cleared"] == "Need" and got["clearedInBar"]
 
 
-def test_choosing_a_tier_in_the_need_legend_keeps_focus_on_that_tier():
+def test_choosing_a_fit_view_keeps_focus_on_that_view():
+    # The need legend row is gone (the audit's I10): the Need filter picks a tier; the fit views sit in the one row.
     got = _boot_accounts("""
-      const pick = () => bar().find(e => e.classList.contains('legend-item') && text(e).startsWith('Strong need evidence'));
+      const pick = () => bar().find(e => e.classList.contains('fchip') && text(e).startsWith('Fits'));
       pick().click();
       await settle(60);
       return { focus: focused(), same: document.activeElement === pick() };""")
-    assert got["focus"].startswith("Strong need evidence") and got["same"]
+    assert got["focus"].startswith("Fits") and got["same"]
 
 
 # --- 6. Enter while an input method is composing ---------------------------------------------------------------------
@@ -245,13 +246,13 @@ async def test_a_need_signal_mistake_is_said_beside_the_field_it_concerns(con, t
 
     no_mark = save([signal(slug="a_one"), signal(slug="b_one", question="Does the site ask callers to leave a message"),
                     signal(slug="c_one")])
-    words = "Need signal 'b_one' needs a question a website can answer, ending with '?'."
+    words = "Write a question a website can answer, ending with “?”."
     assert no_mark["said"] == ["alert", words] and no_mark["inCard"] and no_mark["cards"] == 1
     assert no_mark["focus"] == "Question about their website" and no_mark["invalid"] == "true"
     assert words not in no_mark["toasts"] and no_mark["posts"] == 0
     short_why = save([signal(slug="a_one"), signal(slug="b_one"), signal(slug="c_one", why="Short.")])
     assert short_why["focus"] == "Why it suggests the need" and short_why["cards"] == 2 and short_why["inCard"]
-    assert "needs why of 10 to 200 characters" in short_why["said"][1]
+    assert "Why it suggests the need: write 10 to 200 characters." in short_why["said"][1]
 
 
 async def test_a_mistake_in_the_whole_set_is_said_beside_the_list(con, tmp_path):
@@ -265,7 +266,7 @@ async def test_a_mistake_in_the_whole_set_is_said_beside_the_list(con, tmp_path)
       return { said: said ? [said.getAttribute('role'), said.hidden, text(said)] : null,
                toasts: document.getElementById('toasts').textContent, focus: document.activeElement === add,
                describedBy: add.getAttribute('aria-describedby') };""", answers)
-    words = "A need set has 3 to 8 need signals; this one has 2."
+    words = "Keep 3 to 8 need signals; there are 2 now."
     assert got["said"] == ["alert", False, words] and words not in got["toasts"]
     assert got["focus"] and got["describedBy"] == "needs-error"
 
@@ -275,9 +276,9 @@ async def test_the_daily_limit_refuses_anything_but_a_whole_number_as_typed(con,
     answers, _ = await real_answers(con, tmp_path)
     got = run_scripts("""
       const view = await js('PAGES').setup(['sending']);
-      const form = view.body.find(e => e.tagName === 'FORM');
+      const form = view.body.find(e => e.className === 'settings-form');
       form.find(e => e.getAttribute('id') === 'f-daily_limit').value = TYPED;
-      form.dispatch('submit'); await settle(40);
+      form.find(e => e.tagName === 'BUTTON' && text(e) === 'Preview and save').click(); await settle(40);
       return { error: text(form.find(e => e.getAttribute('id') === 'f-daily_limit-error')),
                posts: calls.filter(c => c[2] === 'POST').length };""".replace("TYPED", json.dumps(typed)), answers)
     most = answers["/api/setup"]["max_daily"]

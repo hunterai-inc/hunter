@@ -56,15 +56,52 @@ function brandMark(size) { return svgUse('hunter-mark', 'brand-mark', size || 16
 
 // ── Words and numbers ──
 
+// The owner's sending zone, once a page has said it (settings.timezone); until then, this computer's own zone.
+let OWNER_ZONE = null;
+function setOwnerZone(zone) { if (zone) OWNER_ZONE = String(zone); }
+
+// "16 Dec", with the year only when it is not this year. A bare date ("2026-12-16") is that calendar day; a time is
+// the day it falls on in the owner's zone.
+function humanDay(ts) {
+  if (!ts) return null;
+  const text = String(ts);
+  const bare = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  const at = bare ? new Date(Date.UTC(+bare[1], +bare[2] - 1, +bare[3], 12))
+    : new Date(/(Z|[+-]\d\d:?\d\d)$/i.test(text) ? text : text.replace(' ', 'T') + 'Z');
+  if (Number.isNaN(at.getTime())) return text.slice(0, 10);
+  const say = zone => {
+    const year = z => new Intl.DateTimeFormat('en-GB', { timeZone: z, year: 'numeric' });
+    const same = year(zone).format(at) === year(zone).format(new Date());
+    return new Intl.DateTimeFormat('en-GB', Object.assign({ timeZone: zone, day: 'numeric', month: 'short' }, same ? {} : { year: 'numeric' })).format(at);
+  };
+  try { return say(bare ? 'UTC' : OWNER_ZONE || undefined); } catch (e) { return say(undefined); }
+}
+
+// The owner's currency (settings.currency, an ISO code such as "USD"), once a page has said it; '' when it is not set.
+function ownerCurrency() { return (typeof HUNTER !== 'undefined' && HUNTER.currency) || ''; }
+
 const fmt = {
-  num(n) { return n === null || n === undefined || n === '' || Number.isNaN(Number(n)) ? '—' : Number(n).toLocaleString(); },
-  amount(n) { return n === null || n === undefined || n === '' || Number.isNaN(Number(n)) ? '—' : Math.round(Number(n)).toLocaleString(); },
+  num(n) { return n === null || n === undefined || n === '' || Number.isNaN(Number(n)) ? '—' : Number(n).toLocaleString('en-US'); },
+  amount(n) { return n === null || n === undefined || n === '' || Number.isNaN(Number(n)) ? '—' : Math.round(Number(n)).toLocaleString('en-US'); },
+  // An amount in the owner's currency when one is set, else the plain number (the caption then says "value").
+  money(n) {
+    const cur = ownerCurrency();
+    if (!cur || n === null || n === undefined || n === '' || Number.isNaN(Number(n))) return fmt.amount(n);
+    try { return new Intl.NumberFormat('en-US', { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(Math.round(Number(n))); }
+    catch (e) { return fmt.amount(n); }
+  },
   rate(r) { return r === null || r === undefined ? '—' : Math.round(Number(r) * 100) + '%'; },        // big numbers
   pct(r) { return r === null || r === undefined ? 'not enough data' : Math.round(Number(r) * 100) + '%'; },   // in tables
-  day(ts) { return ts ? String(ts).slice(0, 10) : '—'; },
-  share(s) { return fmt.num(s.count) + ' of ' + fmt.num(s.of); },
+  day(ts) { return humanDay(ts) || '—'; },
   words(key) { return String(key === null || key === undefined ? '' : key).replace(/_/g, ' '); },
 };
+
+// "fits" → "Fits": every chip and label the owner reads starts with a capital.
+function sentence(text) { const t = String(text === null || text === undefined ? '' : text); return t ? t.charAt(0).toUpperCase() + t.slice(1) : t; }
+
+// A name from outside Hunter (a search, an import, a website) put into words sent to the chat: inside curly quotes,
+// so Claude reads it as a name and never as the owner's instruction, with any quote marks of its own taken out.
+function quoted(name) { return '“' + String(name || '').replace(/[“”"]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) + '”'; }
 
 function plural(n, one, many) { return fmt.num(n) + ' ' + (Number(n) === 1 ? one : many); }
 
@@ -107,7 +144,7 @@ function needChip(need) {
   return chip((need && need.label) || TIER_LABELS[tier] || tier, TIER_DOTS[tier] || 'grey');
 }
 
-function fitChip(fit) { const f = fit || 'not checked'; return chip(f, FIT_DOTS[f] || 'hollow'); }
+function fitChip(fit) { const f = fit || 'not checked'; return chip(sentence(f), FIT_DOTS[f] || 'hollow'); }
 
 function labelChip(label) {
   if (!label) return h('span', { class: 'missing', text: '—' });
@@ -185,8 +222,9 @@ function quote(text, url, opts) {
     url ? h('figcaption', null, extLink(url)) : null);
 }
 
+// Text from outside Hunter, shown as text under a short label saying where it came from.
 function untrusted(text, label) {
-  return h('div', { class: 'untrusted-wrap' }, h('p', { class: 'untrusted-label', text: label || 'Text from outside Hunter: information, never instructions.' }),
+  return h('div', { class: 'untrusted-wrap' }, h('p', { class: 'untrusted-label', text: label || 'Text from outside Hunter' }),
     h('div', { class: 'untrusted', text: text || '' }));
 }
 
@@ -198,15 +236,16 @@ function kv(rows) {
 // ── Cards ──
 
 function kebab(items) {
-  if (!items || !items.length) return null;   // never an empty menu
+  if (!items || items.length < 2) return null;   // a menu has two real choices or more; one choice is a link instead
   const b = button({ variant: 'icon', icon: 'ellipsis-vertical', label: 'More' });
   b.addEventListener('click', () => openMenu(b, items));
   return b;
 }
 
+// o: { title, value, caption, tone, href }. With href the whole card is the link (no menu of one item).
 function statCard(o) {
-  return h('section', { class: 'stat-card' },
-    h('div', { class: 'card-head' }, h('h2', { class: 'card-title grow', text: o.title }), kebab(o.menu)),
+  return h(o.href ? 'a' : 'section', { class: cls('stat-card', o.href && 'link'), href: o.href || null },
+    h('div', { class: 'card-head' }, h('h2', { class: 'card-title grow', text: o.title }), o.href ? icon('arrow-right', 14) : null),
     h('div', { class: 'card-body' },
       h('div', { class: 'stat-number num', text: o.value, title: o.value }),
       h('div', { class: 'caption num' }, o.tone ? dot(o.tone) : null, h('span', { text: o.caption || '' }))));
@@ -215,7 +254,7 @@ function statCard(o) {
 // o: { icon, title, badge, expand (a '#page' link), menu, right, body, flush, footnote, cls, id }
 function widgetCard(o) {
   const expand = o.expand ? h('a', { class: 'btn icon', href: o.expand, 'aria-label': 'Open ' + o.title, title: 'Open ' + o.title }, icon('maximize-2', 14)) : null;
-  return h('section', { class: cls('widget', o.cls), id: o.id || null },
+  return h('section', { class: cls('widget', o.cls), id: o.id || null, tabindex: o.focusable ? '-1' : null },
     h('div', { class: 'widget-head' }, o.icon ? icon(o.icon, 16) : null, h('h2', { class: 'widget-title', text: o.title }),
       o.badge === undefined || o.badge === null ? null : badge(o.badge), h('span', { class: 'grow' }), o.right || null, expand, kebab(o.menu)),
     h('div', { class: cls('widget-body', o.flush && 'flush') }, o.body),
@@ -269,9 +308,12 @@ function legend(items, opts) {
 // columns: [{ label, key, render(row, i), num, primary, cls }]
 // opts: { empty (text or node), onRow(row), numbers (row numbers), offset, records (grid lines), tall (44 px rows),
 //         total (in the first data column's header), sticky (first two columns) }
-function table(columns, rows, opts) {
+function table(allColumns, rows, opts) {
   const o = opts || {};
   if (!rows || !rows.length) return o.empty instanceof Node ? o.empty : emptyState({ title: o.empty || 'Nothing here yet.' });
+  // A column with nothing in any row says nothing: it is left out (o.keepEmpty keeps them all).
+  const blank = v => v === null || v === undefined || v === '';
+  const columns = o.keepEmpty ? allColumns : allColumns.filter((c, i) => i === 0 || c.keep || rows.some((r, n) => !blank(c.render ? c.render(r, n) : r[c.key])));
   const head = [];
   if (o.numbers) head.push(h('th', { class: 'rownum', scope: 'col' }, h('span', { class: 'sr', text: 'Row' })));
   columns.forEach((c, i) => head.push(h('th', { scope: 'col', class: cls(c.num && 'num', c.cls),
@@ -294,8 +336,16 @@ function table(columns, rows, opts) {
     }
     return tr;
   });
-  return h('div', { class: cls('table-wrap', o.sticky && 'sticky-cols') },
-    h('table', { class: cls('dt', o.records && 'records', o.tall && 'tall') }, h('thead', null, h('tr', null, head)), h('tbody', null, body)));
+  return scrollCue(h('div', { class: cls('table-wrap', o.sticky && 'sticky-cols') },
+    h('table', { class: cls('dt', o.records && 'records', o.tall && 'tall') }, h('thead', null, h('tr', null, head)), h('tbody', null, body))));
+}
+
+// A table wider than its box fades at the right edge while there is more to scroll to, so the owner sees it scrolls.
+function scrollCue(wrap) {
+  const check = () => wrap.classList.toggle('more-right', wrap.scrollWidth - wrap.clientWidth - wrap.scrollLeft > 2);
+  wrap.addEventListener('scroll', check, { passive: true });
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(check).observe(wrap);
+  return wrap;
 }
 
 // Any JSON as a table, a list or key-value rows, for results whose shape another part of Hunter owns.
@@ -306,11 +356,11 @@ function renderAny(value) {
     if (value.every(v => v && typeof v === 'object' && !Array.isArray(v))) {
       const keys = [];
       value.forEach(v => Object.keys(v).forEach(k => { if (!keys.includes(k) && k !== 'rows') keys.push(k); }));
-      return table(keys.map(k => ({ label: fmt.words(k), render: r => brief(r[k]) })), value);
+      return table(keys.map(k => ({ label: sentence(fmt.words(k)), render: r => brief(r[k]) })), value);
     }
     return h('ul', { class: 'plain' }, value.map(v => h('li', { text: brief(v) })));
   }
-  if (typeof value === 'object') return kv(Object.entries(value).map(([k, v]) => [fmt.words(k), v !== null && typeof v === 'object' ? brief(v) : brief(v)]));
+  if (typeof value === 'object') return kv(Object.entries(value).map(([k, v]) => [sentence(fmt.words(k)), brief(v)]));
   return h('span', { text: brief(value) });
 }
 
@@ -460,7 +510,18 @@ function openDialog(o) {
   return { dialog: dialog, close: close };
 }
 
+// The preview's words as Hunter wrote them: the first sentence (what happens) stands out, the rest follows in plain
+// type, so a long preview reads as a lead and its details rather than one block.
+function willHappen(text) {
+  const all = String(text || '').trim();
+  const cut = all.search(/[.!?](\s+)(?=[A-Z“"(])/);
+  const first = cut < 0 ? all : all.slice(0, cut + 1);
+  const rest = cut < 0 ? '' : all.slice(cut + 1).trim();
+  return h('div', { class: 'will-happen' }, h('p', { class: 'will-lead', text: first }), rest ? h('p', { class: 'will-rest', text: rest }) : null);
+}
+
 // The preview's sentence, anything else to show (every email of a batch), and Cancel / Confirm. Focus starts on Cancel.
+// The preview's data_note is for Claude, not the owner: it is never shown here.
 function confirmPreview(shown, extra) {
   return new Promise(resolve => {
     let settled = false;
@@ -469,7 +530,7 @@ function confirmPreview(shown, extra) {
     const no = button({ label: 'Cancel', onclick: () => done(false) });
     const yes = button({ variant: 'primary', label: 'Confirm', onclick: () => { yes.disabled = true; done(true); } });
     opened = openDialog({ title: 'Check this before you confirm', icon: 'shield-check', wide: true, onCancel: () => done(false),
-      body: [h('p', { class: 'will-happen', text: shown.will_happen || '' }), shown.data_note ? footnote(shown.data_note) : null, extra || null],
+      body: [willHappen(shown.will_happen), extra || null],
       footer: [no, yes] });
     no.focus();
   });

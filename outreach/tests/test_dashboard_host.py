@@ -73,3 +73,53 @@ async def test_header_buttons_shrink_to_icons_in_a_narrow_chat(con):
         finally:
             await browser.close()
     assert widths and all(width <= 32 for _, width in widths), widths
+
+
+async def test_saving_the_sending_settings_works_in_a_frame_that_may_not_submit_forms(con):
+    """The audit's C1: the stand-in frames the view with scripts only (no allow-forms), as a chat app may; Preview and
+    save must still open its confirm dialog."""
+    from conftest import drafted
+
+    from hunter_outreach import mcp_server, settings
+
+    await drafted(con)
+    assert settings.current(con)
+    async with Client(mcp_server.server, extensions=APPS) as client, async_playwright() as p:
+        browser = await launch(p)
+        if browser is None:
+            pytest.skip("no Chrome or Chromium that Playwright can drive")
+        try:
+            page = await browser.new_page(viewport={"width": 1440, "height": 900})
+            view = await open_view(page, client, "setup")
+            await view.locator(".tab", has_text="Sending").click()
+            await view.locator("button", has_text="Preview and save").click()
+            await view.locator("dialog", has_text="Check this before you confirm").wait_for(timeout=5000)
+            await view.locator("dialog button", has_text="Cancel").click()
+        finally:
+            await browser.close()
+
+
+async def test_in_a_chat_width_view_the_emails_to_approve_show_first_and_an_email_opens_as_a_full_width_sheet(con):
+    """The audit's I1 and I2: at 600 px inside the 720 px frame the first waiting email is on screen without
+    scrolling, and an opened email takes the panel's whole width and height."""
+    from hunter_outreach import mcp_server
+
+    await drafted(con)
+    async with Client(mcp_server.server, extensions=APPS) as client, async_playwright() as p:
+        browser = await launch(p)
+        if browser is None:
+            pytest.skip("no Chrome or Chromium that Playwright can drive")
+        try:
+            page = await browser.new_page(viewport={"width": 600, "height": 900})
+            view = await open_view(page, client, "sequences/outgoing", width=600)
+            row = view.locator("tr.click").first
+            box = await row.bounding_box()
+            assert box and box["y"] + box["height"] <= 720, box
+            assert await view.locator(".todo-card").is_hidden() and await view.locator(".need-card").is_hidden()
+            await row.click()
+            sheet = await view.locator("aside.drawer").bounding_box()
+            panel = await view.locator("#panel").bounding_box()
+            assert abs(sheet["width"] - panel["width"]) <= 2 and sheet["height"] >= panel["height"] - 2, (sheet, panel)
+            await view.locator("aside.drawer .mail-body:not(.loading)").wait_for()
+        finally:
+            await browser.close()

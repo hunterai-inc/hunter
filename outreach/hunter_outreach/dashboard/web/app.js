@@ -14,9 +14,10 @@ const PAGE_META = {
   setup: { title: 'Setup', icon: 'sliders-horizontal', href: '#setup' },
 };
 // refocus: the control to focus again once the page is drawn after the owner used it (records.js keepFocus)
-const STATE = { q: '', fit: '', tier: '', offset: 0, searching: false, refocus: '' };
+// spotlight: a part of the next page to bring into view and mark (the bell opens Home on Needs you)
+const STATE = { q: '', fit: '', tier: '', offset: 0, searching: false, refocus: '', spotlight: '' };
 const SIDEBAR_KEY = 'hunter.sidebar';
-const NARROW = '(max-width: 899px)';
+const NARROW = '(max-width: 1000px)';   // the icon rail: a chat-width view, and any window this narrow
 const BROWSER_ASK = 'Open the Hunter dashboard in the browser pane.';
 const UNREACHABLE_TITLE = 'This view cannot reach Hunter here';
 const UNREACHABLE_WORDS = 'This chat app shows the dashboard but does not pass its clicks on to Hunter. The dashboard in the browser pane does the same things.';
@@ -24,8 +25,11 @@ const SIGNED_OUT_WORDS = 'Ask Claude to “open the Hunter dashboard”. Each si
 
 // ── Changes ──
 
+const NO_ANSWER_WORDS = 'Hunter did not answer in time. This may have gone through. Check this page before you try again.';
+
 function failed(err) {
   if (err instanceof SignedOut || err instanceof Unreachable) { route(); return; }
+  if (err instanceof NoAnswer) { toast(NO_ANSWER_WORDS, 'bad'); changed(); return; }
   toast((err && err.message) || String(err), 'bad');
 }
 
@@ -38,9 +42,11 @@ async function previewAndRun(action, inputs, details) {
 function ran(result, goodWords) {
   if (!result) return;   // cancelled: nothing changed
   const then = result.then;
-  if (then && then.error) toast('It was done, but the step after it failed: ' + (then.note || then.error), 'bad');
-  else if (then && then.skipped && then.skipped.length) toast(then.next || goodWords, 'bad');
-  else toast(goodWords, 'good');
+  // The dashboard's answers carry the owner's words here (no tool names); these are said only if one is missing.
+  if (then && then.error) toast([then.error, then.note].filter(Boolean).join(' ') || 'The step after it did not finish. Check Sequences to see where things stand.', 'bad');
+  else if (then && then.skipped && then.skipped.length) {
+    toast(then.next || plural(then.skipped.length, 'email was', 'emails were') + ' not approved: they changed or were already decided. Select them on Sequences and approve again.', 'bad');
+  } else toast(goodWords, 'good');
   changed();
 }
 
@@ -57,15 +63,18 @@ function refreshBell() {
 
 // ── The sidebar ──
 
+// The workspace as the owner knows it: their sending name or company (workspace_label), never its id.
+const YOUR_WORKSPACE = 'Your workspace';
+
 function setWorkspace(ws) {
   if (!ws) return;
-  const name = ws.name || 'Hunter';
+  const name = HUNTER.label || YOUR_WORKSPACE;
   document.getElementById('ws-name').textContent = name;
   const note = document.getElementById('ws-note');
-  note.textContent = ws.demo ? (ws.label || 'Demo — invented data') : 'Workspace';
+  note.textContent = ws.demo && ws.label && ws.label !== name ? ws.label : ws.demo ? 'Demo workspace' : 'Workspace';
   note.classList.toggle('demo', !!ws.demo);
-  const letters = Array.from(name.replace(/[^\p{L}\p{N}]/gu, '')).slice(0, 2).join('');
-  document.getElementById('ws-avatar').textContent = (letters || 'H').toUpperCase();
+  const words = name.split(/\s+/).map(w => Array.from(w.replace(/[^\p{L}\p{N}]/gu, ''))[0]).filter(Boolean);
+  document.getElementById('ws-avatar').textContent = HUNTER.label ? words.slice(0, 2).join('').toUpperCase() || 'H' : 'H';
   document.title = 'Hunter · ' + name;
 }
 
@@ -212,7 +221,22 @@ async function route() {
   root.className = 'page-body surface-' + (view.surface || 'sunken');
   clear(root).appendChild(view.body || h('div'));
   if (moved) root.scrollTop = 0;
+  if (STATE.spotlight && view.spotlight) spotlight(view.spotlight);
+  STATE.spotlight = '';
   announce((view.title) || PAGE_META[where.page].title);
+}
+
+// Bring a part of the page into view and mark it for a moment (the bell's Needs you).
+function spotlight(el) {
+  if (el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+  el.classList.add('flash');
+  if (el.focus) el.focus({ preventScroll: true });
+  setTimeout(() => el.classList.remove('flash'), 1600);
+}
+
+function openNeedsYou() {
+  STATE.spotlight = 'needs-you';
+  go('#home');
 }
 
 // ── ⌘K ──
@@ -312,7 +336,7 @@ async function boot() {
   document.getElementById('kbd-mod').textContent = mac ? '⌘' : 'Ctrl';
   document.getElementById('collapse').addEventListener('click', toggleSidebar);
   document.getElementById('open-palette').addEventListener('click', openPalette);
-  document.getElementById('bell').addEventListener('click', () => go('#home'));
+  document.getElementById('bell').addEventListener('click', openNeedsYou);
   document.addEventListener('keydown', event => {
     if ((event.metaKey || event.ctrlKey) && String(event.key).toLowerCase() === 'k') { event.preventDefault(); openPalette(); }
   });

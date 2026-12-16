@@ -1,3 +1,10 @@
+/*
+  Hunter's bridge between the dashboard view and the chat app (the MCP Apps standard). The message bridge (rpc with
+  pending ids and a timeout, notify, the message handler that takes only the parent window's JSON-RPC 2.0 answers,
+  and the ui/initialize payload) is adapted from Sellbird's sellbird/web/card.html (AGPL-3.0-only; Copyright (C) 2026
+  Voyage Studios LLC, doing business as Sellbird, and the Sellbird contributors), at commit
+  b9787e43dd06f75fb000b42aab8cd611fd93abb4. The rest is Hunter's.
+*/
 // How Hunter's dashboard reaches Hunter. Inside Claude (an MCP App view) every read and change is a tools/call to
 // Hunter's app-only tools over the MCP Apps bridge; in the browser pane the same names go to /api with the pane's
 // session (auth.js). Pages call call(name, params) and never know which. Nothing here builds markup from text.
@@ -11,16 +18,23 @@ const HUNTER = {
   unreachable: false,  // the last tool call got no answer or an error from the host; the next one that works clears it
   started: false,      // the host answered ui/initialize and was told we are initialized
   timeouts: { read: 10000, change: 45000, host: 8000, initial: 1500 },
+  label: '',           // the workspace as the owner knows it (workspace_label: their sending name or company)
+  currency: '',        // the owner's currency (settings.currency), '' when not set
 };
 
 class SignedOut extends Error {}
 class Unreachable extends Error {}
+// A change (a Confirm, a pause) that got no answer in time: it may still have happened, so it is never called
+// "cannot reach Hunter".
+class NoAnswer extends Error {}
+const CHANGES = ['hunter_app_run', 'hunter_app_pause'];
 
 const PAGE_PATHS = {
   home: '/api/home', outbound: '/api/outbound', outgoing: '/api/sequences/outgoing', held: '/api/sequences/held',
   replies: '/api/sequences/replies', reports: '/api/sequences/reports', accounts: '/api/accounts',
-  people: '/api/people', opportunities: '/api/opportunities', setup: '/api/setup',
+  people: '/api/people', opportunities: '/api/opportunities', setup: '/api/setup', email: '/api/email',
 };
+const WITH_QUERY = ['accounts', 'people', 'email'];
 
 // What the page being drawn read: route() makes one per render, and call() fills in the workspace it describes.
 let reading = null;
@@ -35,7 +49,7 @@ function query(params) {
 function pagePath(name, params) {
   if (name === 'account') return '/api/accounts/' + encodeURIComponent(String((params || {}).id));
   if (!PAGE_PATHS[name]) throw new Error('There is no dashboard page called ' + name + '.');
-  return PAGE_PATHS[name] + (name === 'accounts' ? query(params) : '');
+  return PAGE_PATHS[name] + (WITH_QUERY.includes(name) ? query(params) : '');
 }
 
 // ── In the browser pane: /api with the pane's session ──
@@ -87,6 +101,7 @@ function toolText(result) {
 async function viaBridge(name, p) {
   const wait = name === 'hunter_app_page' ? HUNTER.timeouts.read : HUNTER.timeouts.change;
   const answer = await rpc('tools/call', { name: name, arguments: p }, wait);
+  if (answer.timedOut && CHANGES.includes(name)) throw new NoAnswer('no answer in time');
   if (answer.timedOut || answer.error) { HUNTER.unreachable = true; throw new Unreachable('unreachable'); }
   HUNTER.unreachable = false;   // the host passed this one on, so it can be reached
   const result = answer.result || {};
@@ -113,6 +128,12 @@ async function call(name, params) {
   let body = HUNTER.mode === 'app' && name === 'hunter_app_page' ? takeInitial(p.name, p.params || {}) : null;
   if (!body) body = HUNTER.mode === 'app' ? await viaBridge(name, p) : await viaFetch(name, p);
   if (into && name === 'hunter_app_page' && body && body.workspace && typeof body.workspace === 'object') into.workspace = body.workspace;
+  if (name === 'hunter_app_page' && body && typeof body === 'object') {
+    if (typeof body.workspace_label === 'string' && body.workspace_label.trim()) HUNTER.label = body.workspace_label.trim();
+    if (typeof body.currency === 'string') HUNTER.currency = body.currency.trim().toUpperCase();
+    const zone = body.settings && body.settings.timezone;
+    if (zone && typeof setOwnerZone === 'function') setOwnerZone(zone);
+  }
   return body;
 }
 

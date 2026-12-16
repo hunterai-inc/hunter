@@ -57,8 +57,20 @@ def test_outgoing_shows_not_before_in_the_owner_s_zone_as_the_confirm_dialog_doe
       return { cells, drawer: root.find(e => e.tagName === 'ASIDE').textContent };""", answers)
     shown = sender_time(send_at, CHICAGO)
     assert shown == "Tue 01 Dec 2026, 09:00 CST"
-    assert f"Not before {shown}" in got["cells"] and shown in got["drawer"]
+    # in the table a time that has passed says the email goes once approved; the drawer keeps the time with its zone
+    assert "As soon as approved" in got["cells"] and shown in got["drawer"]
     assert "15:00" not in got["drawer"] and "15:00" not in " ".join(got["cells"])
+
+
+def test_a_future_earliest_send_is_said_once_with_its_zone_in_the_header():
+    future = (datetime.now(timezone.utc) + timedelta(days=3)).replace(hour=15, minute=0, second=0, microsecond=0)
+    answers = {"/api/sequences/outgoing": outgoing([group(7, "Lakeview Dental", "strong", [email(1, future.strftime("%Y-%m-%dT%H:%M:%S"))])]),
+               "/api/home": home_answer(), "/api/setup": setup_answer(CHICAGO)}
+    got = run_scripts(OPEN_DRAWER % "'outgoing'" + """
+      return { cells: root.all('td').map(td => td.textContent), headers: root.all('th').map(th => th.textContent) };""", answers)
+    local = future.astimezone(ZoneInfo(CHICAGO))
+    assert f"{local.strftime('%a')} {local.day} {local.strftime('%b')}, 09:00" in got["cells"]
+    assert "Earliest send (CST)" in got["headers"]
 
 
 def test_without_the_owner_s_zone_the_time_says_it_is_utc():
@@ -99,7 +111,7 @@ def test_to_do_says_due_now_for_past_and_today_and_counts_days_in_the_owner_s_zo
     today = datetime.now(ZoneInfo(FAR_EAST)).date()
     later = [today + timedelta(days=i) for i in range(1, 7)]
     expected = [["Due now: 3 emails", "Due now3"]] + [
-        [f"{d.strftime('%a %Y-%m-%d')}: {'1 email' if i == 1 else 'no email'}", d.strftime("%a") + ("1" if i == 1 else "0")]
+        [f"{d.strftime('%a')} {d.day} {d.strftime('%b')}: {'1 email' if i == 1 else 'no email'}", d.strftime("%a") + ("1" if i == 1 else "0")]
         for i, d in enumerate(later)]
     assert got["days"] == expected
     assert "1 later" in got["text"] and "Today" not in got["text"]
@@ -219,5 +231,5 @@ def test_the_plan_caveat_comes_before_the_split_it_qualifies():
       view.actions[0].click(); await settle(40);
       return document.body.find(e => e.tagName === 'DIALOG').textContent;""", answers, transport="app")
     assert got.index("At these volumes the plan steers the next batch.") < got.index("First emails")
-    assert got.index("The split between the plan’s arms") < got.index("At these volumes")
+    assert got.index("How this batch splits between the plan’s groups") < got.index("At these volumes")
 

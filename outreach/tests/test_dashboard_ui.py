@@ -168,16 +168,22 @@ def test_tables_show_a_dash_for_missing_values_and_the_total_in_the_first_header
       const t = js('table')([{ label: 'Company', key: 'name' }, { label: 'State', key: 'state' }, { label: 'Sent', key: 'sent', num: true }],
         [{ name: 'Lakeview Dental', state: null, sent: 0 }], { total: 220, numbers: true });
       return { th: t.all('th').map(x => x.textContent), td: t.all('td').map(x => x.textContent) };""")
-    assert got["th"] == ["Row", "Company (220)", "State", "Sent"]
-    assert got["td"] == ["1", "Lakeview Dental", "—", "0"]
+    assert got["th"] == ["Row", "Company (220)", "Sent"]   # State is empty in every row: it says nothing, so it is left out
+    assert got["td"] == ["1", "Lakeview Dental", "0"]
+    kept = run_scripts("""
+      const t = js('table')([{ label: 'Company', key: 'name' }, { label: 'State', key: 'state' }, { label: 'City', key: 'city' }],
+        [{ name: 'Lakeview Dental', state: null, city: 'Leeds' }, { name: 'Harbor', state: 'lead', city: null }]);
+      return t.all('td').map(x => x.textContent);""")
+    assert kept == ["Lakeview Dental", "—", "Leeds", "Harbor", "lead", "—"]
 
 
 @needs_node
 def test_the_shell_draws_the_page_header_and_the_workspace():
-    seen = render_shell({"/api/home": home_answer(workspace={"name": "demo", "demo": True, "label": "Demo — invented data"})},
+    seen = render_shell({"/api/home": home_answer(workspace={"name": "demo", "demo": True, "label": "Demo — invented data"},
+                                                  workspace_label="Sam Rivera")},
                         after="document.body.appendChild(document.createTextNode('TILE=' + document.getElementById('page-tile').getAttribute('data-page') + ' ICON=' + document.getElementById('page-icon').getAttribute('href') + ' WS=' + document.getElementById('ws-name').textContent + ' NOTE=' + document.getElementById('ws-note').textContent + ' AV=' + document.getElementById('ws-avatar').textContent));")
     assert seen["title"] == "Home"
-    assert "TILE=home ICON=#i-house WS=demo NOTE=Demo — invented data AV=DE" in seen["toasts"]
+    assert "TILE=home ICON=#i-house WS=Sam Rivera NOTE=Demo — invented data AV=SR" in seen["toasts"]
 
 
 @needs_node

@@ -6,10 +6,9 @@ SRC = (Path(__file__).resolve().parent.parent / "hunter_outreach" / "dashboard" 
 
 
 def test_counts_carry_denominators_and_states_use_spec_wording():
-    assert "' of ' + fmt.num(total) + ' need signs seen'" in SRC and "' · a met sign seen'" in SRC
-    assert "No need signals saved" in SRC
-    assert "' match'" in SRC and "' of ' + fmt.num(everyone)" in SRC
-    for words in ("not_found: 'not seen'", "met: 'may already be met'", "evidenced: 'seen'"):
+    assert "' of ' + fmt.num(total) + ' seen'" in SRC and "' · may already be met'" in SRC
+    assert "No need signals saved" in SRC and "return 'Not checked'" in SRC   # never "0 seen" for a company nobody read
+    for words in ("not_found: 'Not seen'", "met: 'May already be met'", "evidenced: 'Seen'"):
         assert words in SRC
     assert "'Not seen on '" in SRC
 
