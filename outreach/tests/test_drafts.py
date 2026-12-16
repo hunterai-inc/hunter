@@ -1,7 +1,10 @@
-import pytest
-from conftest import (BOOKING, DRAFTED_AT, add_company, add_person, buyer_fact, drafted, emails, fit_company,
-                      save_settings)
+import json
 
+import pytest
+from conftest import (BOOKING, DRAFTED_AT, NEED_TEXT, NEEDS, add_company, add_person, buyer_fact, drafted, emails,
+                      fit_company, save_settings)
+
+from hunter import checks, needs
 from hunter_outreach import drafts, sb
 
 
@@ -202,3 +205,43 @@ async def test_a_draft_approved_while_a_new_one_is_saved_is_never_cancelled(con,
         await drafts.save(con, account, emails(), now=DRAFTED_AT)
     monkeypatch.setattr(sb, "state", real)
     assert sb.rows("SELECT status FROM outbox WHERE id=?", (ids[0],))[0]["status"] == "approved"
+
+
+CONTACT = "https://lakeview.example/contact"
+
+
+async def test_the_context_carries_need_evidence_and_cautions_but_never_a_sign_not_seen(con):
+    account, _ = await prepared(con)
+    before = drafts.context(con, account)
+    assert before["need_evidence"] == [] and before["need_caution"] == [] and drafts.NEED_RULE not in before["rules"]
+    needs.save_set(con, NEEDS, "x", "test")
+    checks.save_page(con, account, CONTACT, NEED_TEXT)
+    con.commit()
+    needs.record(con, account, [
+        {"slug": "voicemail_language", "state": "evidenced", "quote": "If we miss your call, please leave a message",
+         "url": CONTACT},
+        {"slug": "answering_service", "state": "met", "quote": "Our 24/7 answering service takes your call",
+         "url": CONTACT},
+        {"slug": "call_to_book", "state": "not_found"},
+    ], "agent")
+    out = drafts.context(con, account)
+    assert out["need_evidence"] == [{"signal": NEEDS[0]["question"],
+                                     "quote": "If we miss your call, please leave a message", "url": CONTACT}]
+    assert [c["quote"] for c in out["need_caution"]] == ["Our 24/7 answering service takes your call"]
+    shown = json.dumps(out)
+    assert "not_found" not in shown and "pages_read" not in shown and NEEDS[1]["question"] not in shown
+    assert drafts.NEED_RULE in out["rules"] and "Never mention a sign that was not seen" in drafts.NEED_RULE
+
+
+async def test_a_person_sellbird_keeps_at_another_company_never_reaches_this_company_s_draft(con):
+    save_settings(con)
+    first, first_account = await add_company(con)
+    fit_company(con, first_account)
+    await add_person(con, first, first_account, email="frontdesk@shared.example")
+    second, second_account = await add_company(con, name="Harbor Dental", domain="harbor.example")
+    fit_company(con, second_account, domain="harbor.example")
+    pid = await add_person(con, second, second_account, email="frontdesk@shared.example")  # Sellbird keeps one row
+    assert sb.rows("SELECT company_id FROM prospects WHERE id=?", (pid,))[0]["company_id"] == first
+    assert drafts.context(con, first_account)["person"]["email"] == "frontdesk@shared.example"
+    with pytest.raises(ValueError, match="has no person with an address that can be emailed.*another company"):
+        drafts.context(con, second_account)

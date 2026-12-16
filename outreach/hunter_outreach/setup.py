@@ -53,6 +53,8 @@ async def connect_gmail(con, client_file: str, *, auth=None) -> dict:
     """Run Sellbird's Google sign-in in the browser. The token goes to the keychain, never to a file."""
     s = _need_settings(con)
     client = _client(client_file)
+    if not keychain.available():
+        raise keychain.Unavailable()  # before opening Google's sign-in: a token with nowhere to go
     tokens = keychain.Tokens(s["address"])
     flow = auth or sb.run_auth_flow
 

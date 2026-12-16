@@ -12,6 +12,7 @@ from __future__ import annotations
 import csv
 import json
 import re
+from datetime import date, timedelta
 from pathlib import Path
 
 from . import ingest
@@ -731,10 +732,15 @@ def exported(con) -> dict[str, list[dict]]:
     return out
 
 
+def _day_before(day: str) -> str:
+    """The export day is UTC, a results CSV's send dates are the owner's local day, and zones span about a day."""
+    return (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+
+
 def history(con) -> list[dict]:
     """Imported touches, one row per person per campaign per tool. Never Hunter's own sends, which stay in the
     outreach_sent events. via_export names the plan and arm when Hunter exported the person to that tool and a
-    send date in the results is on or after the export's day; the send still counts as that tool's, not Hunter's."""
+    send date in the results is on or after the day before the export's UTC day (send dates are the owner's local day); the send still counts as that tool's, not Hunter's."""
     sent_to = exported(con)
     groups: dict[tuple, list[dict]] = {}
     for r in con.execute("SELECT source, source_id, payload FROM source_record WHERE kind='outbound' ORDER BY id"):
@@ -744,7 +750,7 @@ def history(con) -> list[dict]:
     for (source, campaign, email), reads in sorted(groups.items()):
         p = combine(reads)
         link = next((e for e in sent_to.get(email, []) if e["tool"] == source and p["last_sent"]
-                     and p["last_sent"] >= e["day"]), None)
+                     and p["last_sent"] >= _day_before(e["day"])), None)
         out.append({"source": source, "campaign": _latest(reads, "campaign") or UNNAMED, "email": email,
                     **{k: p[k] for k in ("sent", "replied", "interested", "meeting", "bounced", "unsubscribed",
                                          "steps_sent", "template", "first_sent", "last_sent")},

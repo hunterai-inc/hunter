@@ -221,3 +221,17 @@ def test_the_owner_s_own_words_are_kept_as_owner_records_one_per_text(con):
 def test_an_owner_record_needs_a_kind_text_and_for_a_page_its_url(con, kind, text, url, message):
     with pytest.raises(ValueError, match=message):
         checks.save_owner_text(con, kind, text, url=url)
+
+
+def test_lead_accounts_are_the_accounts_lead_detail_can_show(con, lead):
+    """A company Sellbird found has a page; an account only imported from a CRM has none, and lead_detail refuses it."""
+    from hunter import ingest
+
+    ingest.import_rows(con, "account", [{"_id": "crm-1", "name": "Brooks Optics", "domain": "brooks.example"}], "hubspot")
+    con.commit()
+    crm = ingest.find_alias(con, "account", "id:hubspot:crm-1")
+    assert crm and crm != lead
+    assert checks.lead_accounts(con) == {lead}
+    assert checks.lead_detail(con, lead)["account_id"] == lead
+    with pytest.raises(ValueError):
+        checks.lead_detail(con, crm)

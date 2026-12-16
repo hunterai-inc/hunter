@@ -15,7 +15,7 @@ async def test_one_preview_shows_every_email_with_its_time_and_reasons(con):
     assert first["to"] == "ana@lakeview.example" and first["company"] == "Lakeview Dental" and first["person"] == "Ana Avery"
     assert first["angle"] == "Phone only booking misses evening callers" and first["sources"]
     assert "Tue 01 Dec 2026, 09:00" in first["not_before"]  # America/Chicago
-    assert "3 emails to 1 people" in shown["will_happen"] and "Nothing else is sent" in shown["will_happen"]
+    assert "3 emails to 1 person: 1 first email and 2 follow-ups" in shown["will_happen"] and "Nothing else is sent" in shown["will_happen"]
 
 
 async def test_approval_marks_each_email_approved_and_logs_its_fingerprint(con):
@@ -172,3 +172,14 @@ async def test_another_tool_s_contact_is_shown_under_any_form_of_the_address(con
     platforms.import_outbound(con, path, "generic")
     shown = batch.preview(con)
     assert shown["emails"][0]["also_contacted"] and shown["emails"][0]["also_contacted"][0]["campaign"] == "Spring"
+
+
+async def test_a_time_already_passed_reads_as_soon_as_approved_as_the_dashboard_table_says(con):
+    """Fable minor 4: one email, one date style. Its earliest time has passed (drafted 1 Dec), so the preview says it
+    goes once approved, and keeps the time it had; a time to come is said as before."""
+    _, ids = await drafted(con)
+    first = batch.preview(con)["emails"][0]
+    assert first["not_before"].startswith("As soon as approved, in the recipient's working hours")
+    assert "(its earliest time, Tue 01 Dec 2026, 09:00 CST, has passed)" in first["not_before"]
+    assert batch._local("2999-01-05T15:00:00", batch.ZoneInfo("America/Chicago")) == (
+        "Sat 05 Jan 2999, 09:00 CST, or the recipient's next working hours after it")

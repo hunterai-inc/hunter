@@ -28,6 +28,17 @@ def _sorted(con) -> set[str]:
     return {json.loads(r["payload"])["conversation"] for r in con.execute("SELECT payload FROM event WHERE type='reply_sorted'")}
 
 
+def waiting(con) -> int:
+    """How many replies wait to be sorted, counted as pending lists them, with no limit: the one number the bell, the
+    Needs you card and the Replies tab show."""
+    done, n = _sorted(con), 0
+    for row in con.execute("SELECT payload FROM event WHERE type='outreach_reply'"):
+        conversation = json.loads(row["payload"])["conversation"]
+        if conversation not in done and _words(conversation):
+            n += 1
+    return n
+
+
 def pending(con, limit: int = 10) -> list[dict]:
     done, out = _sorted(con), []
     people = {p["id"]: p for p in sb.rows(

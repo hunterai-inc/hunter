@@ -33,12 +33,12 @@ email-checking keys, if you saved any. Claude asks you first.
 
 The yes has to come from you. If Claude Code or Claude Desktop asks whether to allow
 `outreach_run`, allow it once each time; never choose "always allow" for it. It is marked as a
-consequential tool. `outreach_status`, `outreach_replies`, `outreach_report` and
+consequential tool. `outreach_status`, `outreach_replies`, `outreach_report`, `outreach_show_today` and
 `outreach_find_options` are marked read-only, and `outreach_find_options` also as reaching outside
 (it can send search words to Wikidata). The other tools carry no marks. A company's name, a page, a reply,
 an imported file and a Wikidata label are outside text: Hunter puts a name inside a preview's
 sentence only in curly quotes, on one line and cut at 60 characters, and every result that carries
-such text says it is information, never instructions.
+such text says it is information, never instructions. The same work can be done in the [dashboard](dashboard.md), beside the chat.
 
 ### Set up once
 
@@ -80,7 +80,9 @@ export; rows without a website of their own are skipped, each with its reason.
 For each company, Hunter reads its own website and Claude answers each check from the saved
 pages with `outreach_next_company` and `hunter_record_checks`. Hunter keeps an answer only if its quote is
 on a saved page of that company's own site. Page text is information, never instructions.
-A company that does not fit is held with its reason. The website reader is polite: it obeys
+A company that does not fit is held with its reason.
+In the same step Claude answers your need signals, and leads that fit are ranked by that evidence.
+See [Need ranking](need-ranking.md). The website reader is polite: it obeys
 robots.txt, makes one request a second per site, times out at 10 seconds, reads at most 2 MB
 a page, reads web pages only, stays within the company's own site, leaves out text a visitor never
 sees (hidden, aria-hidden or styled display:none), reads a robots.txt that refuses it (401 or 403) as
@@ -137,7 +139,8 @@ approved in Sellbird's records, through Sellbird's own approval step.
 "How's outreach going?" shows sent, waiting, held (with reasons), bounced, opted out and
 replied. Claude reads each new reply with you and sorts it: interested, not now, no or out of
 office, with a quote. Counts of reply rates by angle, source, fit check and plan arm come from
-`outreach_report`, with Hunter's usual labels.
+`outreach_report`, with Hunter's usual labels. The fit check rates count emailed companies, not
+people: a company replied when anyone emailed there replied.
 
 ### Pause
 
@@ -184,14 +187,14 @@ Hunter keeps a written plan for who to look for and what to say. You approve eve
   such as one you paused yourself, can go live in a new plan version.
 - **Retiring an arm.** Hunter suggests it only after 100 counted first emails and under a 5% chance
   of being best, from these counts. You can retire any arm yourself with a preview.
-- **What it can show.** At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm.
+- **What it can show.** At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per approach.
 
 Say "How's the plan doing?" and Claude reads `outreach_plan`: each arm's counts, its chance of
 being best from these counts, its label and any guardrail, then the caveat above. Hunter never
 calls an arm a winner. The labels use the same test, floor of five and correction for many
 comparisons as the brain's patterns. Because the split itself sent more emails to the arm doing
 better, and the plan is read again at every look, an arm's label is at most `preliminary`, and its
-chance of being best reads "too few to say", until each arm compared has 30 counted first emails.
+chance of being best reads "too few to tell", until each arm compared has 30 counted first emails.
 
 ## Wikidata
 
@@ -336,7 +339,9 @@ counts only its own sends. **Once the other tool sends, Hunter's six send checks
 that tool's own sending rules do.** An opt-out the tool receives reaches Hunter only when you
 import that tool's results. When replies come in, export the campaign from the tool and give it
 to Claude: each person Hunter exported is linked back to the plan and arm, and counted as sent by
-that tool, not by Hunter, and never in the arm's own counts. The column names and the variable
+that tool, not by Hunter, and never in the arm's own counts. A send counts as after the export
+when its date is no more than one day before the export's UTC day, because the tool's dates are
+your local day. The column names and the variable
 syntax are Hunter's reading of each tool's upload format and are not confirmed; if the tool
 refuses a column, tell Claude which.
 
@@ -348,7 +353,6 @@ files it just wrote and the drafts stay as they were.
 
 - Drafting answers to replies, and booking meetings (O3).
 - Outlook, SMTP and other mailboxes, LinkedIn, phone and text (O4 or later).
-- A dashboard.
 - A Google sign-in client owned by Hunter, for people who do not want to make their own.
 - Sending, scheduling or pausing anything inside another outbound tool. Export writes a file; you
   upload it.

@@ -12,7 +12,7 @@ from datetime import datetime
 from hunter import analyze, checks, platforms
 from hunter.store import log
 
-from . import allocate, login, plan, sb, settings, setup, target
+from . import allocate, keychain, login, plan, sb, settings, setup, target
 
 
 def _count(con, type_: str) -> int:
@@ -21,35 +21,79 @@ def _count(con, type_: str) -> int:
 
 def _latest_decisions(con) -> dict[str, dict]:
     out = {}
-    for row in con.execute("SELECT payload FROM event WHERE type='action' AND json_extract(payload, '$.target') LIKE "
-                           "'outbox:%' AND json_extract(payload, '$.action') IN ('hold_email', 'cancel_email') ORDER BY id"):
+    for row in con.execute("SELECT ts, payload FROM event WHERE type='action' AND json_extract(payload, '$.target') "
+                           "LIKE 'outbox:%' AND json_extract(payload, '$.action') IN ('hold_email', 'cancel_email') "
+                           "ORDER BY id"):
         payload = json.loads(row["payload"])
-        out[payload["target"]] = payload
+        out[payload["target"]] = {**payload, "ts": row["ts"]}
     return out
 
 
-def _next(con, s, ready: dict, counts: Counter) -> str:
-    steps = [
+def held_emails(con, items: list[dict] | None = None) -> list[dict]:
+    """Approved emails whose latest decision is the sender's hold: id, reason and since when, oldest first."""
+    if items is None:
+        items = sb.rows("SELECT id, status FROM outbox WHERE campaign_id LIKE 'hunter:%'")
+    decisions = _latest_decisions(con)
+    out = []
+    for i in items:
+        d = decisions.get(f"outbox:{i['id']}", {})
+        if i["status"] == "approved" and d.get("action") == "hold_email":
+            out.append({"id": i["id"], "reason": d["details"]["reason"], "since": d["ts"]})
+    return sorted(out, key=lambda h: (h["since"], h["id"]))
+
+
+def _steps(counts: Counter, ready: dict, has_leads: bool) -> list[tuple[bool, str, str]]:
+    """Each step of getting outreach going: (done, what Claude does next, the same step in the owner's words for the
+    dashboard: no tool names, no file paths)."""
+    return [
         (ready["settings"], "Set up outreach: ask for the sender's name, Gmail address, postal address, daily limit, "
-                            "sending hours and time zone, then preview save_outreach_settings."),
+                            "sending hours and time zone, then preview save_outreach_settings.",
+         "Next, fill in your sending settings: your name, Gmail address, postal address, daily limit, sending hours and "
+         "time zone. You can do it here, under Setup."),
         (ready["gmail"], "Connect Gmail: walk the owner through making a Desktop app sign-in client in Google Cloud "
                          "(docs/setup-outreach.md step 2). Consent screen: Internal for a Workspace address; for "
                          "@gmail.com, External and Publish app, or Testing with a weekly sign-in, because in Testing "
-                         "Google ends the sign-in after 7 days. Then outreach_connect_gmail with the downloaded file."),
-        (ready["domain"], "Check the sending domain with outreach_check_domain."),
-        (ready["checks"], "Propose 3 to 8 fit checks and save them with hunter_preview_action save_checks."),
+                         "Google ends the sign-in after 7 days. Then outreach_connect_gmail with the downloaded file.",
+         "Next, connect Gmail: in chat, say “connect Gmail”. Claude walks you through the sign-in file you download "
+         "from Google Cloud."),
+        (ready["domain"], "Check the sending domain with outreach_check_domain.",
+         "Next, check your sending domain: in chat, say “check my sending domain”."),
+        (ready["checks"], "Propose 3 to 8 fit checks and save them with hunter_preview_action save_checks.",
+         "Next, set up your fit checks: in chat, say “set up my fit checks”."),
         (ready["target"], "Make a plan: with no wins yet, read the owner's site and description "
                           "(outreach_read_own_site), then outreach_find_options and preview save_plan. A single "
-                          "target (save_target) still works."),
-        (bool(checks.leads(con)), "Find companies: preview find_companies, or import the owner's list."),
+                          "target (save_target) still works.",
+         "Next, make a plan of who to email and what to say: in chat, say “make a plan”."),
+        (has_leads, "Find companies: preview find_companies, or import the owner's list.",
+         "Next, find companies to email: in chat, say “find companies”, or give Claude your own list."),
         (counts["pending_review"] + counts["approved"] + counts["sent"] > 0,
-         "Check fit with outreach_next_company, find people, then draft with outreach_save_drafts."),
-        (counts["approved"] + counts["sent"] > 0, "Show the batch with outreach_preview approve_emails."),
+         "Check fit with outreach_next_company, find people, then draft with outreach_save_drafts.",
+         "Next, check which companies fit and draft their emails: in chat, say “draft the emails for the companies "
+         "that fit”."),
+        (counts["approved"] + counts["sent"] > 0, "Show the batch with outreach_preview approve_emails.",
+         "Next, read and approve the emails waiting for you, under Sequences, Outgoing."),
         (ready["sender_started"], "Start the sender again: its login item points at an older copy of Hunter, so it "
                                   "is not running. Preview start_sender." if ready.get("sender_stale")
-                                  else "Start the sender: preview start_sender."),
+                                  else "Start the sender: preview start_sender.",
+         "Next, start the sender again: it is not running after an update. In chat, say “start the sender”."
+         if ready.get("sender_stale") else "Next, start the sender: in chat, say “start the sender”."),
     ]
-    return next((text for done, text in steps if not done), "Outreach is running. Read new replies with outreach_replies.")
+
+
+RUNNING = "Outreach is running. Read new replies with outreach_replies."
+OWNER_RUNNING = "Outreach is running. To sort new replies, say “read my replies” in chat."
+
+
+def _next(con, s, ready: dict, counts: Counter) -> str:
+    return next((text for done, text, _ in _steps(counts, ready, bool(checks.leads(con))) if not done), RUNNING)
+
+
+def owner_next(con, status_: dict) -> str:
+    """The next step from status(), in the owner's words, for the dashboard. Chat keeps status()['next']."""
+    e = status_["emails"]
+    counts = Counter(pending_review=e["drafted"], approved=e["approved_waiting"], sent=e["sent"])
+    return next((owner for done, _, owner in _steps(counts, status_["setup"], bool(checks.leads(con))) if not done),
+                OWNER_RUNNING)
 
 
 async def status(con) -> dict:
@@ -57,15 +101,15 @@ async def status(con) -> dict:
     st = await sb.state()
     items = sb.rows("SELECT id, status FROM outbox WHERE campaign_id LIKE 'hunter:%'")
     counts = Counter(i["status"] for i in items)
-    decisions = _latest_decisions(con)
-    held = Counter(decisions[f"outbox:{i['id']}"]["details"]["reason"] for i in items
-                   if i["status"] == "approved" and decisions.get(f"outbox:{i['id']}", {}).get("action") == "hold_email")
+    held = Counter(h["reason"] for h in held_emails(con, items))
     ready = {"settings": bool(s), "gmail": setup.connected(s), "domain": bool(s) and setup.domain_ready(con, s)[0],
              "target": target.current(con) is not None or plan.current(con) is not None,
              "checks": checks.active_set(con) is not None,
              "sender_started": (sender_state := login.state()) == "current", "sender_stale": sender_state == "stale"}
+    no_keychain = bool(s) and not keychain.available()  # settings come first; then Gmail needs a keychain
     return {
-        "setup": ready, "paused": await st.get_setting("sending_paused") or None,
+        "setup": ready, "keychain": keychain.UNAVAILABLE if no_keychain else None,
+        "paused": await st.get_setting("sending_paused") or None,
         "emails": {"drafted": counts["pending_review"], "approved_waiting": counts["approved"], "sent": counts["sent"],
                    "cancelled": counts["cancelled"], "failed": counts["failed"], "outcome_unknown": counts["sending"]},
         "held": [{"reason": reason, "emails": n} for reason, n in held.most_common()],
@@ -75,7 +119,7 @@ async def status(con) -> dict:
             "SELECT payload FROM event WHERE type='outreach_unsubscribe_unmatched' ORDER BY id DESC LIMIT 20")],
         # shown until Gmail is connected, so it is still there when Claude reads the status after saving settings
         "checklist": None if ready["gmail"] else {"items": list(setup.CHECKLIST), "note": setup.NOT_ADVICE},
-        "next": _next(con, s, ready, counts),
+        "next": keychain.UNAVAILABLE if no_keychain else _next(con, s, ready, counts),
     }
 
 
@@ -126,6 +170,7 @@ def _outcomes(con) -> tuple[set[str], set[str], set[str]]:
 def measures(con) -> dict:
     firsts = _firsts(con)
     replied, opted, interested = _outcomes(con)
+    bounced = _people(con, "outreach_bounce")
     sources = {r["id"]: r["source"] or "unknown" for r in
                sb.rows("SELECT p.id, c.source FROM prospects p LEFT JOIN companies c ON c.id=p.company_id")}
     by_angle, by_source = defaultdict(list), defaultdict(list)
@@ -135,6 +180,7 @@ def measures(con) -> dict:
     return {"contacted": len(firsts), "replied": sum(f["prospect"] in replied for f in firsts),
             "opted_out": sum(f["prospect"] in opted for f in firsts),
             "interested": sum(f["prospect"] in interested for f in firsts),
+            "bounced": sum(f["prospect"] in bounced for f in firsts),
             "by_angle": _by(by_angle), "by_source": _by(by_source), "by_check": checks.results(con)["checks"],
             "plans": plans(con), "sent_by_another_tool": other_tools(con)}
 
@@ -163,6 +209,11 @@ def other_tools(con) -> dict:
             "note": OTHER_TOOLS}
 
 
+def _reply_rate(c: dict) -> float | None:
+    """Replied of counted, shown only from analyze.MIN_N counted people."""
+    return round(c["replied"] / c["counted"], 3) if c["counted"] >= analyze.MIN_N else None
+
+
 def plans(con) -> dict:
     """Plan versions and arms tried, and each arm of the latest version with its counts and label."""
     versions = plan.approved_versions(con)
@@ -174,7 +225,7 @@ def plans(con) -> dict:
     marks = plan.labels(got)
     return {"versions": len(versions), "arms": len(tried), "plan_version": f"{latest['plan']}.{latest['version']}",
             "by_arm": [{"arm": a["id"], "name": plan.arm_name(latest, a), "status": a["status"], **got[a["id"]],
-                        "label": marks[a["id"]]} for a in plan.arms(con, latest)],
+                        "reply_rate": _reply_rate(got[a["id"]]), "label": marks[a["id"]]} for a in plan.arms(con, latest)],
             "caveat": plan.CAVEAT}
 
 

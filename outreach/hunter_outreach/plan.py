@@ -34,7 +34,7 @@ FREE_SOURCES = ("wikidata", "osm", "owner_list")
 EVIDENCE_KINDS = ("fact", "owner_page", "owner_description")
 WHERE = {"fact": "buyer quote", "owner_page": "owner's page", "owner_description": "owner's description"}
 CAVEAT = ("At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan "
-          "beats another: telling a 3% reply rate from 6% takes about 750 emails per arm.")
+          "beats another: telling a 3% reply rate from 6% takes about 750 emails per approach.")
 RULES = (
     "A plan has 1 to 3 segments (who to look for) and 2 or 3 angles (what to say); later versions may have 1 to 3 "
     "angles. Arms are segment x angle pairs, at most 3 live.",
@@ -638,10 +638,11 @@ def next_split(con, version: dict, now: datetime | None = None) -> dict:
     return allocate.allocate(arms_in, seed, version["batch_size"], version["floor"])
 
 
+TOO_FEW = "too few to tell"  # the chance of being best below LABEL_MIN, in the owner's words
 LABEL_MIN = 30  # counted first emails on each side before an arm's label may be strong, or its chance a percentage
-LABELS_NOTE = (f"The split was adaptive: more first emails went to the arm doing better, and these counts are read "
-               f"every time the plan is opened. So a label is at most preliminary, and the chance of being best reads "
-               f"\"too few to say\", until each arm compared has {LABEL_MIN} counted first emails.")
+LABELS_NOTE = (f"The split was adaptive: more first emails went to the approach doing better, and these counts are "
+               f"read every time the plan is opened. So a label is at most preliminary, and the chance of being best "
+               f"reads \"{TOO_FEW}\", until each approach compared has {LABEL_MIN} counted first emails.")
 
 
 def labels(got: dict[str, dict]) -> dict[str, str]:
@@ -663,8 +664,24 @@ def labels(got: dict[str, dict]) -> dict[str, str]:
 
 
 async def view(con, *, now: datetime | None = None) -> dict:
-    """The plan and how each arm is doing, the open or next split, Hunter's suggestions and the caveat."""
+    """What outreach_plan shows: the guardrails run first, so an arm that broke one is paused, then the snapshot."""
     await guard(con, now=now)
+    out = snapshot(con, now=now)
+    out.pop("owner_suggestions", None)  # the dashboard's words; chat has the suggestions Claude acts on
+    return out
+
+
+def _guardrail_word(arm: dict, c: dict, paused: dict) -> str:
+    """The rule that paused the arm; for a live arm breaking one now, that the next guardrail run pauses it."""
+    if arm["id"] in paused:
+        return paused[arm["id"]]["rule"]
+    rule = allocate.guardrail(c["sent"], c["opted_out"], c["bounced"]) if arm["status"] == "live" else None
+    return f"breaks a rule, paused at the sender's next cycle: {rule}" if rule else "ok"
+
+
+def snapshot(con, *, now: datetime | None = None) -> dict:
+    """The plan and how each arm is doing, the open or next split, Hunter's suggestions and the caveat. It only
+    reads: it never runs the guardrails (the dashboard shows this; outreach_plan shows view)."""
     v = current(con)
     if not v:
         return {"plan": None, "versions_tried": len(approved_versions(con)), "caveat": CAVEAT,
@@ -672,35 +689,43 @@ async def view(con, *, now: datetime | None = None) -> dict:
                         "sell to, save them with outreach_read_own_site, then use outreach_find_options and preview "
                         "save_plan."}
     got = counts(con, v, now)
-    notes = []
+    notes, owner_notes = [], []  # what Claude acts on, and the same in the owner's words (no tool or action names)
     try:
         is_open = open_allocation(con, create=False)
     except ValueError:  # the fit checks changed: the view is read-only, so it falls back to the next split
         is_open = None
         notes.append("The check set changed after this plan was approved, so no batch opens until a new plan version "
                      "names the new check set. Preview save_plan with it.")
+        owner_notes.append("Your fit checks changed after this plan was approved, so no new batch starts until the "
+                           "plan is updated to use them. Ask Claude to update the plan.")
     today = next_split(con, v, now)  # the chance is always from today's counts
     slots = (is_open or today)["slots"]  # the slots are the open batch's, once one is open
     marks, paused = labels({a["id"]: got[a["id"]] for a in live(con, v)}), pauses(con, v)
     enough = min((got[a["id"]]["counted"] for a in live(con, v)), default=0) >= LABEL_MIN
-    rows, suggestions = [], notes
+    rows, suggestions, owner_suggestions = [], notes, owner_notes
     for a in arms(con, v):
         c, chance = got[a["id"]], today["chance"].get(a["id"])
-        shown = chance if chance is None or enough else "too few to say"  # never a percentage from a handful
+        shown = chance if chance is None or enough else TOO_FEW  # never a percentage from a handful
         rows.append({"arm": a["id"], "name": arm_name(v, a), "status": a["status"], **c,
                      "chance_of_being_best_from_these_counts": shown, "label": marks.get(a["id"], "insufficient data"),
-                     "guardrail": paused[a["id"]]["rule"] if a["id"] in paused else "ok",
+                     "guardrail": _guardrail_word(a, c, paused),
                      "next_slots": slots.get(a["id"], 0)})
         if a["id"] in paused:
             suggestions.append(f"The guardrail paused {arm_name(v, a)} ({paused[a['id']]['rule']}). Preview a version "
                                "with a new segment or angle to replace it, or retire_plan.")
+            owner_suggestions.append(f"Hunter paused {arm_name(v, a)} because of {paused[a['id']]['rule']}. Ask Claude "
+                                     "to replace it with a new group of companies or a new angle, or to end the plan.")
         elif chance is not None and allocate.retire_suggested(c["counted"], chance):
             suggestions.append(f"Hunter suggests retiring {arm_name(v, a)}: {c['counted']} counted first emails and a "
                                f"{chance:.0%} chance of being best, from these counts. Preview a version without it.")
+            owner_suggestions.append(f"Hunter suggests dropping {arm_name(v, a)}: {c['counted']} counted first emails "
+                                     f"and a {chance:.0%} chance of being best, from these counts. Ask Claude for a "
+                                     "plan without it.")
     everything_paused = not live(con, v)
     return {"plan": {k: v[k] for k in ("plan", "version", "parent", "segments", "offer", "angles", "batch_size",
                                        "spend_cap", "check_set")},
             "arms": rows, "split": "open" if is_open else "next", "suggestions": suggestions,
+            "owner_suggestions": owner_suggestions,
             "versions_tried": len(approved_versions(con)), "caveat": CAVEAT, "labels_note": LABELS_NOTE,
             "next": ("Every arm is paused: preview a version with a new segment or angle, or retire_plan."
                      if everything_paused else

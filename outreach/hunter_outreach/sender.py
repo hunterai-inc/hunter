@@ -475,8 +475,12 @@ async def send_due(con, st, gmail, s: dict, now: datetime, sleep, rng, clock=Non
 
 def _resume_describe(con, target_id, inputs):
     waiting = len(sb.rows("SELECT id FROM outbox WHERE status='approved' AND campaign_id LIKE 'hunter:%'"))
-    return "outreach:sending", (f"Sending resumes. {waiting} approved emails are waiting; each one still passes the "
-                                "six send checks before it goes.")
+    if not waiting:
+        return "outreach:sending", ("Sending resumes. No approved emails are waiting. Each email you approve later "
+                                    "still passes the six send checks before it goes.")
+    return "outreach:sending", (f"Sending resumes. {waiting} approved {'email is' if waiting == 1 else 'emails are'} "
+                                f"waiting. {'It' if waiting == 1 else 'Each one'} still passes the six send checks "
+                                "before it goes.")
 
 
 def _resume_apply(con, target_id, inputs, actor):
@@ -487,7 +491,7 @@ async def after_resume(con, done: dict) -> dict:
     st = await sb.state()
     await st.delete_setting(PAUSED)
     await st.set_setting(ERRORS, "0")
-    log(con, "outreach_resumed", "chat")
+    log(con, "outreach_resumed", done.get("actor", "chat"))
     con.commit()
     return {"resumed": True}
 

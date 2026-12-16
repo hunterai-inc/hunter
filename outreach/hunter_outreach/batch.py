@@ -16,6 +16,18 @@ from hunter import actions, platforms
 from . import sb, settings
 
 FIELDS = ("id", "to_email", "subject", "body", "send_at")
+# Who approved an email, in the outreach records. Chat's yes is the owner's ('you', Sellbird's own mark). A
+# dashboard pane may be driven by the owner or by Claude, so its approvals are marked as the pane's, never as 'you'.
+PANE_ACTOR = "dashboard (pane)"
+# The dashboard view inside Claude: a click there reaches Hunter as an app-only tool call, which a host that follows
+# MCP Apps never lets the model make. Hunter still cannot prove who clicked, so it is not 'you' either.
+APP_ACTOR = "dashboard (in Claude)"
+DASHBOARD_ACTORS = (PANE_ACTOR, APP_ACTOR)
+APPROVERS = ("you", *DASHBOARD_ACTORS)
+
+
+def plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
 
 
 def fingerprint(item: dict) -> str:
@@ -100,14 +112,17 @@ def _describe(con, target_id, inputs):
     split = ""
     if v:
         split = " It also approves this split: " + "; ".join(
-            f"{a['name']}: paused, 0 slots" if a["status"] != "live" else
-            f"{a['name']}: {a['first_emails']} first emails ({a['slots']} planned, {a['share']:.0%})"
+            f"{a['name']}: paused, no first emails" if a["status"] != "live" else
+            f"{a['name']}: {plural(a['first_emails'], 'first email', 'first emails')} ({a['slots']} planned, "
+            f"{a['share']:.0%})"
             for a in _split(con, v, inputs, rows)) + "."
+    kinds = [plural(n, one, many) for n, one, many in ((firsts, "first email", "first emails"),
+                                                        (len(rows) - firsts, "follow-up", "follow-ups")) if n]
     return "outreach:batch", (
-        f"This approves {len(rows)} emails to {people} people: {firsts} first emails and {len(rows) - firsts} "
-        f"follow-ups, exactly as shown.{split} Hunter's sender sends each one from {inputs['from']}, no earlier than "
-        "its time and only in the recipient's working hours on weekdays, after its six send checks pass. A reply, "
-        "bounce or opt-out cancels that person's remaining follow-ups. Nothing else is sent."
+        f"This approves {plural(len(rows), 'email', 'emails')} to {plural(people, 'person', 'people')}: "
+        f"{' and '.join(kinds)}, exactly as shown.{split} Hunter's sender sends each one from {inputs['from']}, no "
+        "earlier than its time and only in the recipient's working hours on weekdays, after its six send checks pass. "
+        "A reply, bounce or opt-out cancels that person's remaining follow-ups. Nothing else is sent."
     )
 
 
@@ -115,9 +130,15 @@ def _apply(con, target_id, inputs, actor):
     return {"approved": {r["id"]: fingerprint(r) for r in _check(inputs)}}
 
 
-def _local(send_at: str, zone: ZoneInfo) -> str:
-    when = datetime.fromisoformat(send_at).replace(tzinfo=timezone.utc).astimezone(zone)
-    return when.strftime("%a %d %b %Y, %H:%M %Z") + ", or the recipient's next working hours after it"
+def _local(send_at: str, zone: ZoneInfo, step: int = 1, now: datetime | None = None) -> str:
+    """An email's earliest send in the owner's zone. A time already passed reads as the dashboard's table says it: the
+    email goes once approved (a follow-up after the email before it), with the time it had."""
+    at = datetime.fromisoformat(send_at).replace(tzinfo=timezone.utc)
+    stamp = at.astimezone(zone).strftime("%a %d %b %Y, %H:%M %Z")
+    if at <= (now or datetime.now(timezone.utc)):
+        after = " and after the email before it" if int(step or 1) > 1 else ""
+        return f"As soon as approved{after}, in the recipient's working hours (its earliest time, {stamp}, has passed)"
+    return stamp + ", or the recipient's next working hours after it"
 
 
 def _plan_inputs(con, v: dict, rows: list[dict], inputs: dict) -> None:
@@ -181,7 +202,8 @@ def contacted_canonical(con) -> dict[str, list[dict]]:
     return out
 
 
-def preview(con, item_ids=None, include=()) -> dict:
+def preview(con, item_ids=None, include=(), origin: str | None = None) -> dict:
+    """The batch preview. `origin` names the dashboard that made it (actions.preview binds it); chat gives none."""
     from . import plan
 
     s = settings.current(con)
@@ -202,7 +224,7 @@ def preview(con, item_ids=None, include=()) -> dict:
         _plan_inputs(con, v, rows, inputs)
     elif rows:
         _no_arms(con, rows)
-    shown = actions.preview(con, "approve_emails", 0, inputs)
+    shown = actions.preview(con, "approve_emails", 0, inputs, origin=origin)
     zone = ZoneInfo(s["timezone"])
     people = {p["id"]: p for p in sb.rows(
         "SELECT p.id, p.first_name, p.last_name, c.name AS company FROM prospects p LEFT JOIN companies c ON c.id=p.company_id")}
@@ -218,13 +240,27 @@ def preview(con, item_ids=None, include=()) -> dict:
         emails.append({"id": r["id"], "step": r["step"], "to": r["to_email"],
                        "person": " ".join(filter(None, [who.get("first_name"), who.get("last_name")])) or None,
                        "company": who.get("company"), "subject": r["subject"], "body": r["body"],
-                       "not_before": _local(r["send_at"], zone), "angle": why.get("angle"),
+                       "not_before": _local(r["send_at"], zone, r["step"]), "angle": why.get("angle"),
                        "sources": why.get("sources", []), "arm": bound.get(r["id"]),
                        "also_contacted": elsewhere.get(sendcheck.canonical(r["to_email"]), [])})
     if v and rows:
         emails.sort(key=lambda e: (e["arm"] or "", e["id"]))
         return {**shown, "emails": emails, "left_out": left, "split": _split(con, v, inputs, rows), "caveat": plan.CAVEAT}
     return {**shown, "emails": emails, "left_out": left}
+
+
+async def _approve(st, item_id: str, actor) -> int:
+    """Mark one email approved, only while it still waits for review. Chat's approval is Sellbird's own
+    (approved_by='you'); a dashboard's is marked with the dashboard's own actor, in the same single update."""
+    if actor not in DASHBOARD_ACTORS:
+        return await st.approve_outbox(item_id)
+    async with st._connect() as db:
+        cursor = await db.execute(
+            "UPDATE outbox SET status='approved', approved_by=?, error='', updated_at=? WHERE id=? AND "
+            "status='pending_review'",
+            (actor, datetime.now(timezone.utc).replace(tzinfo=None).isoformat(), item_id))
+        await db.commit()
+        return cursor.rowcount
 
 
 async def after_run(con, done: dict) -> dict:
@@ -239,9 +275,7 @@ async def after_run(con, done: dict) -> dict:
         if row and fingerprint(row) != done["approved"][item]:
             skipped.append({"id": item, "reason": "It changed after you approved it"})
             continue
-        # Sellbird's own approval: it sets approved_by='you', which its sender requires, and only
-        # acts on an email still waiting for review.
-        changed = await st.approve_outbox(item) if row else 0
+        changed = await _approve(st, item, done.get("actor")) if row else 0
         if changed:
             count += changed
         else:
@@ -253,6 +287,13 @@ async def after_run(con, done: dict) -> dict:
     else:
         nxt = "The sender sends these at their times. If it is not started, preview start_sender."
     return {"approved": count, "skipped": skipped, "next": nxt}
+
+
+def owner_skipped(n: int) -> str:
+    """The owner's words for emails a yes did not approve: no tool or action names."""
+    return (f"{n} of the emails you approved {'was' if n == 1 else 'were'} not approved: "
+            f"{'it' if n == 1 else 'they'} changed or {'was' if n == 1 else 'were'} already decided. Select "
+            f"{'it' if n == 1 else 'them'} on Sequences and approve again.")
 
 
 ACTIONS = {"approve_emails": (_describe, _apply)}

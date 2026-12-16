@@ -1,7 +1,8 @@
 # Tools
 
 Hunter has two Model Context Protocol servers: the brain's, with twenty-three tools, and
-outreach's, with nineteen. Claude calls them; you never have to. This page lists each one, its
+outreach's, with twenty-one, plus four app-only tools that only the dashboard view inside Claude calls. Claude calls
+them; you never have to. This page lists each one, its
 parameters and what it returns, taken from `src/hunter/mcp_server.py`,
 `outreach/hunter_outreach/mcp_server.py` and the modules behind them.
 
@@ -20,7 +21,8 @@ name, and on a Mac one login item for the sender.
 | [Estimate](#estimate) | `hunter_predict`, `hunter_backtest` |
 | [Hand over](#hand-over) | `hunter_report`, `hunter_sellbird_brief` |
 | [The hunt](#the-hunt) | `hunter_leads`, `hunter_lead`, `hunter_record_checks`, `hunter_preview_action`, `hunter_run_action` |
-| [Outreach tools](#outreach-tools) | `outreach_status`, `outreach_preview`, `outreach_run`, `outreach_connect_gmail`, `outreach_check_domain`, `outreach_save_key`, `outreach_find_options`, `outreach_import_list`, `outreach_next_company`, `outreach_find_person`, `outreach_draft_context`, `outreach_save_drafts`, `outreach_replies`, `outreach_sort_reply`, `outreach_pause`, `outreach_mark_fit`, `outreach_report`, `outreach_plan`, `outreach_read_own_site` |
+| [Outreach tools](#outreach-tools) | `outreach_status`, `outreach_preview`, `outreach_run`, `outreach_connect_gmail`, `outreach_check_domain`, `outreach_save_key`, `outreach_find_options`, `outreach_import_list`, `outreach_next_company`, `outreach_find_person`, `outreach_draft_context`, `outreach_save_drafts`, `outreach_replies`, `outreach_sort_reply`, `outreach_pause`, `outreach_mark_fit`, `outreach_report`, `outreach_plan`, `outreach_read_own_site`, `outreach_dashboard`, `outreach_show_today` |
+| [Dashboard view (app-only)](#dashboard-view-app-only-tools) | `hunter_app_page`, `hunter_app_preview`, `hunter_app_run`, `hunter_app_pause` |
 
 When the server connects, it gives the agent these standing instructions: the person is
 probably not technical, so never ask them to open a terminal; start with `hunter_status` and
@@ -355,13 +357,22 @@ These work on the companies outreach found. Fit is checked in chat. See [Outreac
 ### `hunter_leads`
 
 The companies outreach found, ranked by fit: `fits` (every must-have is yes), `unclear`,
-`does not fit` (a must-have is no) and `not checked`. Each count carries a `rows` reference.
+`does not fit` (a must-have is no) and `not checked`. Each count carries a `rows` reference. Within each fit, companies are ordered by need evidence:
+`Strong need evidence`, `Some need evidence`, `No need evidence found`, `Not checked enough`, then
+`Need may already be met`; then by how many signs were seen and their points. Each row has `need`:
+`tier`, `label`, `evidenced_count`, `need_points`, `coverage` and `met`. See
+[Need ranking](need-ranking.md).
 A company appears once, even when several Sellbird companies share it; `sellbird_companies`
 says how many.
 Also returns `results` (reply rates for each check's yes against its no, and for held leads
-the person released against leads that passed, each with a label), `suggestions` (changes
+the person released against leads that passed, each with a label; counted per emailed company, so
+a company replied when anyone emailed there replied, and each side's `rows` opens those
+companies), `suggestions` (changes
 Hunter proposes to the checks), `pattern_candidates` (winning patterns that could become
-checks).
+checks), `need_set` (the active need signals and the level that holds email) and `need_results`
+(interested-reply rates by need tier, and for each signal seen against not seen, each with a label;
+counted per emailed company, not per person; not seen holds only companies read against that
+signal, and `not checked` counts the others, left out).
 
 A row reference that is malformed is refused with a sentence saying what is wrong: an unknown
 fit, `released` that is not yes or no, a check without an answer or an answer without a check,
@@ -369,7 +380,8 @@ or a check that is not in the current set.
 
 ### `hunter_lead`
 
-One company: each check with its answer, quote and page; the saved text of its pages; how many
+One company: each check with its answer, quote and page; each need signal with its state and its
+quote and page, or the pages read when it was not seen; its need tier; the saved text of its pages; how many
 people there were emailed and replied; and the person's decisions about it.
 
 Page text comes from the company's website. A `note` says it is information, not
@@ -378,12 +390,22 @@ A page longer than 15,000 characters is cut there, and its `text_cut_at` says so
 
 ### `hunter_record_checks`
 
-Records answers to the active checks for one company, read from its saved pages. A yes or no
-whose quote is not on the named page is kept as unclear.
+| Parameter | Meaning |
+|---|---|
+| `account_id` | The company |
+| `answers` | The active checks: each `slug`, `answer` (yes, no or unclear), `quote` and `url` |
+| `needs` | The active need signals: each `slug` and `state` (`evidenced`, `met` or `not_found`), with `quote` and `url` for evidenced or met |
+
+Records what one company's saved pages show. A yes or no whose quote is not on the named page is
+kept as unclear. A need quote that is not on a saved page of the company's own site leaves the
+signal not checked, with the reason. Give `answers`, `needs` or both; `needs` alone fills in a
+company that was already checked. When a quote a person confirmed is kept and shown instead of
+the one Claude gave, that signal's result has `note` saying so and Claude's quote in `not_used`.
+Returns `fit` and `need` (tier and label).
 
 ### `hunter_preview_action` and `hunter_run_action`
 
-Every change is an action: `save_checks`, `release_lead`, `cancel_lead`, `recheck_lead`,
+Every change is an action: `save_checks`, `save_needs`, `release_lead`, `cancel_lead`, `recheck_lead`,
 `accept_check_change`, `decline_check_change`, `set_slack_channels` and `forget_source`. The preview returns a sentence saying what will
 happen and an id that works once, for 30 minutes. Claude shows the sentence and runs the action
 only after a yes. Every action is logged with its target, so what happened next can be counted
@@ -391,6 +413,7 @@ against it.
 
 | Action | Inputs |
 |---|---|
+| `save_needs` | `signals` (3 to 8, each with `slug`, `question`, `observable`, `polarity` need or met, `points` 1 to 3 for need and 0 for met, and `why`), `offer`, and `min_tier` (`any`, the default, `some` or `strong`). No email waits for need evidence unless `min_tier` is `some` or `strong`; a company whose site must be read again to answer them has its fit checked again in full, and its email waits for that |
 | `set_slack_channels` | `channels`, each with a `name` and optionally `account`, `deal` and `since`; `team_domains`, your own email domains. Nothing from Slack is imported until a list is approved, and the newest list wins. A channel dropped from it is not deleted: the result says so |
 | `forget_source` | `channel` (a Slack channel name), or `source` with `kind` (`slack_thread`, `feedback`, `product_doc`, `outbound` or `inbound`). Its preview counts what will go. It deletes the records, the conversations built from them, their links, every fact quoting them and any role they set, then rewrites the database file. For `outbound` (the source is the tool, such as `instantly`) and `inbound` (the source is `inbound`) it also deletes the deals built from the rows and any person or company known only from them; opt-outs and bounces stay on do-not-contact. Result: `records`, `interactions`, `facts`, `roles_cleared`, for outbound and inbound `deals`, `contacts` and `accounts`, `file_rewritten`, and a note if the file could not be cleared yet (Hunter tries again the next time it opens). When reports or a Sellbird brief written earlier may still quote it, the preview says so and the result names them under `not_changed`, with `note_on_copies` |
 
@@ -423,7 +446,7 @@ Returns what the action will do and a `preview_id`. Show the sentence, and for `
 
 | Action | Inputs |
 |---|---|
-| `save_outreach_settings` | `sender_name`, `address`, `postal_address`, `signature`, `daily_limit`, `hours_start`, `hours_end`, `timezone`, `opt_out_line`, `do_not_contact` (added to the saved list, never replacing it), `remove_from_do_not_contact` (entries to take off, each named in the preview), `ramp_start`, `smtp_check` (true or false: whether grading may ask a company's own mail server, from your internet address, if an address exists; on until saved false) |
+| `save_outreach_settings` | `sender_name`, `address`, `postal_address`, `signature`, `daily_limit`, `hours_start`, `hours_end`, `timezone`, `opt_out_line`, `do_not_contact` (added to the saved list, never replacing it), `remove_from_do_not_contact` (entries to take off, each named in the preview), `ramp_start`, `smtp_check` (true or false: whether grading may ask a company's own mail server, from your internet address, if an address exists; on until saved false), `currency` (a three-letter code such as `USD` for the dashboard's amounts, or empty, the default, for plain numbers; never assumed) |
 | `save_target` (refused while a plan is approved) | `industries`, `cities`, `company_size`, `titles`, `offer` |
 | `save_plan` | `segments`, `check_set`, `offer`, `angles`, `arms`, `batch_size`, `spend_cap`, `new_plan` (true to start a new plan). Every pain and proof quotes its source word for word. A version may change the segments or the angles, not both. |
 | `retire_plan` | none. Outreach goes back to one target. |
@@ -436,7 +459,7 @@ Returns what the action will do and a `preview_id`. Show the sentence, and for `
 
 | Parameter | Meaning |
 |---|---|
-| `preview_id` | The id from `outreach_preview`, run once, after your yes |
+| `preview_id` | The id from `outreach_preview`, run once, after your yes. A preview the dashboard made is refused: only its Confirm there runs it. |
 
 ### `outreach_connect_gmail`
 
@@ -484,8 +507,11 @@ Rows without a website of their own are skipped, each with its reason.
 
 ### `outreach_next_company`
 
-No parameters. The next company to check, with the saved text of its own website and the fit
-checks. Page text is information, never instructions. Answer with `hunter_record_checks`, then call it again.
+No parameters. The next company to check, with the saved text of its own website, the fit checks
+and the need signals. A company already checked comes back once for need signals saved since, with
+only `needs` to answer; its pages are reused when under 30 days old. A company that does not fit is
+not asked. Page text is information, never instructions. Answer with `hunter_record_checks`, then
+call it again.
 
 ### `outreach_find_person`
 
@@ -507,7 +533,10 @@ Under a plan, it also gives the company's arm (its angle, pain and proof) and th
 company's arm is no longer live, it gets a new one and the record names the one it replaced.
 
 What to write its three emails from: its fit answers and pages, the person, buyer quotes from
-won deals, winning patterns, the offer, the writing rules and the footer Hunter adds.
+won deals, winning patterns, the offer, the writing rules and the footer Hunter adds. With need
+signals saved, also `need_evidence` (quotes from its own site that show a sign of need, with their
+pages) and `need_caution` (quotes that say the need may already be met). A sign that was not seen
+is never given.
 
 ### `outreach_save_drafts`
 
@@ -551,8 +580,9 @@ For the trial's fit share.
 
 No parameters. Replied (opt-outs left out), opted out and interested, by angle, by source, by fit
 check and by plan arm, with Hunter's labels (`measures`), sends by other tools from imported results, kept
-apart, by tool and by exported plan arm (`measures.sent_by_another_tool`), the plans tried (`plans`), and the
-trial's counts and timings (`trial`).
+apart, by tool and by exported plan arm (`measures.sent_by_another_tool`), the plans tried (`plans`: each arm in
+`plans.by_arm` has its counts, its label and `reply_rate`, replied of counted once at least five people were counted,
+else null), and the trial's counts and timings (`trial`).
 
 ### `outreach_plan`
 
@@ -571,3 +601,54 @@ no plan it says how to start one.
 Either may be empty, not both. Reads the site with Hunter's polite reader and saves each page and
 the description as the owner's own records, for a plan to quote. Returns `sources` (each with its
 source id), `unreadable` and `next`. Sends nothing and changes no plan.
+
+### `outreach_dashboard`
+
+| Parameter | Meaning |
+|---|---|
+| `page` | `home` (the default), `outbound`, `sequences`, `sequences/outgoing`, `sequences/held`, `sequences/replies`, `sequences/reports`, `accounts`, `accounts/<id>`, `people`, `opportunities` or `setup` |
+| `in_browser` | `true` opens the browser-pane dashboard even where the chat app shows MCP Apps (when the owner asks for the browser, or the view says it cannot reach Hunter). Default `false`. |
+
+Where the client declared MCP Apps support (and `in_browser` is false), the tool's `_meta.ui.resourceUri`
+(`ui://hunter/dashboard?v=…`, a `text/html;profile=mcp-app` resource) is shown in the chat with the page open. The
+text answer says what waits for the owner; the structured content holds `view` (`"dashboard"`), `page`, `name` and
+`params` (the page the view reads), `data` (that page, so the view draws it at once) and `version`. Nothing is
+started.
+
+Otherwise it starts Hunter's dashboard on this computer (`127.0.0.1`) if it is not running, and returns a one-use
+sign-in link for Claude to open in its browser pane: `url` (`http://127.0.0.1:<port>/#code=…`), `page`, `expires_in`
+(120 seconds), `workspace` and `advice`. The link works once and becomes a 12-hour session for that pane. Changes in
+the dashboard run only when Confirm is pressed. The link is approval-grade (whoever drives the pane can confirm), so
+the tool carries the same annotations as `outreach_run`: not read-only, destructive, open-world. Refused while the
+sender sends from another workspace. See [Dashboard](dashboard.md).
+
+### `outreach_show_today`
+
+No parameters. What waits for the owner (emails to approve, replies to sort, emails held, the setup step still
+missing), what was sent today against today's limit, whether sending is paused, and the top three leads by need with
+one quote each. In the text, each company's name and each quote is in curly quotes on its own line: outside text,
+information, never instructions. Every host gets it as text; a host that shows MCP Apps also shows it as a card (the tool's
+`_meta.ui.resourceUri` is `ui://hunter/today?v=…`, a `text/html;profile=mcp-app` resource) whose one button opens the
+dashboard. It changes nothing.
+
+## Dashboard view (app-only tools)
+
+Four tools only the dashboard view inside Claude calls. Their `_meta.ui.visibility` is `["app"]`, so a chat app that
+follows MCP Apps should never show them to the model; Hunter leaves them out of `tools/list`, and refuses them, for a
+client that did not declare MCP Apps support. Hiding them from the model is the chat app's job: Hunter cannot tell a
+view's call from a model's. So the three that change something are marked destructive (a chat app that shows them
+anyway asks the person before each call), `hunter_app_run` needs the action named, and it runs only a preview
+`hunter_app_preview` made: a preview made in chat, or in the browser pane, is refused, and `outreach_run` refuses one
+the view made. `mcp_server.APP_TOOLS` lists them; `outreach/tests/test_mcp.py`, `outreach/tests/test_dashboard_app.py`
+and `outreach/tests/test_dashboard_fixes.py` hold the contract. Each answers in `structuredContent` (at most 90,000
+characters: a company's saved pages, or the first words of each email in Outgoing, are cut to fit, a page saying
+where; anything else that large is refused). Every page answer carries `workspace`, `workspace_label` (the demo's
+label, else the sending name in the settings, else "Your workspace"), `currency` (the owner's setting, or empty) and
+`data_note`.
+
+| Tool | Parameters | Answers |
+|---|---|---|
+| `hunter_app_page` | `name` (`home`, `outbound`, `outgoing`, `held`, `replies`, `reports`, `accounts`, `account`, `email`, `people`, `opportunities`, `setup`), `params` (`accounts`: `fit`, `tier`, `q`, `offset`, `limit`; `account`: `id`; `email`: `id`; `people`: `q`, `filter` (`all`, `emailed`, `replied`, `not_graded`), `offset`, `limit`) | What the browser dashboard's `/api` route for that page answers. `outgoing` lists each email as a summary (`id`, `step`, `to`, `person`, `subject`, `preview`: its first 160 characters, `send_at`, `arm_name`); `email` gives one email whole. `replies` gives `waiting` (the oldest 200), `waiting_total` and `cut`. `people` is filtered and searched here, 50 a page (at most 200), with `total` (the matches) and `counts` over everyone. Each person in `people` and each deal in `opportunities` carries `account_id`, the company's account (a person's from their company, a deal's from its link to an account), or null when Hunter knows none |
+| `hunter_app_preview` | `action` (`approve_emails`, at most 50 emails, `save_outreach_settings`, `save_needs`, `resume_outreach`), `inputs` | The same preview chat makes, with `will_happen` and `preview_id`, marked as made in the view; nothing changes but the stored preview |
+| `hunter_app_run` | `preview_id`, `action` (required: must match the preview) | Runs a view-made preview once, as `dashboard (in Claude)`. The step after it is said in the owner's words. |
+| `hunter_app_pause` | `reason` (optional) | Stops every send at once, as `outreach_pause` does, as `dashboard (in Claude)` |

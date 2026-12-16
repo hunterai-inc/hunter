@@ -1,5 +1,5 @@
 import pytest
-from conftest import BOOKING, CHECKS, TEAM
+from conftest import BOOKING, CHECKS, NEED_PAGE, NEED_URL, NEEDS, TEAM, need
 from mcp.server.mcpserver.exceptions import ToolError
 
 from hunter import analyze, checks, mcp_server
@@ -68,3 +68,44 @@ def test_hunter_leads_ranks_the_leads_once(con, lead, monkeypatch):
     listed = mcp_server.hunter_leads()
     assert len(calls) == 1
     assert listed["counts"]["not checked"] == {"value": 1, "shown": "1", "label": "companies", "rows": "leads?fit=not+checked"}
+
+
+def test_need_signals_are_saved_answered_and_ranked_from_chat(con, lead):
+    shown = mcp_server.hunter_preview_action("save_needs", 0, {"signals": NEEDS, "offer": "AI receptionists"})
+    assert "only change the order of leads that fit" in shown["will_happen"]
+    mcp_server.hunter_run_action(shown["preview_id"])
+    checks.save_page(con, lead, NEED_URL, NEED_PAGE)
+    con.commit()
+    out = mcp_server.hunter_record_checks(lead, needs=[need("voicemail_language"), need("call_to_book")])
+    assert "answers" not in out and out["needs"]["voicemail_language"]["state"] == "evidenced"
+    assert out["need"]["label"] == "Strong need evidence" and out["fit"] == "not checked"
+    listed = mcp_server.hunter_leads()
+    assert listed["leads"][0]["need"]["tier"] == "strong" and listed["need_set"]["min_tier"] == "any"
+    assert listed["need_results"]["decided"] == 0 and listed["need_results"]["by_tier"]
+    detail = mcp_server.hunter_lead(lead)
+    assert [n["state"] for n in detail["needs"]] == ["evidenced", "evidenced", "not_checked", "not_checked"]
+    with pytest.raises(ToolError, match="Give answers to the checks, needs, or both"):
+        mcp_server.hunter_record_checks(lead)
+
+
+def test_needs_that_fail_validation_leave_the_answers_in_the_same_call_unwritten(con, lead):
+    mcp_server.hunter_run_action(mcp_server.hunter_preview_action(
+        "save_checks", 0, {"checks": CHECKS, "offer": "AI receptionists"})["preview_id"])
+    checks.save_page(con, lead, BOOKING_URL, BOOKING)
+    con.commit()
+    no = [{"slug": "phone_only_booking", "answer": "no", "quote": "We take appointments by phone only.",
+           "url": BOOKING_URL}]
+    with pytest.raises(ToolError, match="no need signals yet"):
+        mcp_server.hunter_record_checks(lead, no, [need("voicemail_language")])
+    assert con.execute("SELECT COUNT(*) FROM fact").fetchone()[0] == 0
+    assert mcp_server.hunter_lead(lead)["fit"] == "not checked"
+    mcp_server.hunter_run_action(mcp_server.hunter_preview_action(
+        "save_needs", 0, {"signals": NEEDS, "offer": "AI receptionists"})["preview_id"])
+    with pytest.raises(ToolError, match="given twice"):
+        mcp_server.hunter_record_checks(lead, no, [need("voicemail_language"), need("voicemail_language")])
+    assert mcp_server.hunter_lead(lead)["fit"] == "not checked"
+
+
+def test_the_record_checks_description_says_a_needs_list_records_only_what_it_names():
+    text = " ".join(mcp_server.hunter_record_checks.__doc__.split())
+    assert "Only the signals you name are recorded" in text and "at most 400 characters" in text

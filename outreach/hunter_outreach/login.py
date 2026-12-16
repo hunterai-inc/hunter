@@ -116,3 +116,17 @@ async def after_run(con, done: dict) -> dict:
 
 ACTIONS = {"start_sender": (_describe, _apply)}
 HOOKS = {"start_sender": after_run}
+
+
+def elsewhere() -> str | None:
+    """The workspace the background sender sends from, when it is not the active one (the demo switches it)."""
+    pinned = sender_workspace()
+    return pinned if pinned and pinned != store.active_workspace() else None
+
+
+def refusal(pinned: str) -> str:
+    active = store.active_workspace()
+    demo = " (the demo is on)" if active == "demo" else ""
+    return (f"Hunter's sender sends from the '{pinned}' workspace, but the '{active}' workspace is active{demo}. "
+            "Outreach works only on the sender's own workspace, so nothing was done. Stop the demo first "
+            "(hunter_demo with action stop). \"Pause outreach\" still pauses the sender at once.")

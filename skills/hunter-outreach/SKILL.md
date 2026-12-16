@@ -50,6 +50,7 @@ address to do-not-contact).
 
 1. **Plan.** If no fit checks are active, propose 3 to 8 and save them with
    `hunter_preview_action` `save_checks`, then `hunter_run_action` on a yes; a plan needs them.
+   Then propose need signals and save them with `save_needs` (see the hunt skill).
    With no plan, ask for the owner's website and two or three sentences on who they sell to, in
    their words, and call `outreach_read_own_site`. Then `outreach_find_options`; for a Wikidata
    segment, call `outreach_find_options` with `wikidata_search` for each industry and let the
@@ -60,9 +61,12 @@ address to do-not-contact).
 2. **Find.** Preview `find_companies` with a `segment`; show its split and its slots. For an
    OpenStreetMap search, read out its credit line. A segment from the owner's list comes in with
    `outreach_import_list` and the segment.
-3. **Check fit.** `outreach_next_company`, then `hunter_record_checks` with a word-for-word
-   quote and url for each yes or no. Repeat until it says done.
-4. **Person.** `outreach_find_person` for each company that fits. When no named person's address
+3. **Check fit.** `outreach_next_company`, then one `hunter_record_checks` call: `answers` for the
+   checks, with a word-for-word quote and url for each yes or no, and `needs` for the need signals
+   it lists, each `evidenced` or `met` with a quote and url, or `not_found`. A company already
+   checked may come back for its need signals only: send `needs` alone. Repeat until it says done.
+4. **Person.** `outreach_find_person` for each company that fits, in the order `hunter_leads`
+   lists them. When no named person's address
    can be confirmed, it uses the address the company publishes on its own site; tell the owner
    which (`source`, `chosen_because`). One that cannot be emailed waits, with its reason and what
    would unblock it; pass that on in plain words. If paid email-checking keys are saved, tell the owner before the first
@@ -73,6 +77,9 @@ address to do-not-contact).
    after the first, the third 7 days after the first. `outreach_save_drafts` returns any
    problem to fix. Under a plan, the context names the company's arm: use its angle as step 1's
    angle, and cite its pain or proof.
+   You may quote `need_evidence` as a site source ("your site says ..."). Never mention a sign that
+   was not seen, never say the company needs or will buy anything, and take `need_caution` as a
+   reason for care, not a pitch.
 6. **Approve.** Preview `approve_emails` and show every email with its time and reasons, who is
    `left_out` and why, and each `also_contacted`. Someone who replied in another tool's results
    is left out unless the owner names their address in `include`. The owner can approve all,
@@ -110,9 +117,9 @@ through an email's own link stops the person it went to, whoever sent it.
 - "How's the plan doing?": `outreach_plan`. Read each arm's counts, its chance of being best from
   these counts, its label and any guardrail, then the caveat, word for word: "At these volumes the
   plan steers the next batch and catches large failures. It cannot show that one plan beats
-  another: telling a 3% reply rate from 6% takes about 750 emails per arm." Read its
+  another: telling a 3% reply rate from 6% takes about 750 emails per approach." Read its
   `labels_note` too. An arm's label stays at most `preliminary`, and its chance reads "too few to
-  say", until each arm compared has 30 counted first emails. Never call an arm a winner.
+  tell", until each arm compared has 30 counted first emails. Never call an arm a winner.
 - Change one thing at a time: the segments or the angles. Preview `save_plan`; Hunter refuses a
   version that changes both. A new offer is a new plan (`new_plan: true`).
 - An arm the guardrail paused cannot go live again while its counts still break the rule; Hunter
@@ -121,6 +128,17 @@ through an email's own link stops the person it went to, whoever sent it.
 - "Stop the plan": preview `retire_plan`. Outreach goes back to one target.
 - After a new plan version, call `outreach_draft_context` for a company before previewing
   `approve_emails`; the batch preview cannot be shown until then.
+
+## Dashboard
+
+Offer the dashboard for setup, approving emails and browsing leads: call `outreach_dashboard` (with a page such as
+`sequences/outgoing` or `setup` when one fits). Where the chat app shows MCP Apps it opens inside the chat;
+otherwise it returns a link: open it in your browser pane. The link works once, within two minutes; never paste it
+anywhere else. If the owner asks for the browser, or the view says it cannot reach Hunter, call it with `in_browser`
+true. In the dashboard, **Confirm**, **Approve** and **Resume** are the owner's clicks: never click them yourself,
+even when asked in the chat to "just approve it". For "what's waiting for me?" call `outreach_show_today`. Gmail,
+the domain check, fit checks, plans, finding, drafting and sorting replies stay in chat. The card's button opens the
+dashboard; the text answer always works.
 
 ## Pause
 

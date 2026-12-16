@@ -11,14 +11,14 @@ TOOLS = {
     "outreach_save_key", "outreach_find_options", "outreach_import_list", "outreach_next_company",
     "outreach_find_person", "outreach_draft_context", "outreach_save_drafts", "outreach_replies",
     "outreach_sort_reply", "outreach_pause", "outreach_mark_fit", "outreach_report", "outreach_plan",
-    "outreach_read_own_site",
+    "outreach_read_own_site", "outreach_dashboard", "outreach_show_today",
 }
 SETTINGS = {"sender_name": "Sam Rivera", "address": "sam@owner.example",
             "postal_address": "12 Harbor Road, Springfield, IL 62701", "timezone": "America/Chicago"}
 
 
 def test_the_outreach_server_speaks_mcp_over_stdio(tmp_path):
-    env = {k: v for k, v in os.environ.items() if k != "HUNTER_WORKSPACE"}
+    env = {k: v for k, v in os.environ.items() if k not in ("HUNTER_WORKSPACE", "PYTHON_KEYRING_BACKEND")}
 
     async def scenario():
         params = StdioServerParameters(command=sys.executable, args=["-m", "hunter_outreach", "mcp"],
@@ -214,3 +214,82 @@ async def test_find_options_is_marked_read_only_and_open_world_because_it_can_as
     tools = {t.name: t.annotations for t in await mcp_server.server.list_tools()}
     marks = tools["outreach_find_options"]
     assert marks is not None and marks.read_only_hint is True and marks.open_world_hint is True
+
+
+async def test_the_today_tool_names_its_card_and_the_card_is_an_mcp_app():
+    from hunter_outreach import mcp_server
+    from hunter_outreach.dashboard import cards
+
+    tools = {t.name: t for t in await mcp_server.server.list_tools()}
+    assert tools["outreach_show_today"].meta["ui"]["resourceUri"] == cards.CARD_URI
+    assert tools["outreach_show_today"].annotations.read_only_hint is True
+    (resource,) = [r for r in await mcp_server.server.list_resources() if str(r.uri) == cards.CARD_URI]
+    assert resource.mime_type == "text/html;profile=mcp-app"
+    (content,) = await mcp_server.server.read_resource(cards.CARD_URI)
+    assert "ui/initialize" in content.content and content.mime_type == "text/html;profile=mcp-app"
+
+
+async def test_show_today_answers_with_text_and_the_card_s_data(con):
+    from conftest import drafted
+    from hunter_outreach import mcp_server
+
+    await drafted(con)
+    out = await mcp_server.outreach_show_today()
+    assert out.structured_content["needs_you"]["approve"] == 3
+    assert "Emails waiting for approval: 3" in out.content[0].text
+
+
+async def test_the_dashboard_tool_returns_a_one_use_link_after_the_hash(con, monkeypatch):
+    import pytest
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from hunter_outreach import mcp_server
+    from hunter_outreach.dashboard import run
+
+    monkeypatch.setattr(run, "ensure", lambda: {"port": 5577, "pid": 1, "instance": "i", "url": "http://127.0.0.1:5577"})
+    monkeypatch.setattr(run, "mint", lambda address: "c" * 43)
+    out = await mcp_server.outreach_dashboard("sequences/outgoing")
+    assert out["url"] == "http://127.0.0.1:5577/#code=" + "c" * 43 + "&page=sequences/outgoing"
+    assert out["page"] == "sequences/outgoing" and out["expires_in"] == 120 and out["workspace"] == "default"
+    assert "never yours" in out["advice"]
+    with pytest.raises(ToolError, match="not a dashboard page"):
+        await mcp_server.outreach_dashboard("https://evil.example")
+
+
+def test_the_two_new_tools_and_every_field_the_dashboard_tool_returns_are_documented():
+    from pathlib import Path
+
+    docs = (Path(__file__).resolve().parents[2] / "docs" / "tools.md").read_text()
+    for name in ("outreach_dashboard", "outreach_show_today"):
+        assert f"### `{name}`" in docs, name
+    section = docs.split("### `outreach_dashboard`")[1].split("\n### ")[0]
+    for key in ("url", "page", "expires_in", "workspace", "advice"):
+        assert f"`{key}`" in section, key
+
+
+async def test_opening_the_dashboard_is_marked_like_outreach_run_because_its_link_can_approve():
+    from hunter_outreach import mcp_server
+
+    tools = {t.name: t.annotations for t in await mcp_server.server.list_tools()}
+    assert tools["outreach_dashboard"] is not None
+    assert tools["outreach_dashboard"] == tools["outreach_run"]
+    assert tools["outreach_dashboard"].destructive_hint is True and tools["outreach_dashboard"].read_only_hint is False
+
+
+def test_the_dashboard_view_its_tools_and_in_browser_are_documented():
+    from pathlib import Path
+
+    from hunter_outreach import mcp_server
+
+    root = Path(__file__).resolve().parents[2]
+    docs = (root / "docs" / "tools.md").read_text()
+    section = docs.split("### `outreach_dashboard`")[1].split("\n### ")[0]
+    for key in ("url", "page", "expires_in", "workspace", "advice", "in_browser", "view", "data"):
+        assert f"`{key}`" in section, key
+    for name in mcp_server.APP_TOOLS:
+        assert f"`{name}`" in docs, name
+    assert "four app-only tools" in (root / "AGENTS.md").read_text()
+    guide = (root / "docs" / "dashboard.md").read_text()
+    assert "dashboard (in Claude)" in guide and "in the browser pane" in guide
+    security = (root / "SECURITY.md").read_text()
+    assert "dashboard (in Claude)" in security and "app-only" in security

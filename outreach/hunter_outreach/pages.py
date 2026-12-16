@@ -140,15 +140,17 @@ def on_site(host: str, domain: str) -> bool:
 
 
 def likely_links(html: str, base: str, domain: str) -> list[str]:
-    """Links on the company's site whose words or path suggest booking, contact, team, hours, services or prices, best first."""
+    """Links on the company's site whose words or path suggest booking, contact, team, hours, services or prices, best
+    first. /contact and /contact/ are one page."""
     seen, scored = set(), []
     for anchor in BeautifulSoup(html, "html.parser").find_all("a", href=True):
         url = urljoin(base, anchor["href"]).split("#")[0]
         parsed = urlparse(url)
+        key = parsed._replace(path=parsed.path.rstrip("/")).geturl()
         if parsed.scheme not in ("http", "https") or not on_site(parsed.hostname or "", domain) \
-                or parsed.path in ("", "/") or url in seen:
+                or parsed.path in ("", "/") or key in seen:
             continue
-        seen.add(url)
+        seen.add(key)
         words = f"{anchor.get_text(' ')} {parsed.path}"
         if NOT_USEFUL.search(words):
             continue
@@ -156,6 +158,9 @@ def likely_links(html: str, base: str, domain: str) -> list[str]:
         if rank is not None:
             scored.append((rank, len(scored), url))
     return [url for _, _, url in sorted(scored)][: MAX_PAGES - 1]
+
+
+PLAIN_HTTP = "the website sends visitors to an unencrypted http address, which Hunter never reads"
 
 
 class _Skip(Exception):
@@ -219,6 +224,9 @@ class _Reader:
                 return reply
             url = urljoin(url, reply.location)
             if not self.in_family(url):
+                parsed = urlparse(url)
+                if parsed.scheme == "http" and on_site(parsed.hostname or "", self.domain):
+                    raise _Skip(PLAIN_HTTP)
                 raise _Skip("the website sends visitors to another site")
         return reply
 
@@ -231,7 +239,7 @@ class _Reader:
             except _Skip as skip:
                 if skip.why == PRIVATE:
                     raise Unreadable(PRIVATE) from None
-                reply = None
+                raise Unreadable(f"its robots.txt could not be read: {skip.why}") from None
             if reply is None or reply.body is None or reply.status >= 500 or reply.status in REDIRECTS:
                 raise Unreadable("its robots.txt could not be read")
             if reply.status == 429:  # "slow down": not a robots.txt that allows everything
@@ -241,6 +249,8 @@ class _Reader:
             if reply.status in (401, 403):  # as Python's own robots reader treats it: read nothing
                 parser.disallow_all = True
             self.rules[origin] = parser
+            final = urlparse(reply.url)  # a robots.txt reached by a redirect is that origin's own: not read again
+            self.rules.setdefault(f"{final.scheme}://{final.netloc}", parser)
         return self.rules[origin]
 
     async def page(self, url: str) -> tuple[str, str]:
@@ -271,6 +281,8 @@ async def read_site(domain: str, client: httpx.AsyncClient, sleep=asyncio.sleep)
         try:
             page_url, page_html = await reader.page(url)
         except (_Skip, Unreadable):  # one page we may not or cannot read does not spoil the rest
+            continue
+        if any(p["url"].rstrip("/") == page_url.rstrip("/") for p in found):  # two links that land on one page
             continue
         found.append({"url": page_url, "text": text_of(page_html), "html": page_html})
     if sum(len(p["text"]) for p in found) < MIN_TEXT:

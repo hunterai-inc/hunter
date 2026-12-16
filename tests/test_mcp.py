@@ -52,6 +52,9 @@ def test_the_server_speaks_mcp_over_stdio(tmp_path):
     body = lambda result: json.loads(result.content[0].text)
     assert out["names"] == TOOLS
     assert "never say a deal will close or a person will reply" in out["instructions"]
+    assert "never say a company will buy" in out["instructions"]
+    assert "holds email only below the level the owner chose" in out["instructions"]
+    assert "only orders" not in out["instructions"]
     assert not out["imported"].is_error and body(out["status"])["objects"]["deal"] == 40
     assert "text" in body(out["next"]) and body(out["next"])["remaining"] > 0
     assert body(out["counted"])["rows"] == [[40]]

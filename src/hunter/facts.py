@@ -13,6 +13,7 @@ from .ingest import RECORD_KIND, fact_target, upsert_object
 from .store import log, now, ontology
 
 MIN_QUOTE = 12
+MAX_NEED_QUOTE = 400  # a need quote is a line from a page, never the page
 PRODUCT_DOC = "A product doc is your own text, not a buyer's. Hunter does not store buyer facts from it."
 READ_KINDS = ("conversation", "slack_thread", "feedback")
 ACROSS_MESSAGES = "In a Slack thread, a quote must sit inside one message, not run across two."
@@ -27,6 +28,16 @@ QUOTE_MARKS = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
 def _flat(text: str) -> str:
     """Lower-case, straight quote marks, single spaces: what the quote check compares."""
     return " ".join(text.lower().translate(QUOTE_MARKS).split())
+
+
+def overlaps(a: str, b: str) -> bool:
+    """Whether two quotes share their words: one holds the other, or they share a run of at least half the shorter
+    one (and at least MIN_QUOTE characters), compared as the quote check compares."""
+    short, long = sorted((_flat(a), _flat(b)), key=len)
+    if not short:
+        return False
+    n = min(len(short), max(MIN_QUOTE, len(short) // 2))
+    return any(short[i:i + n] in long for i in range(len(short) - n + 1))
 
 
 def normalise_value(value) -> str:
@@ -46,7 +57,8 @@ def vocabulary(con) -> dict[str, list[str]]:
     """Values already in use for each fact type, most used first, so labels stay consistent."""
     out: dict[str, list[str]] = {}
     rows = con.execute(
-        "SELECT predicate, value, COUNT(*) n FROM fact WHERE status != 'rejected'"
+        "SELECT predicate, value, COUNT(*) n FROM fact WHERE status != 'rejected' AND value NOT LIKE '% (replaced %'"
+        " AND value NOT LIKE '% (earlier question%'"
         " GROUP BY predicate, value ORDER BY n DESC, value"
     )
     for row in rows:
@@ -223,15 +235,11 @@ def review(con, fact_id: int, verdict: str, actor: str = "human") -> None:
 
 
 CHECK_ANSWERS = ("yes", "no")
+NEED_VALUES = ("evidenced", "met")
 
 
-def record_check(con, account_id: int, slug: str, answer: str, quote: str, page_id: int, actor: str = "agent") -> str | None:
-    """Store one yes or no answer to a check, with its quote checked against a saved page of that company.
-
-    Returns None when stored, else the reason it was refused. Does not commit.
-    """
-    if answer not in CHECK_ANSWERS:
-        return "The answer must be yes or no."
+def _page_fact(con, account_id: int, predicate: str, value: str, quote: str, page_id: int, actor: str) -> str | None:
+    """Store one fact read from a saved page of this company, with its quote checked against the page. Does not commit."""
     page = con.execute("SELECT text, payload FROM source_record WHERE id=? AND kind='web_page'", (page_id,)).fetchone()
     if not page or json.loads(page["payload"]).get("account_id") != account_id:
         return "That page was not saved for this company."
@@ -242,9 +250,65 @@ def record_check(con, account_id: int, slug: str, answer: str, quote: str, page_
     con.execute(
         "INSERT OR IGNORE INTO fact(object_id, predicate, value, status, source_record_id, quote, created_at, created_by)"
         " VALUES (?,?,?,?,?,?,?,?)",
-        (account_id, f"check:{slug}", answer, "extracted", page_id, quote, now(), actor),
+        (account_id, predicate, value, "extracted", page_id, quote, now(), actor),
     )
     return None
+
+
+def record_check(con, account_id: int, slug: str, answer: str, quote: str, page_id: int, actor: str = "agent") -> str | None:
+    """Store one yes or no answer to a check, with its quote checked against a saved page of that company.
+
+    Returns None when stored, else the reason it was refused. Does not commit.
+    """
+    if answer not in CHECK_ANSWERS:
+        return "The answer must be yes or no."
+    return _page_fact(con, account_id, f"check:{slug}", answer, quote, page_id, actor)
+
+
+NEED_QUOTE_TOO_LONG = f"A need quote must be at most {MAX_NEED_QUOTE} characters: one line from the page, not the page."
+NEED_QUOTE_REJECTED = "That quote was rejected for this company."
+
+
+def record_need(con, account_id: int, slug: str, value: str, quote: str, page_id: int, actor: str = "agent") -> str | None:
+    """Store one need finding, evidenced or met, with its quote checked against a saved page of that company.
+
+    A quote that shares its words with one a person rejected for this company and signal (while it asks the same
+    question) is refused, whatever page
+    it cites. A different quote on the page of a rejected one is stored: the rejected row is kept, under a value
+    of its own, and so is a confirmed row whose quote is no longer on the page. Returns None when stored, else the
+    reason it was refused. Does not commit.
+    """
+    if value not in NEED_VALUES:
+        return "A need finding must be evidenced or met."
+    quote, predicate = quote.strip(), f"need:{slug}"
+    if len(" ".join(quote.split())) > MAX_NEED_QUOTE:
+        return NEED_QUOTE_TOO_LONG
+    rejected = con.execute("SELECT quote FROM fact WHERE object_id=? AND predicate=? AND status='rejected'"
+                           " AND value NOT LIKE '% (earlier question%'", (account_id, predicate))
+    if any(overlaps(r["quote"], quote) for r in rejected):
+        return NEED_QUOTE_REJECTED
+    page = con.execute("SELECT text FROM source_record WHERE id=? AND kind='web_page'", (page_id,)).fetchone()
+    held = con.execute(
+        "SELECT id, quote, status FROM fact WHERE object_id=? AND predicate=? AND value=? AND source_record_id=?",
+        (account_id, predicate, value, page_id)).fetchone()
+    if held and page and quote_problem(quote, page["text"] or "", "page") is None and (
+            held["status"] == "rejected" or quote_problem(held["quote"], page["text"] or "", "page") is not None):
+        # the page's slot is free for the new quote; the old row, and the review of it in the event log, stay
+        con.execute("UPDATE fact SET value=? WHERE id=?", (f"{value} (replaced {held['id']})", held["id"]))
+    return _page_fact(con, account_id, predicate, value, quote, page_id, actor)
+
+
+EARLIER_QUESTION = " (earlier question, need set {})"
+
+
+def retire_needs(con, slugs: list[str], need_set: int) -> None:
+    """Set aside every company's need findings for these signals, because each now asks another question or has the
+    other polarity: confirmed, rejected or not, they answered the old one. Each row is kept, under a value of its
+    own, with its review in the event log; none counts again. Does not commit."""
+    con.executemany(
+        "UPDATE fact SET value = value || ? WHERE predicate=? AND (value LIKE 'evidenced%' OR value LIKE 'met%')"
+        " AND value NOT LIKE '% (earlier question%'",
+        [(EARLIER_QUESTION.format(int(need_set)), f"need:{slug}") for slug in slugs])
 
 
 def clear_checks(con, account_id: int, slugs: list[str]) -> None:
@@ -253,3 +317,13 @@ def clear_checks(con, account_id: int, slugs: list[str]) -> None:
         "DELETE FROM fact WHERE object_id=? AND predicate=? AND status='extracted'",
         [(account_id, f"check:{slug}") for slug in slugs],
     )
+
+
+def clear_needs(con, account_id: int, slugs: list[str] | None = None) -> None:
+    """Forget the model's earlier need findings for this company before a new reading, for these signals or (None)
+    every one. A person's review is kept."""
+    if slugs is None:
+        con.execute("DELETE FROM fact WHERE object_id=? AND predicate LIKE 'need:%' AND status='extracted'", (account_id,))
+        return
+    con.executemany("DELETE FROM fact WHERE object_id=? AND predicate=? AND status='extracted'",
+                    [(account_id, f"need:{slug}") for slug in slugs])

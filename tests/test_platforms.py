@@ -445,6 +445,19 @@ def test_results_from_another_tool_or_sent_before_the_export_are_not_linked(con)
     assert all(r["via_export"] is None for r in platforms.history(con))
 
 
+def test_a_send_dated_one_local_day_before_the_utc_export_day_still_links(con, tmp_path):
+    # An owner behind UTC exports on the evening of 12-15 local time; the log stamps it 12-16 UTC.
+    exported_on(con, "2026-12-16T03:00:00Z", "smartlead", [("ana@quill.example", "arm-1"), ("ben@reed.example", "arm-2")])
+    path = tmp_path / "smartlead.csv"
+    path.write_text("email,campaign_name,sequence_number,sent_time\n"
+                    "ana@quill.example,Pacific,1,2026-12-15T19:30:00\n"
+                    "ben@reed.example,Pacific,1,2026-12-14T19:30:00\n")
+    platforms.import_outbound(con, path, layout="smartlead")
+    by = {r["email"]: r["via_export"] for r in platforms.history(con)}
+    assert by["ana@quill.example"] == {"tool": "smartlead", "plan": 3, "version": 1, "arm": "arm-1"}
+    assert by["ben@reed.example"] is None
+
+
 def test_contacted_lists_who_another_tool_emailed(con):
     platforms.import_outbound(con, FIXTURES / "instantly.csv")
     got = platforms.contacted(con)

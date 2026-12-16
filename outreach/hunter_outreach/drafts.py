@@ -33,6 +33,9 @@ RULES = (
 PLAN_RULE = ("Under a plan, step 1's angle is the arm's angle name, exactly, and the emails cite the arm's pain or proof "
              "as a source: {kind: buyer, fact_id, quote} for a fact, or {kind: owner_page or owner_description, "
              "source_id, quote} for the owner's own words.")
+NEED_RULE = ("Need evidence is quoted from this company's own site: cite it as a site source if you use it. Never "
+             "mention a sign that was not seen, never say the company needs or will buy anything, and take a need "
+             "caution as a reason for care, not a pitch.")
 
 
 def _won_facts(con, limit: int | None = None, fact_id: int | None = None) -> list[dict]:
@@ -62,14 +65,27 @@ def buyer_quotes(con) -> list[dict]:
 IMPORTED = analyze.IMPORTED_ORIGINS
 
 
-def _person(con, account_id: int) -> dict | None:
+OTHER_COMPANY = "the address Hunter found belongs to a person Sellbird keeps at another company"
+
+
+def _found(con, account_id: int) -> tuple[dict | None, dict | None]:
+    """Hunter's latest find for this company, and the person it names when that person is Sellbird's person at this
+    company. Sellbird keeps one person per address, so an address shared by two companies is the other company's
+    person: then there is no person here (fail closed)."""
     row = con.execute("SELECT payload FROM event WHERE type='person_found' AND json_extract(payload, '$.target')=?"
                       " ORDER BY id DESC LIMIT 1", (f"account:{account_id}",)).fetchone()
     found = json.loads(row["payload"]) if row else None
     if not found or not found["sendable"] or not found["prospect"]:
-        return None
-    people = sb.rows("SELECT id, first_name, last_name, email, title FROM prospects WHERE id=?", (found["prospect"],))
-    return people[0] if people else None
+        return found, None
+    people = sb.rows("SELECT id, first_name, last_name, email, title, company_id FROM prospects WHERE id=?",
+                     (found["prospect"],))
+    if not people or checks.account_for_company(con, people[0]["company_id"]) != account_id:
+        return found, None
+    return found, {k: v for k, v in people[0].items() if k != "company_id"}
+
+
+def _person(con, account_id: int) -> dict | None:
+    return _found(con, account_id)[1]
 
 
 def footer(s: dict) -> str:
@@ -97,11 +113,11 @@ def _why_no_person(con, account_id: int) -> str:
     """The reason from Hunter's latest find, and what would unblock it; or, when nobody was looked for, the step."""
     from . import people
 
-    row = con.execute("SELECT payload FROM event WHERE type='person_found' AND json_extract(payload, '$.target')=?"
-                      " ORDER BY id DESC LIMIT 1", (f"account:{account_id}",)).fetchone()
-    if not row:
+    found, _ = _found(con, account_id)
+    if not found:
         return "Use outreach_find_person first."
-    found = json.loads(row["payload"])
+    if found["sendable"] and found["prospect"]:
+        return f"{OTHER_COMPANY[0].upper()}{OTHER_COMPANY[1:]}. {people.unblock(con)}"
     reason = (found.get("reason") or "Hunter's last search found no address it may email").rstrip(".")
     return f"{reason}. {people.unblock(con)}"
 
@@ -128,6 +144,14 @@ def context(con, account_id: int, *, now: datetime | None = None) -> dict:
     }
     if arm:
         out.update(arm=_arm_out(arm), offer=plan.current(con)["offer"], rules=(*RULES, PLAN_RULE))
+    # only what was seen, with its quote: a sign not seen never reaches the drafter
+    seen = [n for n in detail["needs"] if n["state"] in ("evidenced", "met")]
+    out["need_evidence"] = [{"signal": n["question"], "quote": n["quote"], "url": n["url"]}
+                            for n in seen if n["state"] == "evidenced"]
+    out["need_caution"] = [{"signal": n["question"], "quote": n["quote"], "url": n["url"]}
+                           for n in seen if n["state"] == "met"]
+    if detail["needs"]:
+        out["rules"] = (*out["rules"], NEED_RULE)
     return out
 
 

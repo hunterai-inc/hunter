@@ -53,7 +53,8 @@ Execution acts on it.
 | Intelligence | **Answer in chat** | "Why are we losing deals?" gets counts with their denominators and the quotes behind them. Three goals: who buys, who books a meeting, who replies. | [Tools](docs/tools.md) |
 | Intelligence | **Write the report** | One HTML page and a text file with the same numbers, saved on your computer. | [The report](docs/how-it-works.md#the-report) |
 | Execution | **Find and email new customers** | Hunter finds companies from a free map search (OpenStreetMap), Wikidata, a paid provider you approve, or your own list. It checks each one's fit from its own website, drafts the emails with you, and sends only what you approved, from your own Gmail. | [Setting up outreach](docs/setup-outreach.md) · [Outreach](docs/outreach.md) |
-| Execution | **A GTM plan that adapts to your results** | Hunter keeps a written plan: who to look for, what to say, and how to split each batch between two or three ways of doing it. Once each person's reply window closes, the next split tilts towards what gets interested replies; every arm keeps at least 20% of a batch, and an arm with too many opt-outs or bounces pauses itself. You approve every change to the plan. At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm. | [Outreach](docs/outreach.md#the-gtm-plan) |
+| Execution | **Rank leads by need evidence** | Among companies that fit, Hunter puts first the ones whose own website shows signs of the problem you solve, such as "leave a message" or a job ad for the role you replace. Every sign comes with its quote and page. It is a ranking, not a prediction: Hunter shows how each tier replies to your own emails. | [Need ranking](docs/need-ranking.md) |
+| Execution | **A GTM plan that adapts to your results** | Hunter keeps a written plan: who to look for, what to say, and how to split each batch between two or three ways of doing it. Once each person's reply window closes, the next split tilts towards what gets interested replies; every arm keeps at least 20% of a batch, and an arm with too many opt-outs or bounces pauses itself. You approve every change to the plan. At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per approach. | [Outreach](docs/outreach.md#the-gtm-plan) |
 | Execution | **Work beside the outbound tool you already use** | Hunter imports the results you export from Instantly, Smartlead, lemlist, Apollo or HubSpot sequences, and your inbound leads, and counts them in its patterns, apart from its own sends. The plan's split uses only Hunter's own sends. It can export an approved plan's leads and emails as a file for Instantly, Smartlead or lemlist; you upload it. Hunter sends nothing through those tools and never emails anyone it exported. The column names are Hunter's reading of each tool's files and are not confirmed against a real one yet; a column it does not know is reported, never guessed. | [Outreach](docs/outreach.md#using-another-tool-to-send) |
 | Execution | **Steer an existing Sellbird** | With a Sellbird you already run: Hunter drafts a short brief from the strong patterns. If you approve the exact text, it goes into the knowledge file Sellbird's agents read. | [Outreach](docs/outreach.md#connecting-an-existing-sellbird) |
 
@@ -215,15 +216,15 @@ Claude talks to the brain through twenty-three tools.
 
 | Tool | What it does |
 |---|---|
-| `hunter_leads` | The companies outreach found, ranked by fit, with reply rates per check and suggested changes. |
+| `hunter_leads` | The companies outreach found, ranked by fit and then by need evidence, with reply rates per check and per need tier, and suggested changes. |
 | `hunter_lead` | One company: each check with its answer, quote and page, and what you decided about it. |
-| `hunter_record_checks` | Records answers to the checks for one company. An answer whose quote is not on its page is kept as unclear. |
+| `hunter_record_checks` | Records answers to the checks and the need signals for one company. An answer whose quote is not on its page is kept as unclear. |
 | `hunter_preview_action` | Says what an action will do, before it does it. |
 | `hunter_run_action` | Runs a previewed action, only after your yes. |
 
 ### Outreach tools
 
-The outreach server has nineteen more.
+The outreach server has twenty-one more. Four more tools belong to the dashboard view inside Claude and are never shown to Claude's model ([Tools](docs/tools.md#dashboard-view-app-only-tools)).
 
 | Tool | What it does |
 |---|---|
@@ -246,8 +247,34 @@ The outreach server has nineteen more.
 | `outreach_report` | Replied (opt-outs left out), opted out and interested, by angle, source, fit check and plan arm, with Hunter's labels, other tools' sends on their own line, and the trial's counts. |
 | `outreach_plan` | The approved plan and each arm's counts, chance of being best from these counts, label and guardrail state, the next split, and the caveat. |
 | `outreach_read_own_site` | Reads your own website and saves it, with your description of who you sell to, for the plan to quote. |
+| `outreach_dashboard` | Opens Hunter's dashboard: inside the chat where your Claude app shows interactive views, else in Claude's browser pane through a one-use link. |
+| `outreach_show_today` | What waits for you, today's sends and the top leads by need, as a card in the chat. |
 
 Every parameter and return value: [Tools](docs/tools.md).
+
+## Dashboard
+
+Say "open the Hunter dashboard". Where your Claude app shows interactive views, it opens inside the chat, with a
+button for full screen; elsewhere Claude opens it in its browser pane. It has a sidebar with Home, Outbound,
+Sequences, Accounts, People, Opportunities and Setup, in light and dark. Home shows the pipeline, the win rate with
+its denominator, the top leads by need, what needs you, today's sends and the strongest patterns. Approving emails
+(at most 50 at once), saving settings or need signals and resuming sending each show Hunter's sentence of what will
+happen, and run only when Confirm is pressed; Hunter records those clicks as the dashboard's, never as yours. Times
+are in your sending zone, and amounts carry a currency only if you choose one. See [Dashboard](docs/dashboard.md).
+
+![Hunter's dashboard Home page on invented data: pipeline, win rate, won and overdue deals, the top leads by need with the quote from each company's own site behind its need tier where there is one, then what needs you, today's sends and insights](docs/screenshots/dashboard-home.png)
+
+The Accounts page lists every company with its fit and need tier, and each company's page shows the quote behind
+every finding. People and deals open their company's page too.
+
+![Hunter's Accounts page on invented data: four companies, each with its fit, its need tier from Strong need evidence to Need may already be met, and how many need signals were seen](docs/screenshots/dashboard-accounts.png)
+
+Sequences lists every email waiting for your approval, grouped by company with its need tier, beside what was sent
+today, what the sender is holding and what is due now and over the next seven days.
+
+![Hunter's Sequences page on invented data: three emails to one company waiting for approval, with today's sends against the daily limit, three emails due now, and the earliest send of each in the sending zone](docs/screenshots/dashboard-sequences.png)
+
+These screenshots use invented companies on .example domains, not real data.
 
 ## Outreach
 
@@ -264,7 +291,7 @@ you approve it.
 5. Hunter finds the person to email and grades the address. An address it is not sure of waits.
 6. Claude drafts three emails per company with you. You approve them in one preview that shows every recipient, text and time.
 7. A small background sender sends the approved emails at their times. It checks six things before every email. A reply, a bounce or an opt-out stops that person's follow-ups at once.
-8. As reply windows close (14 days after a person's last email), the counts tilt the next split towards the arm getting interested replies. Every change to the plan itself is shown to you first. At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per arm.
+8. As reply windows close (14 days after a person's last email), the counts tilt the next split towards the arm getting interested replies. Every change to the plan itself is shown to you first. At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per approach.
 
 Say "pause outreach" and every send stops. Details: [Outreach](docs/outreach.md).
 
@@ -406,8 +433,10 @@ The full list, including what has never been tried: [Roadmap](docs/roadmap.md).
 | [Patterns and statistics](docs/patterns-and-statistics.md) | What is compared, the test, the four labels, and how to read a result |
 | [Estimated chances](docs/prediction.md) | What the estimates answer, the three tiers, the guard, the replay, and how to read a label |
 | [Setting up outreach](docs/setup-outreach.md) | uv and git, the Google sign-in client and its 7-day limit, the sending domain, the postal address and the daily ramp |
+| [Need ranking](docs/need-ranking.md) | Need signals, the four states, the five tiers, the level that holds email, and the results by tier |
 | [Outreach](docs/outreach.md) | Finding, fit checks, drafts, approval, the sender and its six checks, Gmail, and connecting an existing Sellbird |
-| [Tools](docs/tools.md) | All forty-two tools, with parameters and return values |
+| [Dashboard](docs/dashboard.md) | Opening the dashboard inside Claude or in the browser pane, where each has been checked, each page, sign-in and what it can change |
+| [Tools](docs/tools.md) | All forty-four tools, and the four only the dashboard view calls, with parameters and return values |
 | [Privacy and data](docs/privacy-and-data.md) | Where files live, what Hunter reads and writes, and what leaves your computer |
 | [Benchmark](docs/benchmark.md) | How the pattern finder is graded, the measured results, and what they do not show |
 | [Troubleshooting](docs/troubleshooting.md) · [Known issues](docs/known-issues.md) · [Roadmap](docs/roadmap.md) | Fixing common problems, what is known to be wrong, and what is built, untried and not built |

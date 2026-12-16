@@ -154,7 +154,7 @@ def test_the_settings_preview_says_what_the_smtp_check_does_and_how_to_turn_it_o
     from hunter import actions
 
     on = actions.preview(con, "save_outreach_settings", 0, SETTINGS)["will_happen"]
-    assert "this computer's internet address" in on and "smtp_check" in on
+    assert "this computer's internet address" in on and "Turn the mail server check off" in on
     off = actions.preview(con, "save_outreach_settings", 0, {**SETTINGS, "smtp_check": False})["will_happen"]
     assert "never asks a company's mail server" in off
 

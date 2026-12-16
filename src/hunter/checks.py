@@ -195,6 +195,14 @@ def leads(con) -> list[dict]:
     return out
 
 
+def lead_accounts(con) -> set[int]:
+    """The accounts lead_detail can show: those with a company Sellbird found (the rows of `leads`). A deal or a
+    person on any other account (one only imported from a CRM) has no page there."""
+    return {r[0] for r in con.execute(
+        "SELECT DISTINCT o.id FROM alias a JOIN object o ON o.id=a.object_id"
+        " WHERE a.type='account' AND o.type='account' AND a.alias LIKE 'id:sellbird:%'")}
+
+
 def account_for_company(con, company_id: str) -> int | None:
     return ingest.find_alias(con, "account", f"id:sellbird:{company_id}") if company_id else None
 
@@ -216,15 +224,33 @@ def lead_state(con, account_id: int) -> str:
     return {"release_lead": "released", "cancel_lead": "cancelled"}[last[1]] if last else ""
 
 
-def recheck_pending(con, account_id: int) -> bool:
+def recheck_asked(con, account_id: int) -> bool:
+    """True while the owner's recheck_lead waits for a new reading: the site is read again for it."""
     asked = _last_action(con, account_id, ("recheck_lead",))
-    if not asked:
-        return False
-    done = con.execute(
+    return bool(asked) and asked[0] > _last_reading(con, account_id)
+
+
+def recheck_pending(con, account_id: int) -> bool:
+    """True while the fit reading waits to be made again: the owner asked for a recheck, or the pages it stood on
+    were read again (pages_reread) to fill in need signals. Its answers do not count until then."""
+    marks = [a[0] for a in (_last_action(con, account_id, ("recheck_lead",)),) if a]
+    reread = con.execute("SELECT MAX(id) FROM event WHERE type='pages_reread' AND json_extract(payload, '$.target')=?",
+                         (f"account:{account_id}",)).fetchone()[0]
+    marks += [reread] if reread else []
+    return bool(marks) and max(marks) > _last_reading(con, account_id)
+
+
+def _last_reading(con, account_id: int) -> int:
+    return con.execute(
         "SELECT MAX(id) FROM event WHERE type='lead_checked' AND json_extract(payload, '$.target')=?",
         (f"account:{account_id}",),
-    ).fetchone()[0]
-    return not done or asked[0] > done
+    ).fetchone()[0] or 0
+
+
+def pages_reread(con, account_id: int) -> None:
+    """The pages a fit reading stood on were read again: the reading waits to be made again (recheck_pending).
+    Does not commit."""
+    log(con, "pages_reread", "hunter", target=f"account:{account_id}")
 
 
 def carry_readings(con, old_id: int, new_id: int) -> int:
@@ -270,6 +296,8 @@ def _answer(got: dict | None, slug: str) -> str:
 QUOTE_NOT_FOUND = "quote not found on page"
 QUOTE_TOO_SHORT = f"quote too short (minimum {facts.MIN_QUOTE} characters)"
 PAGE_NOT_SAVED = "page not saved for this company"
+QUOTE_TOO_LONG = f"quote too long (maximum {facts.MAX_NEED_QUOTE} characters)"
+QUOTE_REJECTED = "its quote was rejected"
 
 
 def _refusal(problem: str) -> str:
@@ -278,6 +306,10 @@ def _refusal(problem: str) -> str:
         return QUOTE_TOO_SHORT
     if problem.startswith("That page was not saved"):
         return PAGE_NOT_SAVED
+    if problem == facts.NEED_QUOTE_TOO_LONG:
+        return QUOTE_TOO_LONG
+    if problem == facts.NEED_QUOTE_REJECTED:
+        return QUOTE_REJECTED
     return QUOTE_NOT_FOUND
 
 
@@ -423,7 +455,10 @@ def gate(con, company_id: str) -> tuple[str, str]:
     got = answers(con, account, current)
     verdict = fit(current, got)
     if verdict == "fits":
-        return "send", ""
+        from . import needs  # here, not at the top: needs builds on this module
+
+        held = needs.hold_reason(con, account)
+        return ("hold", _short(held)) if held else ("send", "")
     if verdict == "not checked":
         return "hold", "Waiting to be checked"
     musts = [c for c in current["checks"] if c["role"] == "must"]
@@ -449,10 +484,15 @@ def matched_patterns(props: dict, wins: list[dict]) -> list[str]:
 
 
 def rank(con, fit_filter: str = "", limit: int = 50, offset: int = 0) -> dict:
-    """Every lead with its fit, ordered: fits first, then by nice-to-haves met, then by winning patterns matched."""
+    """Every lead with its fit and need evidence, ordered: fits first; within each fit, by need tier (strong,
+    some, none, not checked enough, may already be met), then by signs seen and their points, then by
+    nice-to-haves met, then by winning patterns matched."""
+    from . import needs  # here, not at the top: needs builds on this module
+
     if fit_filter and fit_filter not in FITS:
         raise ValueError(f"'{fit_filter}' is not a fit. Use one of: {', '.join(FITS)}.")
     current = active_set(con)
+    need_set = needs.active_set(con)
     wins = [p for p in analyze.patterns(con, goal="won")["patterns"] if p["direction"] == "wins more"]
     musts = [c for c in (current or {}).get("checks", []) if c["role"] == "must"]
     nices = [c for c in (current or {}).get("checks", []) if c["role"] == "nice"]
@@ -463,16 +503,19 @@ def rank(con, fit_filter: str = "", limit: int = 50, offset: int = 0) -> dict:
         rows.append({
             "account_id": lead["account_id"], "name": lead["name"], "domain": lead["domain"],
             "sellbird_companies": lead["companies"], "fit": fit(current, got), "must_met": f"{met(musts)} of {len(musts)}", "nice_met": f"{met(nices)} of {len(nices)}",
+            "need": needs.for_account(con, lead["account_id"], need_set),
             "patterns": matched_patterns(lead["props"], wins), "state": lead_state(con, lead["account_id"]) or None,
             "_nice": met(nices),
         })
-    rows.sort(key=lambda r: (FITS.index(r["fit"]), -r["_nice"], -len(r["patterns"]), r["name"] or ""))
+    rows.sort(key=lambda r: (FITS.index(r["fit"]), needs.TIERS.index(r["need"]["tier"]), -r["need"]["evidenced_count"],
+                             -r["need"]["need_points"], -r["_nice"], -len(r["patterns"]), r["name"] or ""))
     counts = {f: sum(r["fit"] == f for r in rows) for f in FITS}
     if fit_filter:
         rows = [r for r in rows if r["fit"] == fit_filter]
     for row in rows:
         row.pop("_nice")
-    return {"check_set": current, "counts": counts, "total": len(rows), "leads": rows[offset:offset + limit]}
+    return {"check_set": current, "need_set": need_set, "counts": counts, "total": len(rows),
+            "leads": rows[offset:offset + limit]}
 
 
 # --- how the checks did --------------------------------------------------------------
@@ -481,7 +524,8 @@ DROP_AFTER = 40
 
 
 def _emailed(con) -> list[tuple[int, bool]]:
-    """(account id, replied) for every person Sellbird emailed, from the synced deals."""
+    """(account id, replied) for every person Sellbird emailed, from the synced deals. Each carries yes or no as of
+    the last sync, so none is open here and a company is no when nobody emailed there replied."""
     out = []
     rows = con.execute(
         "SELECT l.to_id account, o.props FROM object o JOIN link l ON l.from_id=o.id AND l.type='deal_account'"
@@ -492,6 +536,28 @@ def _emailed(con) -> list[tuple[int, bool]]:
         if replied in ("yes", "no"):
             out.append((r["account"], replied == "yes"))
     return out
+
+
+def by_company(pairs) -> list[tuple[int, bool]]:
+    """One outcome per company from (account id, answer) pairs, where an answer is yes, no, or None while still open.
+    A company is yes as soon as anyone there said yes, and no only when everyone there has answered and none said
+    yes. A company with an answer still open and no yes is not decided yet, and is left out. A tier or an answer
+    belongs to a company, so colleagues at one company are not separate tries and count once."""
+    yes: set[int] = set()
+    still_open: set[int] = set()
+    seen: set[int] = set()
+    for account, answer in pairs:
+        seen.add(account)
+        if answer is None:
+            still_open.add(account)
+        elif answer:
+            yes.add(account)
+    return sorted((a, a in yes) for a in seen if a in yes or a not in still_open)
+
+
+def _emailed_companies(con) -> list[tuple[int, bool]]:
+    """(account id, replied) for every company Sellbird emailed: replied when anyone emailed there replied."""
+    return by_company(_emailed(con))
 
 
 def _side(group: list[bool], rows_ref: str) -> dict:
@@ -518,11 +584,14 @@ def _label(tests: list[dict]) -> None:
 
 
 def results(con) -> dict:
-    """Reply rates for each check's yes against its no, and for released leads against leads that passed."""
+    """Reply rates for each check's yes against its no, and for released leads against leads that passed.
+
+    Counts companies, not people: `emailed` is the companies Sellbird emailed with a known reply, `replied` those
+    where anyone emailed replied. Each side's `rows` opens those companies."""
     current = active_set(con)
     if not current:
         return {"checks": [], "released_vs_passed": None, "released_failing": []}
-    emailed = _emailed(con)
+    emailed = _emailed_companies(con)
     got = {a: answers(con, a, current) for a in {a for a, _ in emailed}}
     state = {a: lead_state(con, a) for a in got}
 
@@ -530,22 +599,22 @@ def results(con) -> dict:
         return ((got.get(account) or {}).get(slug) or {}).get("answer")
 
     passed = [r for a, r in emailed if state[a] != "released" and fit(current, got[a]) == "fits"]
-    passed_side = ("passed", passed, ref("emailed", fit="fits", released="no"))
+    passed_side = ("passed", passed, ref("emailed_companies", fit="fits", released="no"))
     tests = [
         _compare(c["slug"], c["question"],
-                 ("yes", [r for a, r in emailed if answer(a, c["slug"]) == "yes"], ref("emailed", check=c["slug"], answer="yes")),
-                 ("no", [r for a, r in emailed if answer(a, c["slug"]) == "no"], ref("emailed", check=c["slug"], answer="no")))
+                 ("yes", [r for a, r in emailed if answer(a, c["slug"]) == "yes"], ref("emailed_companies", check=c["slug"], answer="yes")),
+                 ("no", [r for a, r in emailed if answer(a, c["slug"]) == "no"], ref("emailed_companies", check=c["slug"], answer="no")))
         for c in current["checks"]
     ]
     failing = [
         _compare(c["slug"], c["question"],
                  ("released", [r for a, r in emailed if state[a] == "released" and answer(a, c["slug"]) == "no"],
-                  ref("emailed", released="yes", check=c["slug"], answer="no")),
+                  ref("emailed_companies", released="yes", check=c["slug"], answer="no")),
                  passed_side)
         for c in current["checks"] if c["role"] == "must"
     ]
     overall = _compare("released_vs_passed", "Held leads you released, against leads that passed",
-                       ("released", [r for a, r in emailed if state[a] == "released"], ref("emailed", released="yes")),
+                       ("released", [r for a, r in emailed if state[a] == "released"], ref("emailed_companies", released="yes")),
                        passed_side)
     _label(tests)
     _label(failing)
@@ -589,7 +658,7 @@ def suggest_changes(con) -> list[int]:
         n = t["yes"]["emailed"] + t["no"]["emailed"]
         if t["label"] == "no clear difference" and n >= DROP_AFTER:
             made += _suggest(con, current, t["key"], "drop", (
-                f"\"{t['title']}\" made no clear difference to replies across {n} people emailed: "
+                f"\"{t['title']}\" made no clear difference to replies across {n} companies emailed: "
                 f"{t['yes']['replied']} of {t['yes']['emailed']} replied where the answer was yes, "
                 f"{t['no']['replied']} of {t['no']['emailed']} where it was no. Drop it?"))
     for t in out["released_failing"]:
@@ -617,12 +686,17 @@ PAGE_NOTE = (
 
 
 def lead_detail(con, account_id: int) -> dict:
-    """One lead: each check with its answer and quote, the saved pages, the emails, and its history."""
+    """One lead: each check with its answer and quote, each need signal with its finding, the saved pages, the
+    emails, and its history."""
+    from . import needs  # here, not at the top: needs builds on this module
+
     lead = next((l for l in leads(con) if l["account_id"] == account_id), None)
     if not lead:
         raise ValueError(f"No company from Sellbird has id {account_id}.")
     current = active_set(con)
     got = answers(con, account_id, current) if current else None
+    need_set = needs.active_set(con)
+    found = needs.findings(con, account_id, need_set)
     domain = ingest.norm_domain(lead["domain"])
     people = [replied for account, replied in _emailed(con) if account == account_id]
     history = [
@@ -636,6 +710,8 @@ def lead_detail(con, account_id: int) -> dict:
         "account_id": account_id, "name": lead["name"], "domain": lead["domain"], "fit": fit(current, got),
         "state": lead_state(con, account_id) or None,
         "checks": [{**c, **((got or {}).get(c["slug"]) or {"answer": "not checked"})} for c in (current or {}).get("checks", [])],
+        "need": needs.score(need_set, found),
+        "needs": needs.detail(need_set, found),
         "pages": [{"url": p["url"], "fetched_at": p["fetched_at"], "text": p["text"][:PAGE_TEXT_SHOWN],
                    "text_cut_at": PAGE_TEXT_SHOWN if len(p["text"]) > PAGE_TEXT_SHOWN else None}
                   for p in pages(con, account_id) if on_site(p["url"], domain)],

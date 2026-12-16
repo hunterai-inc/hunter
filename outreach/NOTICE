@@ -6,8 +6,23 @@ This package is licensed under the GNU Affero General Public License, version 3 
 
 It is built on Sellbird (https://github.com/ethanplusai/sellbird), by Sellbird's authors,
 licensed under AGPL-3.0-only. hunter-outreach installs Sellbird as a dependency at commit
-b9787e43dd06f75fb000b42aab8cd611fd93abb4 and calls its code unchanged. Sellbird's code is
-not copied into this repository and is not modified.
+b9787e43dd06f75fb000b42aab8cd611fd93abb4 and calls its code unchanged. Four files of
+hunter-outreach adapt Sellbird code (Copyright (C) 2026 Voyage Studios LLC, doing business as
+Sellbird, and the Sellbird contributors; AGPL-3.0-only), each saying so in its header:
+  hunter_outreach/dashboard/auth.py           from sellbird/dashboard_auth.py
+  hunter_outreach/dashboard/web/auth.js       from sellbird/web/auth.js
+  hunter_outreach/dashboard/web/card.html     from sellbird/web/card.html (with dashboard/cards.py,
+                                              which follows sellbird/mcp_cards.py)
+  hunter_outreach/dashboard/web/bridge.js     its message bridge from sellbird/web/card.html
+
+The dashboard ships the Geist and Geist Mono fonts, Copyright (c) 2023 Vercel, in
+collaboration with basement.studio, under the SIL Open Font License 1.1; the license is in
+hunter_outreach/dashboard/web/fonts/OFL.txt.
+
+The dashboard ships Lucide icons (from lucide-react 0.453.0, https://lucide.dev) under the ISC licence:
+"Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other
+copyright (c) for Lucide are held by Lucide Contributors 2022." The licence is in
+hunter_outreach/dashboard/web/icons-LICENSE.txt.
 
 The rest of Hunter, the hunter-ai package in the parent folder, is licensed under
 Apache-2.0. A bundle that contains both packages is distributed under AGPL-3.0 as a whole.
