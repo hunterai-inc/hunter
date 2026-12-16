@@ -157,8 +157,39 @@ const MIN_N = 5;   // hunter.analyze.MIN_N: a rate is shown from five
 const SORT_DOTS = { interested: 'green', no: 'red', 'not interested': 'red' };
 const RATE_DOTS = { Replied: 'blue', Interested: 'green', 'Opted out': 'violet', Bounced: 'red' };
 
-// "2026-12-16 09:00" from "2026-12-16T09:00:00": the not-before time as the sender reads it.
-function minute(ts) { return ts ? String(ts).slice(0, 16).replace('T', ' ') : null; }
+// Times in the owner's sending zone (settings.timezone), worded as the batch preview words them (batch._local):
+// "Tue 01 Dec 2026, 09:00 CST". The outbox keeps a bare time in UTC; without a zone the time says it is UTC.
+function ownerZone(setup) { return (setup && setup.settings && setup.settings.timezone) || null; }
+
+function instant(ts) {
+  if (!ts) return null;
+  const text = String(ts);
+  const at = new Date(/(Z|[+-]\d\d:?\d\d)$/i.test(text) ? text : text + 'Z');
+  return Number.isNaN(at.getTime()) ? null : at;
+}
+
+function zoneParts(at, zone) {
+  const ask = z => new Intl.DateTimeFormat('en-US', { timeZone: z, weekday: 'short', day: '2-digit', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).formatToParts(at);
+  let parts;
+  try { parts = ask(zone || 'UTC'); } catch (err) { parts = ask('UTC'); zone = null; }
+  const p = {};
+  parts.forEach(x => { p[x.type] = x.value; });
+  if (!zone) p.timeZoneName = 'UTC';
+  return p;
+}
+
+function zoned(ts, zone) {
+  const at = instant(ts);
+  if (!at) return null;
+  const p = zoneParts(at, zone);
+  return p.weekday + ' ' + p.day + ' ' + p.month + ' ' + p.year + ', ' + p.hour + ':' + p.minute + ' ' + p.timeZoneName;
+}
+
+const MONTHS = { Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06', Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12' };
+
+// "2026-12-01": the calendar day of an instant in the owner's zone.
+function zoneDay(at, zone) { const p = zoneParts(at, zone); return p.year + '-' + MONTHS[p.month] + '-' + p.day; }
 
 function heldCount(home) { return ((home && home.needs_you.held) || []).reduce((a, x) => a + (x.emails || 0), 0); }
 
@@ -200,27 +231,26 @@ function withStrip(strip, parts, cards) {
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DUE_NOW_TITLE = 'Not-before time today or already passed, in your sending zone. A follow-up still waits for the email before it.';
 
-function localDay(t) { return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); }
-
-// Waiting emails by their not-before day over the next seven days, from today on this computer's calendar. An email
-// whose day has passed (or that has none) would go out at once once approved, so it counts as today.
-function nextSevenDays(emails) {
-  const start = new Date();
-  start.setHours(12, 0, 0, 0);
-  const days = Array.from({ length: 7 }, (_, i) => {
-    const t = new Date(start);
-    t.setDate(start.getDate() + i);
-    return { iso: localDay(t), name: WEEKDAYS[t.getDay()], count: 0 };
+// Waiting emails by their not-before day in the owner's zone: "Due now" (today, or a day that has passed, or no time
+// at all), then each of the next six days, then how many come later.
+function nextSevenDays(emails, zone) {
+  const today = zoneDay(new Date(), zone);
+  const [y, m, d] = today.split('-').map(Number);
+  const days = Array.from({ length: 6 }, (_, i) => {
+    const t = new Date(Date.UTC(y, m - 1, d + i + 1, 12));
+    return { iso: t.toISOString().slice(0, 10), name: WEEKDAYS[t.getUTCDay()], count: 0 };
   });
-  let later = 0, earlier = 0;
+  let due = 0, later = 0;
   emails.forEach(e => {
-    const day = e.send_at ? String(e.send_at).slice(0, 10) : '';
-    if (!day || day < days[0].iso) { days[0].count += 1; earlier += 1; return; }
+    const at = instant(e.send_at);
+    const day = at ? zoneDay(at, zone) : '';
+    if (!day || day <= today) { due += 1; return; }
     const hit = days.find(x => x.iso === day);
     if (hit) hit.count += 1; else later += 1;
   });
-  return { days: days, later: later, earlier: earlier };
+  return { due: due, days: days, later: later };
 }
 
 function seqCard(title, right, body, opts) {
@@ -229,23 +259,24 @@ function seqCard(title, right, body, opts) {
 }
 
 // What waits for the owner, counted from the waiting emails and Home: never a task list Hunter does not keep.
-function todoCard(d, home) {
+function todoCard(d, home, zone) {
   const col = (iconName, label, value, caption) => h('div', { class: 'todo-col' },
     h('span', { class: 'todo-head' }, icon(iconName, 14), h('span', { text: label })),
     h('span', { class: 'todo-num num', text: value }), h('span', { class: 'todo-caption', text: caption }));
   const all = [].concat(...d.groups.map(g => g.emails));
-  const week = nextSevenDays(all);
-  const days = h('ul', { class: 'days' }, week.days.map((x, i) => h('li', {
-    class: cls('day', i === 0 && 'today', !x.count && 'none'),
-    'aria-label': x.name + ' ' + x.iso + ': ' + (x.count ? plural(x.count, 'email', 'emails') : 'no email'),
-    title: i === 0 && week.earlier ? 'Today, with ' + plural(week.earlier, 'email', 'emails') + ' whose day has passed' : null },
-  h('span', { class: 'day-name', text: i === 0 ? 'Today' : x.name }), h('span', { class: 'day-count num', text: fmt.num(x.count) }))));
+  const week = nextSevenDays(all, zone);
+  const emails = n => (n ? plural(n, 'email', 'emails') : 'no email');
+  const days = h('ul', { class: 'days' },
+    h('li', { class: cls('day', 'today', !week.due && 'none'), 'aria-label': 'Due now: ' + emails(week.due), title: DUE_NOW_TITLE },
+      h('span', { class: 'day-name', text: 'Due now' }), h('span', { class: 'day-count num', text: fmt.num(week.due) })),
+    week.days.map(x => h('li', { class: cls('day', !x.count && 'none'), 'aria-label': x.name + ' ' + x.iso + ': ' + emails(x.count) },
+      h('span', { class: 'day-name', text: x.name }), h('span', { class: 'day-count num', text: fmt.num(x.count) }))));
   return seqCard('To do', null, h('div', { class: 'todo' },
     col('mail-check', 'To approve', fmt.num(d.total), 'emails waiting'),
     col('briefcase-business', 'Companies', fmt.num(d.groups.length), 'with emails waiting'),
     col('reply', 'Replies to sort', home ? fmt.num(home.needs_you.replies) : '—', 'sorted in chat'),
     h('div', { class: 'todo-week' },
-      h('span', { class: 'todo-head' }, icon('calendar-clock', 14), h('span', { text: 'Not before, next 7 days' }),
+      h('span', { class: 'todo-head' }, icon('calendar-clock', 14), h('span', { text: 'Not before, next 7 days · ' + zoneParts(new Date(), zone).timeZoneName }),
         week.later ? h('span', { class: 'todo-later num', text: fmt.num(week.later) + ' later' }) : null),
       days)), { cls: 'todo-card' });
 }
@@ -270,13 +301,13 @@ function batchDetails(shown) {
     parts.push(h('p', { class: 'group-label', text: 'Left out' }), h('div', { class: 'list' }, shown.left_out.map(x => h('div', { class: 'list-row static', text: x.to + ': ' + x.reason }))));
   }
   if (shown.split) {
-    parts.push(h('p', { class: 'group-label', text: 'The split between the plan’s arms' }), table([
+    parts.push(h('p', { class: 'group-label', text: 'The split between the plan’s arms' }), caveat(shown.caveat), table([
       { label: 'Arm', primary: true, render: a => a.name },
       { label: 'Status', render: a => armStatus(a.status) },
       { label: 'First emails', key: 'first_emails', num: true },
       { label: 'Planned slots', key: 'slots', num: true },
       { label: 'Share', render: a => fmt.pct(a.share) },
-    ], shown.split), caveat(shown.caveat));
+    ], shown.split));
   }
   return h('div', { class: 'batch' }, parts);
 }
@@ -293,7 +324,7 @@ function drawerHost() {
   };
   const show = (title, body, opener) => {
     if (open) { open.remove(); open = null; }
-    from = opener || null;
+    from = opener || document.activeElement || null;
     open = drawer({ title: title, body: body, onClose: close });
     open.tabIndex = -1;
     wrap.appendChild(open);
@@ -312,25 +343,34 @@ async function outgoingTab(ctx) {
   let words = '', tier = '';
   const tierOf = g => (g.need && g.need.tier) || 'unchecked';
   const approve = button({ variant: 'primary', icon: 'check-check', label: 'Approve selected', disabled: true, cls: 'approve' });
+  let visible = new Set();
+  const hint = h('span', { class: 'bar-note num', role: 'status' });
+  hint.hidden = true;
   const sync = () => {
     approve.disabled = selected.size === 0;
     approve.labelEl.textContent = selected.size ? 'Approve ' + selected.size : 'Approve selected';
+    // Emails chosen and then filtered out stay chosen: say so, since Approve and the dialog include them.
+    const hidden = Array.from(selected).filter(id => !visible.has(id)).length;
+    hint.textContent = hidden ? fmt.num(selected.size) + ' selected, ' + fmt.num(hidden) + ' hidden by the filter' : '';
+    hint.hidden = !hidden;
   };
   const tbody = h('tbody');
   const host = drawerHost();
   const openEmail = (g, e, from) => host.show('Email ' + e.step + ' to ' + (g.company || e.to), [
     h('p', { class: 'mail-subject', text: e.subject }),
     kv([['To', e.person ? e.person + ' <' + e.to + '>' : e.to], ['Need', needChip(g.need)], ['Arm', e.arm_name], ['Angle', e.angle],
-      ['Not before', minute(e.send_at)]]),
+      ['Not before', zoned(e.send_at, ctx.zone)]]),
     h('div', { class: 'mail-body', text: e.body }),
     footnote('Nothing is sent from here. Select it and approve it, and you see it again before you confirm.')], from);
   const draw = () => {
     clear(tbody);
+    visible = new Set();
     const q = words.toLowerCase();
     d.groups.forEach(g => {
       if (tier && tierOf(g) !== tier) return;
       const emails = g.emails.filter(e => !q || [g.company, e.person, e.to].some(x => String(x || '').toLowerCase().includes(q)));
       if (!emails.length) return;
+      emails.forEach(e => visible.add(e.id));
       const boxes = [];
       const all = h('input', { type: 'checkbox', class: 'check', 'aria-label': 'Select every email to ' + (g.company || 'this company') });
       all.dataset.group = String(g.account_id === null || g.account_id === undefined ? g.company : g.account_id);
@@ -354,7 +394,7 @@ async function outgoingTab(ctx) {
           h('td', null, h('div', { class: 'cell-two' }, h('span', { text: e.person || e.to }), e.person ? h('span', { class: 'sub', text: e.to }) : null)),
           h('td', { class: 'primary', text: e.subject, title: e.subject }),
           h('td', null, e.arm_name ? chip(e.arm_name) : h('span', { class: 'missing', text: '—' })),
-          h('td', { text: 'Not before ' + fmt.day(e.send_at) }));
+          h('td', { text: 'Not before ' + (zoned(e.send_at, ctx.zone) || 'any time') }));
         box.addEventListener('change', () => {
           if (box.checked) selected.add(e.id); else selected.delete(e.id);
           tr.classList.toggle('selected', box.checked);
@@ -368,6 +408,7 @@ async function outgoingTab(ctx) {
       });
       syncGroup();
     });
+    sync();
   };
   approve.addEventListener('click', () => busy(approve, async () => {
     const ids = Array.from(selected);
@@ -382,23 +423,25 @@ async function outgoingTab(ctx) {
   const pickTier = key => { const i = tierItems.findIndex(x => x.key === key); if (i >= 0) tierChips[i].click(); };
   const filters = filterBar({
     left: [searchInput({ placeholder: 'Company or person…', label: 'Search company or person', onSearch: v => { words = v; draw(); } }), tierChips],
-    right: h('span', { class: 'bar-note num', text: plural(d.total, 'email waiting for your approval', 'emails waiting for your approval') }) });
+    right: [hint, h('span', { class: 'bar-note num', text: plural(d.total, 'email waiting for your approval', 'emails waiting for your approval') })] });
   draw();
   host.wrap.appendChild(h('div', { class: 'table-wrap' }, h('table', { class: 'dt tall' },
     h('thead', null, h('tr', null, h('th', { class: 'rownum' }, h('span', { class: 'sr', text: 'Select' })), h('th', { text: 'Email' }), h('th', { text: 'To' }),
       h('th', { text: 'Subject' }), h('th', { text: 'Arm' }), h('th', { text: 'Not before' }))), tbody)));
   sync();
   return { actions: [approve], body: withStrip(ctx.strip, [filters, host.wrap, h('div', { class: 'page-pad' }, footnote(d.data_note))],
-    [todoCard(d, ctx.home), needCard(d, counts, pickTier)]) };
+    [todoCard(d, ctx.home, ctx.zone), needCard(d, counts, pickTier)]) };
 }
 
-const HELD_COLUMNS = [
+// The Since column is a day in the owner's zone; the drawer has the time with its zone. To is two lines, person over
+// address, so the reason and the day still fit beside an open drawer.
+const heldColumns = zone => [
   { label: 'Company', render: e => companyCell(e.company, null) },
-  { label: 'To', render: e => (e.person ? e.person + ' <' + e.to + '>' : e.to) },
+  { label: 'To', render: e => h('div', { class: 'cell-two' }, h('span', { text: e.person || e.to }), e.person ? h('span', { class: 'sub', text: e.to }) : null) },
   { label: 'Email', render: e => 'Email ' + e.step },
   { label: 'Subject', primary: true, render: e => e.subject },
   { label: 'Why it is held', render: e => h('span', { class: 'held-why' }, chip('Held', 'amber'), h('span', { text: e.reason, title: e.reason })) },
-  { label: 'Since', render: e => fmt.day(e.since) },
+  { label: 'Since', render: e => (instant(e.since) ? zoneDay(instant(e.since), zone) : null) },
 ];
 
 // Approved emails the sender is holding, and why. Nothing here changes anything: ask Claude about a held email.
@@ -407,10 +450,10 @@ async function heldTab(ctx) {
   const host = drawerHost();
   const open = e => host.show('Email ' + e.step + ' to ' + (e.company || e.to), [
     kv([['Company', e.company], ['To', e.person ? e.person + ' <' + e.to + '>' : e.to], ['Subject', e.subject], ['Why it is held', e.reason],
-      ['Since', fmt.day(e.since)], ['Not before', minute(e.send_at)]]),
+      ['Since', zoned(e.since, ctx.zone)], ['Not before', zoned(e.send_at, ctx.zone)]]),
     e.account_id ? h('a', { class: 'btn secondary sm', href: '#accounts/' + e.account_id }, h('span', { class: 'btn-label', text: 'Open the company' }), icon('arrow-right', 14)) : null,
     footnote('To cancel one, ask Claude.')]);
-  host.wrap.appendChild(table(HELD_COLUMNS, d.held, { tall: true, onRow: open,
+  host.wrap.appendChild(table(heldColumns(ctx.zone), d.held, { tall: true, onRow: open,
     empty: emptyState({ title: 'No email is held', body: 'The sender holds an approved email when a send check does not pass yet.' }) }));
   return { body: withStrip(ctx.strip, [filterBar({ right: h('span', { class: 'bar-note num', text: plural(d.total, 'email held', 'emails held') }) }), host.wrap,
     h('div', { class: 'page-pad' }, footnote('A held email is still approved. The sender tries it again each cycle.'), footnote(d.data_note))]) };
@@ -459,14 +502,20 @@ function standing(d) {
       h('span', { class: 'caption num', text: fmt.num(r.count) + ' of ' + fmt.num(d.contacted) })) ) });
 }
 
+// The reply rate is the one the API gives (report.plans: replied of counted, from five counted). None is shown beside
+// "insufficient data", and the page never works one out.
 function armCard(a) {
-  const enough = Number(a.counted) >= MIN_N;
+  const rate = a.reply_rate === null || a.reply_rate === undefined ? null : a.reply_rate;
+  const few = Number(a.counted) < MIN_N;
+  const unsure = a.label === 'insufficient data';
+  const shown = rate !== null && !unsure && !few;
+  const why = few ? ' · a rate shows from ' + MIN_N : unsure && rate !== null ? ' · too few to compare arms' : '';
   return h('section', { class: 'metric breakdown' },
     h('div', { class: 'metric-title' }, h('span', { class: 'grow', text: a.name }),
       h('a', { class: 'view-arm', href: '#outbound' }, h('span', { text: 'View arm' }), icon('arrow-right', 12))),
     h('p', { class: 'caption', text: 'Reply rate' }),
-    h('div', { class: 'metric-number num', text: enough ? Math.round(Number(a.replied) / Number(a.counted) * 100) + '%' : '—' }),
-    h('p', { class: 'caption num', text: fmt.num(a.replied) + ' of ' + fmt.num(a.counted) + ' counted' + (enough ? '' : ' · a rate shows from ' + MIN_N) }),
+    h('div', { class: 'metric-number num', text: shown ? fmt.rate(rate) : '—' }),
+    h('p', { class: 'caption num', text: fmt.num(a.replied) + ' of ' + fmt.num(a.counted) + ' counted' + why }),
     h('hr'),
     h('dl', { class: 'sub-metrics' }, [['Sent', a.sent], ['Counted', a.counted], ['Interested', a.interested], ['Replied', a.replied],
       ['Opted out', a.opted_out], ['Bounced', a.bounced]].map(([k, v]) => h('div', null, h('dt', { text: k }), h('dd', { class: 'num', text: fmt.num(v) })))),
@@ -532,7 +581,7 @@ PAGES.sequences = async function (parts) {
   const tab = SEQUENCE_VIEWS[parts[0]] ? parts[0] : 'outgoing';
   const [home, setup] = await Promise.all([readPage('home').catch(() => null),
     tab === 'reports' ? Promise.resolve(null) : readPage('setup').catch(() => null)]);
-  const view = await SEQUENCE_VIEWS[tab]({ strip: tab === 'reports' ? null : statStrip(home, setup), home: home });
+  const view = await SEQUENCE_VIEWS[tab]({ strip: tab === 'reports' ? null : statStrip(home, setup), home: home, zone: ownerZone(setup) });
   const n = home ? home.needs_you : null;
   const counts = n ? { outgoing: n.approve, held: heldCount(home), replies: n.replies } : {};
   return {

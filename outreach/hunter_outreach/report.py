@@ -207,6 +207,11 @@ def other_tools(con) -> dict:
             "note": OTHER_TOOLS}
 
 
+def _reply_rate(c: dict) -> float | None:
+    """Replied of counted, shown only from analyze.MIN_N counted people."""
+    return round(c["replied"] / c["counted"], 3) if c["counted"] >= analyze.MIN_N else None
+
+
 def plans(con) -> dict:
     """Plan versions and arms tried, and each arm of the latest version with its counts and label."""
     versions = plan.approved_versions(con)
@@ -218,7 +223,7 @@ def plans(con) -> dict:
     marks = plan.labels(got)
     return {"versions": len(versions), "arms": len(tried), "plan_version": f"{latest['plan']}.{latest['version']}",
             "by_arm": [{"arm": a["id"], "name": plan.arm_name(latest, a), "status": a["status"], **got[a["id"]],
-                        "label": marks[a["id"]]} for a in plan.arms(con, latest)],
+                        "reply_rate": _reply_rate(got[a["id"]]), "label": marks[a["id"]]} for a in plan.arms(con, latest)],
             "caveat": plan.CAVEAT}
 
 
