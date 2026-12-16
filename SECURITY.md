@@ -120,12 +120,23 @@ beside the chat ([Dashboard](docs/dashboard.md)). Its trust model:
   therefore marked consequential like `outreach_run`, and a pane's runs are recorded as
   `dashboard (pane)`, never as the owner's own (`you`).
 - **The view inside Claude.** Where the chat app shows MCP Apps, the dashboard is one self-contained page in the
-  app's sandbox, with a content policy that allows no request. Its clicks reach Hunter through four app-only tools
-  (`_meta.ui.visibility` `["app"]`): a chat app that follows MCP Apps never shows them to its model, and Hunter
-  leaves them out of the list, and refuses them, for a client that did not declare MCP Apps support. Hunter cannot
-  tell a view's call from a model's on the same connection, so this rests on the chat app enforcing visibility; the
-  view's own Confirm dialog, showing the preview's sentence and every email, is the consent step, and runs are
-  recorded as `dashboard (in Claude)`, never as `you`.
+  app's sandbox, with a content policy that allows no fetch, image, script, style or font from outside (a page
+  cannot stop its own frame from being sent elsewhere; the chat app's frame policy normally does). Its clicks reach
+  Hunter through four app-only tools (`_meta.ui.visibility` `["app"]`): a chat app that follows MCP Apps should
+  never show them to its model, and Hunter leaves them (and the view's resources) out of the lists, and refuses the
+  tools, for a client that did not declare MCP Apps support. Hiding them from the model is the chat app's job:
+  Hunter cannot tell a view's call from a model's on the same connection. If a chat app shows them to its model
+  anyway, what still holds is this: the three that change something are marked destructive, so a chat app that
+  asks before such tools asks the person; `hunter_app_run` needs the action named and runs only a preview
+  `hunter_app_preview` made (a chat-made preview is refused there, and `outreach_run` refuses a dashboard-made
+  one); every preview is single-use and bound to the emails it showed; and the sender's six send checks still run.
+  What does not hold is that the person saw the dialog: a model could preview and run in the view's name, recorded
+  as `dashboard (in Claude)`, which is no more than it can do through `outreach_run` in chat. The view's own
+  Confirm dialog, showing the preview's sentence and every email (at most 50 in one approval), is the consent step,
+  and runs are recorded as `dashboard (in Claude)`, never as `you`. The view can post a message into the chat only
+  when the person presses an Ask Claude button; a company's name in it is in curly quotes, marked as outside text.
+  The text answers Hunter gives the model with the view (`outreach_dashboard`, `outreach_show_today`) put every
+  company name and quote in curly quotes on one line.
 
 A way past any of these, for a web page in your browser or another account on your computer, is in
 scope. Something that needs code already running as you is not: it can read the token file.
@@ -146,8 +157,9 @@ scope. Something that needs code already running as you is not: it can read the 
 - Real data and the demo's invented data ending up in one workspace.
 - Any way for a web page or another local user to use the dashboard: read through it, get a
   session or the owner token, or preview, confirm or pause anything.
-- Any way to approve from the dashboard that is not recorded as `dashboard (pane)` or `dashboard (in Claude)`, and any
-  way for a chat app's model to reach the app-only tools in a client that did not declare MCP Apps support.
+- Any way to approve from the dashboard that is not recorded as `dashboard (pane)` or `dashboard (in Claude)`, any
+  way for a chat app's model to reach the app-only tools in a client that did not declare MCP Apps support, and any
+  way to run a chat-made preview through `hunter_app_run` or a dashboard-made one through `outreach_run`.
 
 ## What is out of scope
 

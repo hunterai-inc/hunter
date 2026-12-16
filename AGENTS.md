@@ -66,7 +66,7 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
    (`outreach/hunter_outreach/batch.py`), and is sent only after the six checks in `sendcheck.py`
    pass. Every check fails closed: whenever Hunter is not sure, the email waits.
 9. **Sellbird's code is reached only through `outreach/hunter_outreach/sb.py`.** It is installed
-   at one pinned commit and never patched. Three dashboard files adapt Sellbird code and say so in their headers (`outreach/NOTICE`). `src/hunter` never
+   at one pinned commit and never patched. Four dashboard files adapt Sellbird code and say so in their headers (`outreach/NOTICE`). `src/hunter` never
    imports it (`sellbird.py` reads a Sellbird database read-only). `hunter-ai` is Apache-2.0;
    `hunter-outreach` is AGPL-3.0-only.
 10. **No terminal for users.** Skills, tool results and the README's install steps never

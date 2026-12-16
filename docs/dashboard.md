@@ -12,8 +12,10 @@ Say "open the Hunter dashboard" (or "show me my leads", "let me approve the emai
 
 - **Inside Claude.** When the Claude app says it can show MCP Apps, the answer is the dashboard itself, in the chat,
   and a few lines of text with what waits for you. There is nothing to start, no port and no sign-in link: every
-  click in the view goes to Hunter as a call only the view can make (one of four app-only tools, which Claude's model
-  is never shown). Hunter refuses those calls from a chat app that did not say it can show views.
+  click in the view goes to Hunter as a call only the view is meant to make (one of four app-only tools, which a chat
+  app that follows MCP Apps does not show Claude's model). Hunter refuses those calls from a chat app that did not
+  say it can show views. Hiding them from the model is the chat app's job, not Hunter's: see "If a chat app shows
+  the view's tools to Claude" below.
 - **In the browser pane.** Everywhere else (the Claude Code terminal, for one), or when you ask for the browser,
   Claude starts the dashboard on this computer if it is not running and opens a sign-in link in its browser pane. The
   link works once, within two minutes. Opening it signs that pane in for 12 hours. You can also open the link in
@@ -51,7 +53,28 @@ dashboard itself, a message asking Claude to open it. A chat app that shows no c
 - To check it yourself in the Code tab: say "open the Hunter dashboard". The view should appear in the chat; click
   **Accounts** in its sidebar (the page should change); open **Sequences**, select an email and press **Approve**,
   then **Cancel** in the dialog (nothing is approved). If the view says it cannot reach Hunter, the browser pane
-  works the same way.
+  works the same way. Then ask Claude to list the tools of Hunter's outreach server: none of them may start with
+  `hunter_app_`. If one does, that chat app shows the view's tools to Claude; read the next section.
+
+### If a chat app shows the view's tools to Claude
+
+The four app-only tools are marked `visibility: ["app"]`, which tells the chat app to keep them from its model. Hunter
+cannot check that it does: a call from the view and a call from the model arrive the same way. If a chat app lists
+them to Claude anyway, this is what still holds:
+
+- The three that change something (`hunter_app_preview`, `hunter_app_run`, `hunter_app_pause`) are marked
+  destructive, so a chat app that asks before consequential tools asks you before Claude's call goes through.
+- `hunter_app_run` needs the action named, and runs only a preview `hunter_app_preview` made. A preview made in chat
+  is refused there (it runs only through `outreach_run`, after you said yes in chat), and `outreach_run` refuses a
+  preview the dashboard made. So an approval is never recorded as the dashboard's unless the dashboard's preview was
+  run, and never as yours (`you`) unless chat's was.
+- Every preview is still single-use, bound to the exact emails, recipients and times it showed, and the sender still
+  runs its six send checks on each email.
+
+What does not hold: Claude could make a view preview and run it without the dialog ever being on your screen,
+recorded as `dashboard (in Claude)`. That is no more than Claude can do in chat with `outreach_run`, which its
+instructions say to run only after your yes. Check the Sequences pages and the outreach status, which show every
+approval and who made it.
 - The browser-pane dashboard has been checked on macOS only. Where Python has no POSIX file locks (Windows), Claude
   says the dashboard is not available on this computer yet, and every other outreach tool still works.
 
@@ -61,16 +84,18 @@ dashboard itself, a message asking Claude to open it. A chat app that shows no c
 |---|---|---|
 | Home | Pipeline (open deals' value and count), win rate (won of decided, with "—" for the rate under 5 decided), won, overdue deals; what needs you, and your next step in plain words; today's sends and limit; the top five leads by need, each with the quote that goes with its tier (a need sign seen for Strong or Some, the words that say the need may already be met for that tier, none otherwise); the strongest win and loss patterns with their labels | Follow a link to the page that needs you; Ask Claude sends a ready question to the chat (inside Claude) or copies it (in the pane) |
 | Outbound | The approved plan: segments, angles, each arm's counts, chance and label, the caveat; every company search and list import; lines to ask Claude | Copy a line into the chat; write what to look for next; it goes to Claude |
-| Sequences: Outgoing | Every email waiting for approval, grouped by company, with its arm and the company's need tier | Approve selected emails |
+| Sequences: Outgoing | Every email waiting for approval, grouped by company, with its arm and the company's need tier; each row shows the subject and the first words, and opening it reads that one email whole | Approve selected emails, at most 50 at once (more are approved in steps; the dialog shows each one in full) |
 | Sequences: Held | Approved emails the sender is holding, each with its company and the reason (for example, the email before it has not been sent) | — (ask Claude to cancel one) |
-| Sequences: Replies | Replies waiting to be sorted, as text, and the ones sorted | Sorting stays in chat in this version |
+| Sequences: Replies | Replies waiting to be sorted, as text (the oldest 200, with how many wait in all, which is the number the bell counts), and the ones sorted | Sorting stays in chat in this version |
 | Sequences: Reports | Contacted, and the reply, interested, opt-out and bounce rates, each with its denominator; the same by plan arm, with the caveat; results by angle; need results by tier and by signal: companies emailed with a decided answer, how many were interested, the rate with its denominator, the same for the rest, and the label | — |
 | Accounts | The companies found, ranked: fit first, then need evidence ("N of M need signs seen", counting need signs only; a sign that the need may already be met is shown apart). Filter by fit and need tier; the sidebar search finds a name or domain. A row opens the company: its fit checks and need evidence with quotes and links, its people, emails, replies, pages read and history | — |
-| People | Everyone found, with company, title, address grade, and whether they were emailed and replied | — |
+| People | Everyone found, newest first, 50 a page, with company, title, address grade, and whether they were emailed and replied. Hunter filters (emailed, replied, address not graded) and searches (name, company or address) over everyone; each filter's count is over everyone | — |
 | Opportunities | Open deals with stage, value, close date, and Hunter's estimated chance with its interval, tier and label, or "not enough data" | — |
 | Setup | The setup steps and where to do each; the sending settings; Gmail; the sending domain's last check; need signals; fit checks; sending on or paused | Save sending settings and need signals; pause and resume sending |
 
-The sidebar names the workspace. The invented company of the demo reads "Demo — invented data".
+The sidebar names the workspace: your sending name from the settings, or "Your workspace" before they are saved.
+The invented company of the demo reads "Demo — invented data". Amounts carry a currency only when you choose one in
+the sending settings (a three-letter code such as USD); otherwise they are plain numbers.
 
 ## What it can change
 
@@ -79,7 +104,8 @@ signals, and resuming sending. The dashboard asks Hunter for a preview, shows it
 batch, every email in it, who is left out and why, and the split between the plan's arms), and runs it only when
 **Confirm** is pressed. Making the preview changes nothing: the only thing it stores is the preview itself, which
 binds what Confirm runs. (The plan's guardrails run in the sender's cycle, not when the approve dialog opens.) A
-preview works once and for 30 minutes.
+preview works once and for 30 minutes, and only where it was made: the view's in the view, the pane's in the pane,
+chat's in chat.
 
 Hunter cannot tell who pressed Confirm, so it does not record it as yours. A run from the browser pane is logged with
 the actor `dashboard (pane)`, and a run from the view inside Claude with `dashboard (in Claude)`; approved emails
@@ -99,9 +125,13 @@ confirmed: the Sequences pages and the outreach status show every approval.
 
 - Inside Claude there is no server, port or sign-in: the view is one self-contained page that the chat app runs in
   its sandbox, and it reaches Hunter only through four app-only tools (`hunter_app_page`, `hunter_app_preview`,
-  `hunter_app_run`, `hunter_app_pause`). Chat apps that follow MCP Apps never show those tools to Claude's model, and
-  Hunter leaves them out of the list, and refuses them, for a chat app that did not say it can show views. A preview
-  is still single-use and bound to what it showed.
+  `hunter_app_run`, `hunter_app_pause`). Chat apps that follow MCP Apps should never show those tools to Claude's
+  model, and Hunter leaves them (and the view itself) out of the lists, and refuses the tools, for a chat app that did
+  not say it can show views. A preview is still single-use, bound to what it showed, and run only where it was made.
+  The view's content policy allows no fetch, image, script, style or font from outside; like any page, it cannot
+  stop the frame from being sent to another address, which the chat app's own frame policy normally prevents.
+- The view can post a message to the chat only when you press an **Ask Claude** button. A company's name in such a
+  message is in curly quotes, marked as outside text.
 - It listens on `127.0.0.1` only, port 5577 or the next free one up to 5599. It answers only to `localhost` and
   loopback addresses (such as `127.0.0.1` and `[::1]`), and refuses requests from other sites.
 - Every request except the page itself, its files, its icon and its id check needs a session. Sessions come only

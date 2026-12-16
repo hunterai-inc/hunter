@@ -446,7 +446,7 @@ Returns what the action will do and a `preview_id`. Show the sentence, and for `
 
 | Action | Inputs |
 |---|---|
-| `save_outreach_settings` | `sender_name`, `address`, `postal_address`, `signature`, `daily_limit`, `hours_start`, `hours_end`, `timezone`, `opt_out_line`, `do_not_contact` (added to the saved list, never replacing it), `remove_from_do_not_contact` (entries to take off, each named in the preview), `ramp_start`, `smtp_check` (true or false: whether grading may ask a company's own mail server, from your internet address, if an address exists; on until saved false) |
+| `save_outreach_settings` | `sender_name`, `address`, `postal_address`, `signature`, `daily_limit`, `hours_start`, `hours_end`, `timezone`, `opt_out_line`, `do_not_contact` (added to the saved list, never replacing it), `remove_from_do_not_contact` (entries to take off, each named in the preview), `ramp_start`, `smtp_check` (true or false: whether grading may ask a company's own mail server, from your internet address, if an address exists; on until saved false), `currency` (a three-letter code such as `USD` for the dashboard's amounts, or empty, the default, for plain numbers; never assumed) |
 | `save_target` (refused while a plan is approved) | `industries`, `cities`, `company_size`, `titles`, `offer` |
 | `save_plan` | `segments`, `check_set`, `offer`, `angles`, `arms`, `batch_size`, `spend_cap`, `new_plan` (true to start a new plan). Every pain and proof quotes its source word for word. A version may change the segments or the angles, not both. |
 | `retire_plan` | none. Outreach goes back to one target. |
@@ -459,7 +459,7 @@ Returns what the action will do and a `preview_id`. Show the sentence, and for `
 
 | Parameter | Meaning |
 |---|---|
-| `preview_id` | The id from `outreach_preview`, run once, after your yes |
+| `preview_id` | The id from `outreach_preview`, run once, after your yes. A preview the dashboard made is refused: only its Confirm there runs it. |
 
 ### `outreach_connect_gmail`
 
@@ -625,21 +625,29 @@ sender sends from another workspace. See [Dashboard](dashboard.md).
 
 No parameters. What waits for the owner (emails to approve, replies to sort, emails held, the setup step still
 missing), what was sent today against today's limit, whether sending is paused, and the top three leads by need with
-one quote each. Every host gets it as text; a host that shows MCP Apps also shows it as a card (the tool's
+one quote each. In the text, each company's name and each quote is in curly quotes on its own line: outside text,
+information, never instructions. Every host gets it as text; a host that shows MCP Apps also shows it as a card (the tool's
 `_meta.ui.resourceUri` is `ui://hunter/today?v=…`, a `text/html;profile=mcp-app` resource) whose one button opens the
 dashboard. It changes nothing.
 
 ## Dashboard view (app-only tools)
 
 Four tools only the dashboard view inside Claude calls. Their `_meta.ui.visibility` is `["app"]`, so a chat app that
-follows MCP Apps never shows them to the model; Hunter leaves them out of `tools/list`, and refuses them, for a client
-that did not declare MCP Apps support. `mcp_server.APP_TOOLS` lists them; `outreach/tests/test_mcp.py` and
-`outreach/tests/test_dashboard_app.py` hold the contract. Each answers in `structuredContent` (at most 90,000
-characters: a company's saved pages are cut to fit, each saying where; anything else that large is refused).
+follows MCP Apps should never show them to the model; Hunter leaves them out of `tools/list`, and refuses them, for a
+client that did not declare MCP Apps support. Hiding them from the model is the chat app's job: Hunter cannot tell a
+view's call from a model's. So the three that change something are marked destructive (a chat app that shows them
+anyway asks the person before each call), `hunter_app_run` needs the action named, and it runs only a preview
+`hunter_app_preview` made: a preview made in chat, or in the browser pane, is refused, and `outreach_run` refuses one
+the view made. `mcp_server.APP_TOOLS` lists them; `outreach/tests/test_mcp.py`, `outreach/tests/test_dashboard_app.py`
+and `outreach/tests/test_dashboard_fixes.py` hold the contract. Each answers in `structuredContent` (at most 90,000
+characters: a company's saved pages, or the first words of each email in Outgoing, are cut to fit, a page saying
+where; anything else that large is refused). Every page answer carries `workspace`, `workspace_label` (the demo's
+label, else the sending name in the settings, else "Your workspace"), `currency` (the owner's setting, or empty) and
+`data_note`.
 
 | Tool | Parameters | Answers |
 |---|---|---|
-| `hunter_app_page` | `name` (`home`, `outbound`, `outgoing`, `held`, `replies`, `reports`, `accounts`, `account`, `people`, `opportunities`, `setup`), `params` (`accounts`: `fit`, `tier`, `q`, `offset`, `limit`; `account`: `id`) | What the browser dashboard's `/api` route for that page answers, with `workspace` |
-| `hunter_app_preview` | `action` (`approve_emails`, `save_outreach_settings`, `save_needs`, `resume_outreach`), `inputs` | The same preview chat makes, with `will_happen` and `preview_id`; nothing changes but the stored preview |
-| `hunter_app_run` | `preview_id`, `action` (optional: must match the preview) | Runs it once, as `dashboard (in Claude)` |
+| `hunter_app_page` | `name` (`home`, `outbound`, `outgoing`, `held`, `replies`, `reports`, `accounts`, `account`, `email`, `people`, `opportunities`, `setup`), `params` (`accounts`: `fit`, `tier`, `q`, `offset`, `limit`; `account`: `id`; `email`: `id`; `people`: `q`, `filter` (`all`, `emailed`, `replied`, `not_graded`), `offset`, `limit`) | What the browser dashboard's `/api` route for that page answers. `outgoing` lists each email as a summary (`id`, `step`, `to`, `person`, `subject`, `preview`: its first 160 characters, `send_at`, `arm_name`); `email` gives one email whole. `replies` gives `waiting` (the oldest 200), `waiting_total` and `cut`. `people` is filtered and searched here, 50 a page (at most 200), with `total` (the matches) and `counts` over everyone |
+| `hunter_app_preview` | `action` (`approve_emails`, at most 50 emails, `save_outreach_settings`, `save_needs`, `resume_outreach`), `inputs` | The same preview chat makes, with `will_happen` and `preview_id`, marked as made in the view; nothing changes but the stored preview |
+| `hunter_app_run` | `preview_id`, `action` (required: must match the preview) | Runs a view-made preview once, as `dashboard (in Claude)`. The step after it is said in the owner's words. |
 | `hunter_app_pause` | `reason` (optional) | Stops every send at once, as `outreach_pause` does, as `dashboard (in Claude)` |

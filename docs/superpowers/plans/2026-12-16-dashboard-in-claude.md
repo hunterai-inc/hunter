@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.11+ with `mcp` 2.3.0 (`mcp.server.apps`), Starlette; vanilla JS (no build step), CSS with container queries; tests in pytest, page scripts run in node against a stand-in DOM, and one Playwright (Python, already installed with Sellbird) stand-in host test.
 
-**Spec:** `docs/superpowers/specs/2026-12-16-dashboard-in-claude-design.md`, with the visual spec `.superpowers/next/rox-style-design-spec.md` (a working file in this worktree, never committed; binding for the look). Research: `docs/research/2026-12-16-mcp-apps.md`.
+**Spec:** `docs/superpowers/specs/2026-12-16-dashboard-in-claude-design.md`, with the visual spec `.superpowers/next/reference-design-spec.md` (a working file in this worktree, never committed; binding for the look). Research: `docs/research/2026-12-16-mcp-apps.md`.
 
 **Execution:** subagent-driven, no approval gates (the owner's standing instruction). Work only in the worktree `/Users/avibedi/Desktop/hunter/hunter-next` on branch `need-ranking-dashboard`.
 

@@ -4,7 +4,7 @@
 **Status:** built without a review gate, as the owner asked earlier ("do whatever you need, without my
 permission"). Rulings are in §8, each with what it costs if wrong.
 **Evidence:** `docs/research/2026-12-16-mcp-apps.md` (what MCP Apps can do in each Claude host).
-**Visual spec:** `.superpowers/next/rox-style-design-spec.md` in the working tree (measured from the
+**Visual spec:** `.superpowers/next/reference-design-spec.md` in the working tree (measured from the
 CRM screenshots the owner shared; it is a working file and is not committed, because it names the
 product it was measured from).
 **Replaces:** the look of `2026-12-15-dashboard-design.md` §5, and its delivery (§2–§3) where a host can
