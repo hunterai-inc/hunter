@@ -539,4 +539,7 @@ async def thread_senders(box, first: dict, to_email: str) -> list[str]:
         if url:
             raise RuntimeError("The conversation is longer than Hunter reads")
         return sorted(senders)
-    return await sb.thread_senders(box, str(first.get("thread_ref") or ""))
+    ref = str(first.get("thread_ref") or "")
+    if not ref:
+        raise ValueError("The first email has no thread id")
+    return await sb.thread_senders(box, ref)

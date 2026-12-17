@@ -83,3 +83,15 @@ async def test_an_email_sent_from_a_password_mailbox_is_logged_as_smtp(con):
     assert out["sent"] == 1
     logged = sb.rows("SELECT details_json FROM actions WHERE action_type='email_sent'")
     assert [json.loads(r["details_json"])["provider"] for r in logged] == ["smtp"]
+
+
+async def test_a_gmail_thread_with_no_thread_id_holds_the_follow_up(con):
+    from conftest import StandInGmail, item
+    from hunter_outreach import sender
+
+    box = StandInGmail()
+    st = await sb.state()
+    why = await sender._thread_hold(con, st, box, {"address": "sam@owner.example"}, {"to_email": "pat@buyer.example"},
+                                    {"message_id": "<m1@owner.example>", "thread_ref": ""})
+    assert why.startswith("The thread could not be read (ValueError)")
+    assert box.requests == []
