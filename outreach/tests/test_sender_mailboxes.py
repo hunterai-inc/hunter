@@ -16,16 +16,55 @@ class FakeGraph:
         return httpx.Response(200, json={"value": [{"from": {"emailAddress": {"address": a}}} for a in self.senders]})
 
 
-async def test_microsoft_threads_are_read_by_conversation(monkeypatch):
+def graph_box(monkeypatch, answer, owner="sam@owner.example"):
     box = sb.MicrosoftProvider(None, type("E", (), {"m365_client_id": "id", "m365_tenant_id": "common"})(),
-                               httpx.MockTransport(FakeGraph(["Sam@owner.example", "pat@buyer.example"])))
+                               httpx.MockTransport(answer),
+                               identity=sb.MailIdentity(address=owner, display_name="Sam") if owner else None)
 
     async def token():
         return "t"
 
     monkeypatch.setattr(box, "_token", token)
+    return box
+
+
+async def test_microsoft_threads_are_read_by_conversation(monkeypatch):
+    box = graph_box(monkeypatch, FakeGraph(["Sam@owner.example", "pat@buyer.example"]))
     got = await mailbox.thread_senders(box, {"thread_ref": "conv-1"}, "pat@buyer.example")
     assert got == ["pat@buyer.example", "sam@owner.example"]
+
+
+async def test_an_empty_microsoft_conversation_cannot_be_checked(monkeypatch):
+    with pytest.raises(RuntimeError, match="no message"):
+        await mailbox.thread_senders(graph_box(monkeypatch, FakeGraph([])), {"thread_ref": "conv-1"}, "pat@buyer.example")
+
+
+async def test_a_microsoft_conversation_without_the_owner_s_first_email_cannot_be_checked(monkeypatch):
+    with pytest.raises(RuntimeError, match="first email"):
+        await mailbox.thread_senders(graph_box(monkeypatch, FakeGraph(["pat@buyer.example"])), {"thread_ref": "conv-1"},
+                                     "pat@buyer.example")
+    unknown = graph_box(monkeypatch, FakeGraph(["sam@owner.example"]), owner="")
+    with pytest.raises(RuntimeError, match="first email"):  # the owner's address is unknown: Hunter cannot tell
+        await mailbox.thread_senders(unknown, {"thread_ref": "conv-1"}, "pat@buyer.example")
+
+
+async def test_a_microsoft_conversation_graph_refuses_cannot_be_checked(monkeypatch):
+    box = graph_box(monkeypatch, lambda request: httpx.Response(503, json={"error": {"code": "busy"}}))
+    with pytest.raises(httpx.HTTPStatusError):
+        await mailbox.thread_senders(box, {"thread_ref": "conv-1"}, "pat@buyer.example")
+
+
+async def test_a_microsoft_conversation_longer_than_ten_pages_cannot_be_checked(monkeypatch):
+    pages = []
+
+    def endless(request):
+        pages.append(request.url)
+        return httpx.Response(200, json={"value": [{"from": {"emailAddress": {"address": "sam@owner.example"}}}],
+                                         "@odata.nextLink": f"https://graph.microsoft.com/v1.0/me/messages?p={len(pages)}"})
+
+    with pytest.raises(RuntimeError, match="longer than Hunter reads"):
+        await mailbox.thread_senders(graph_box(monkeypatch, endless), {"thread_ref": "conv-1"}, "pat@buyer.example")
+    assert len(pages) == 10
 
 
 async def test_password_mailbox_threads_use_the_first_email_s_message_id_and_day():

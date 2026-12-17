@@ -579,6 +579,11 @@ async def thread_senders(box, first: dict, to_email: str) -> list[str]:
                 url, params, pages = data.get("@odata.nextLink"), None, pages + 1
         if url:
             raise RuntimeError("The conversation is longer than Hunter reads")
+        if not senders:
+            raise RuntimeError("Microsoft returned no message in the conversation")
+        owner = str(getattr(getattr(box, "identity", None), "address", "") or "").strip().lower()
+        if not owner or owner not in senders:  # the conversation must hold the owner's first email
+            raise RuntimeError("The conversation does not hold the first email")
         return sorted(senders)
     ref = str(first.get("thread_ref") or "")
     if not ref:
