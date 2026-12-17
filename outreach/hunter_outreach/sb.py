@@ -47,6 +47,7 @@ from sellbird.integrations.microsoft import MicrosoftProvider  # noqa: E402
 from sellbird.integrations.microsoft import GRAPH, authorized_address as microsoft_address  # noqa: E402
 from sellbird.integrations.microsoft import _token_url as microsoft_token_url  # noqa: E402
 from sellbird.integrations.microsoft import run_auth_flow as microsoft_auth_flow  # noqa: E402
+from sellbird.integrations.microsoft import SCOPE as MICROSOFT_SCOPE  # noqa: E402
 from sellbird.integrations.smtp_mail import SmtpImapProvider, SmtpSettings, imap_problem  # noqa: E402
 from sellbird.integrations.mail_provider import InboundMessage as _Inbound, looks_like_bounce  # noqa: E402,F401
 from sellbird.integrations.mail_provider import InboundMessage, MailIdentity, strip_quoted_reply  # noqa: E402
