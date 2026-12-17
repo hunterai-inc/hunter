@@ -22,29 +22,31 @@ address to do-not-contact).
 
 ## Set up once
 
-1. First show the checklist from the `outreach_status` you just read, and say it is not legal
-   advice. Then ask for the sender's name, the Gmail or Google Workspace address, a postal
-   address for the footer, a daily limit (1 to 50, default 20; the ramp starts at 5 a day and
-   adds 2 each day up to the limit), sending hours and the owner's time zone. Preview
-   `save_outreach_settings`, show it, run it on a yes. Read out what the preview says about the
-   SMTP check: grading asks a small company's own mail server, from this computer's internet
-   address, whether an address exists. Ask whether to keep it on (`smtp_check`). `do_not_contact`
-   only adds; to take an entry off, name it in `remove_from_do_not_contact` and show the
-   preview's list. Never pass a shorter list to remove entries.
-2. Gmail. Do this with the owner, one step at a time, in their browser at
-   console.cloud.google.com, following [Setting up outreach](../../docs/setup-outreach.md)
-   step 2: create a project; turn on the Gmail API; set up the consent screen (Google Auth
-   platform): with a Workspace address choose Internal; with an @gmail.com address choose
-   External and then either Publish app (Google shows an unverified-app screen; the app is their
-   own) or stay in Testing, add their own address as a test user, and sign in again every week,
-   because in Testing Google ends the sign-in after 7 days and every email waits; create a client
-   of type Desktop app and download its JSON; ask where it was saved and call
-   `outreach_connect_gmail` with its path; they sign in as the same address within five minutes.
-   Tell them to keep the file out of any repository and delete it after connecting. If
-   `outreach_status` later shows Gmail not connected about a week in, the client is still in
-   Testing.
-3. `outreach_check_domain`. Explain each fail in plain words, with its fix. Nothing sends until
-   MX, SPF and DMARC pass.
+1. Show the checklist from the `outreach_status` you just read, and say it is not legal advice.
+   Then open the dashboard (`outreach_dashboard`, page `setup`) and tell the
+   owner: "Use Setup → Connect your mailbox. Sign in with Google or Microsoft, or choose Other
+   email and use an app password. Then check your sending details, which are mostly filled in, and save them. The
+   domain is checked on its own, and Start sending comes last." Do not ask for the settings in
+   chat unless the owner asks to do it here; then ask for the name, the connected address, a
+   postal address, a daily limit (1 to 50, default 20; the ramp starts at 5 a day and adds 2 each
+   day up to the limit), sending hours and time zone, and preview `save_outreach_settings`. Read
+   out what the preview says about the SMTP check: grading asks a small company's own mail
+   server, from this computer's internet address, whether an address exists. Ask whether to keep
+   it on (`smtp_check`). `do_not_contact` only adds; to take an entry off, name it in
+   `remove_from_do_not_contact` and show the preview's list. Never pass a shorter list to remove
+   entries.
+2. If the card says "Set up Google sign-in" or "Set up Microsoft sign-in", the owner has no
+   sign-in app of their own yet. It is their own app, so nobody at Google or Microsoft approves
+   anything; it takes about 5 minutes. If the owner wants help, walk them through the card's steps
+   in the browser pane, one step at a time. The owner signs in and accepts each terms screen
+   themselves. Claude never types a password, and Claude pastes nothing secret into chat: the
+   Client ID and Client secret go into the card's own fields. Workspace addresses choose
+   Internal; @gmail.com addresses choose External and then Publish app, because an app left in
+   Testing signs the owner out every 7 days. Owners who prefer a downloaded file: see
+   [Setting up outreach](../../docs/setup-outreach.md), "Own Google client (advanced)", and call
+   `outreach_connect_gmail` with the file's path.
+3. If the domain check shows a fail, explain each in plain words with its fix. Nothing sends until
+   MX, SPF and DMARC pass. `outreach_check_domain` runs it again from chat.
 
 ## Each batch
 

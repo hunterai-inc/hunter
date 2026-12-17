@@ -1,8 +1,8 @@
 # Setting up outreach
 
 This guide takes you from a fresh install to the first email Hunter can send. Apart from one
-box marked below, everything happens in chat: say "Set up outreach" and Claude walks you
-through the same steps.
+box marked below, you do it in the dashboard's Setup page: say "Open the Hunter dashboard" and
+Claude opens it.
 
 No company has used Hunter yet. This guide comes from Hunter's code and tests, and from
 Google's own documentation, linked where it is used. If a screen in Google Cloud looks
@@ -13,8 +13,8 @@ You need:
 
 - Claude Code with the Hunter plugin. Outreach is not in the Claude Desktop extension file.
 - uv and git on the computer (see the box below).
-- A Google address to send from: a Google Workspace address on a domain you own, or an
-  @gmail.com address.
+- An email address to send from: a Google Workspace or Microsoft 365 address on a domain you
+  own, an @gmail.com address, or an address at any other email provider.
 - A postal address for the footer of every email.
 
 ## Before you start: uv and git
@@ -39,7 +39,7 @@ You need:
 
 ## 1. Choose the address you send from
 
-Hunter sends from one Gmail or Google Workspace address, and checks the domain of that
+Hunter sends from one mailbox, and checks the domain of that
 address. The domain is the part after the `@`.
 
 **Use a separate domain for cold email.** This is common advice, not something Hunter has
@@ -63,78 +63,75 @@ Hunter also reports the domain's age and whether it is on common blocklists. A d
 hold email for the age, but a new domain is better given a few weeks first.
 
 **An @gmail.com address also works.** Its domain is Google's, so the records are already in
-place. You skip the table above, and step 2 is slightly different.
+place. You skip the table above.
 
-## 2. Make your own Google sign-in client
+## 2. Connect your mailbox
 
-Hunter has no Google account of its own. You create a sign-in client in your own Google
-account, once. It lets Hunter, on your computer, send from your address and read your inbox
-for replies. Do this in your browser at [console.cloud.google.com](https://console.cloud.google.com),
-signed in as the address you will send from.
+In the dashboard, open **Setup**, then **Connect your mailbox**. Choose one of three ways.
+Passwords are typed only in the dashboard window, never in chat.
 
-1. **Create a project.** Use the project menu at the top, then **New project**. Any name will do.
-2. **Turn on the Gmail API.** Go to **APIs and services**, then **Library**, search for
-   **Gmail API**, and click **Enable**.
-3. **Set up the consent screen.** Go to **Google Auth platform** (older screens call it the
-   **OAuth consent screen**). If it says it is not configured yet, click **Get started**.
-   Give an app name (for example "Hunter for me") and your own address as the support email.
-   - **With a Google Workspace address,** choose the audience **Internal**. Only people in your
-     own organisation can sign in, and none of the next two points applies.
-   - **With an @gmail.com address,** choose **External**. Then open **Audience** and choose how
-     to deal with the 7-day limit below. Either click **Publish app**, so the status reads
-     **In production**, or leave it in **Testing**, add your own address under **Test users**,
-     and sign in again every week.
-   - Finish with your contact address and agree to Google's user data policy.
-4. **Create the client.** Go to **Clients** (older screens: **Credentials**, then
-   **Create credentials**, then **OAuth client ID**). Click **Create client**, choose the
-   application type **Desktop app**, give it any name, and click **Create**.
-5. **Download its file.** Click the download button next to the new client. You get a JSON
-   file whose name starts with `client_secret`. Leave it in your Downloads folder.
-6. **Connect.** Gmail connects only once the settings are saved (step 3); in chat, Claude asks
-   for them first. Then say "Connect Gmail" and tell Claude where the file is. Your browser
-   opens Google's sign-in. Sign in as the same address you saved in the settings, within five
-   minutes. Hunter asks for one permission, `gmail.modify`, which covers sending and reading
-   your inbox for replies, bounces and opt-outs. On a Mac, the keychain may ask to let Hunter
-   store it: allow it.
+**Google.** Hunter uses a sign-in app that you make in your own Google account. It is your own
+app, so nobody at Google approves anything: the card, **Set up Google sign-in**, shows the steps
+and takes about 5 minutes. After that it reads **Sign in with Google**, and Google's own sign-in
+page opens.
 
-You do not need to add scopes on the **Data access** page; Hunter asks for `gmail.modify`
-when you sign in. If Google asks for one anyway, add
-`https://www.googleapis.com/auth/gmail.modify`.
+1. Make a Google Cloud project named Hunter, and turn on the Gmail API.
+2. Set up the sign-in screen with the app name Hunter and your email, then choose the audience:
+   - **Company email on Google Workspace:** choose **Internal**. Only your own organisation can
+     sign in, and no warning or limit applies.
+   - **An @gmail.com address:** choose **External**, then open **Audience** and click **Publish
+     app**. An app left in Testing signs you out every 7 days (see
+     [the 7-day limit](#the-7-day-limit-and-why-it-matters)). Google will warn that the app is
+     not verified: it is your own app, so choose **Advanced**, then **Go to Hunter**.
+3. Create the sign-in client of type **Desktop app**, and copy its **Client ID** and **Client
+   secret** into the card's two fields. Click **Save**.
 
-**Keep the file out of Git.** The file holds your client's secret. Do not put it in a project
-folder or a repository, and never commit it. Once Gmail is connected, Hunter keeps what it needs
-in this computer's keychain, and you can delete the downloaded file.
+**Microsoft.** The card, **Set up Microsoft sign-in**, works the same way, in your own Microsoft
+Entra account:
 
-### The 7-day limit, and why it matters
+1. Register an app named Hunter for "Accounts in this organizational directory only", with the
+   Redirect URI platform "Public client/native (mobile & desktop)" and the value
+   `http://localhost:8766`.
+2. On its **Authentication** page, set "Allow public client flows" to **Yes** and save.
+3. Under **API permissions**, add the Microsoft Graph delegated permissions Mail.ReadWrite,
+   Mail.Send, User.Read and offline_access. If your company needs an administrator to approve
+   them, ask your IT team.
+4. Copy the **Application (client) ID** and the **Directory (tenant) ID** from the Overview page
+   into the card's fields, and click **Save**.
 
-Google's documentation says that a client whose consent screen is **External** and whose
-publishing status is **Testing** gets a sign-in that expires after 7 days, unless it asks only
-for your name, email address and profile
-([Google: refresh token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)).
-Hunter asks for Gmail, so the limit applies. A week after you connect, Gmail stops answering
-Hunter.
+**Other email.** For any other provider, type the address and an app password. An app password
+is a separate password that gives one program access to your mailbox; your usual password is
+not used. Hunter finds the mail servers from the address, tests the password, and only then
+keeps it, in this computer's keychain. To make one:
 
-Hunter fails safe when that happens. Nothing is sent without a working sign-in. A failed inbox
-read sends nothing that cycle, and three Gmail failures in a row pause sending with the reason.
-Sending also pauses if your inbox could not be read for over six days. To start again: say
-"Connect Gmail" and sign in, then ask Claude to resume outreach (it shows a preview first).
+- **Gmail:** Google Account, Security, 2-Step Verification, App passwords.
+- **iCloud:** [account.apple.com](https://account.apple.com), Sign-In and Security, App-Specific
+  Passwords.
+- **Yahoo:** Account security, Generate app password.
 
-To avoid it:
+The card shows a link to the right page once it knows your provider.
 
-- **With a Google Workspace address,** choose **Internal** in step 3. The limit does not apply.
-- **With an @gmail.com address,** click **Publish app** in step 3. Google then shows a "Google
-  hasn't verified this app" screen when you sign in. The app is your own: click **Advanced**,
-  then go on to your app. Google's documentation says such an app is limited to 100 new users,
-  which is more than one person needs
-  ([Google: unverified apps](https://support.google.com/cloud/answer/7454865)).
-- **Or stay in Testing** and say "Connect Gmail" once a week.
+If you would rather not paste the two values, or want to connect Gmail from chat with a
+downloaded file, see [Own Google client (advanced)](#own-google-client-advanced).
 
-These are Google's rules as documented when this guide was written. Please check that Gmail is
-still connected eight days after you first connect.
+**Tip:** send cold email from a second domain, such as `acme-mail.example`, not your main one,
+so a complaint never touches your main email.
 
-## 3. Save the settings
+## 3. Check your sending details
 
-Say "Set up outreach". Claude first shows a short checklist of cold email rules, such as stopping
+Once the mailbox is connected, the sending details are mostly filled in: your name and the
+address you signed in as, a daily limit of 20, sending hours of 09:00 to 17:00 and your time zone.
+Add the postal address and check the rest, then save. The domain is checked on its own: it reads
+the MX, SPF, DKIM and DMARC records, the domain's age and common blocklists, and explains every
+fix in plain words. **Nothing is sent until MX, SPF and DMARC pass.** DNS changes can take from
+minutes to a day to show; the card has a button to check again. The check counts for 30 days.
+
+When everything is green, the card offers **Start sending**. The details below explain each
+setting.
+
+### The sending details
+
+You can also say "Set up outreach" and do this in chat. Claude first shows a short checklist of cold email rules, such as stopping
 at once when someone opts out and checking whether the countries you email need consent first.
 It is not legal advice. Claude then asks for:
 
@@ -165,15 +162,7 @@ limit ramps up: 5 emails on the first day, then 2 more each day, until it reache
 limit. Days are counted from the day you save the settings, weekends included. With the
 default limit of 20, the ramp reaches 20 on the ninth day.
 
-## 4. Check the sending domain
-
-Claude checks the domain next, once Gmail is connected. It reads the MX, SPF, DKIM and DMARC
-records, the domain's age and common blocklists, and explains every fix in plain words.
-**Nothing is sent until MX, SPF and DMARC pass.** DNS changes can take from minutes to a day to
-show; ask Claude to check again after you change a record. The check counts for 30 days. After
-that, emails wait until you check again.
-
-## 5. The first batch
+## 4. The first batch
 
 Setup is done. Next, Claude proposes 3 to 8 fit checks for you to approve, then a GTM plan: who
 to look for, what to say, and how to split each batch. With no won deals in Hunter yet, the plan comes from your own website and a few
@@ -187,14 +176,82 @@ login on Windows and Linux is not built. When the computer
 is off, nothing is sent. After Hunter is updated, the login item can point at the old copy;
 "how's outreach going?" then says to start the sender again, and Claude previews it.
 
+## Own Google client (advanced)
+
+This path is for people who would rather download a sign-in file than paste two values into the
+dashboard. Hunter has no Google account of its own. You create a sign-in client in your own Google
+account, once. It lets Hunter, on your computer, send from your address and read your inbox
+for replies. Do this in your browser at [console.cloud.google.com](https://console.cloud.google.com),
+signed in as the address you will send from.
+
+1. **Create a project.** Use the project menu at the top, then **New project**. Any name will do.
+2. **Turn on the Gmail API.** Go to **APIs and services**, then **Library**, search for
+   **Gmail API**, and click **Enable**.
+3. **Set up the consent screen.** Go to **Google Auth platform** (older screens call it the
+   **OAuth consent screen**). If it says it is not configured yet, click **Get started**.
+   Give an app name (for example "Hunter for me") and your own address as the support email.
+   - **With a Google Workspace address,** choose the audience **Internal**. Only people in your
+     own organisation can sign in, and none of the next two points applies.
+   - **With an @gmail.com address,** choose **External**. Then open **Audience** and choose how
+     to deal with the 7-day limit below. Either click **Publish app**, so the status reads
+     **In production**, or leave it in **Testing**, add your own address under **Test users**,
+     and sign in again every week.
+   - Finish with your contact address and agree to Google's user data policy.
+4. **Create the client.** Go to **Clients** (older screens: **Credentials**, then
+   **Create credentials**, then **OAuth client ID**). Click **Create client**, choose the
+   application type **Desktop app**, give it any name, and click **Create**.
+5. **Download its file.** Click the download button next to the new client. You get a JSON
+   file whose name starts with `client_secret`. Leave it in your Downloads folder.
+6. **Connect.** Gmail connects only once the settings are saved; in chat, Claude asks
+   for them first. Then say "Connect Gmail" and tell Claude where the file is. Your browser
+   opens Google's sign-in. Sign in as the same address you saved in the settings, within five
+   minutes. Hunter asks for one permission, `gmail.modify`, which covers sending and reading
+   your inbox for replies, bounces and opt-outs. On a Mac, the keychain may ask to let Hunter
+   store it: allow it.
+
+You do not need to add scopes on the **Data access** page; Hunter asks for `gmail.modify`
+when you sign in. If Google asks for one anyway, add
+`https://www.googleapis.com/auth/gmail.modify`.
+
+**Keep the file out of Git.** The file holds your client's secret. Do not put it in a project
+folder or a repository, and never commit it. Once Gmail is connected, Hunter keeps what it needs
+in this computer's keychain, and you can delete the downloaded file.
+
+### The 7-day limit, and why it matters
+
+Google's documentation says that a client whose consent screen is **External** and whose
+publishing status is **Testing** gets a sign-in that expires after 7 days, unless it asks only
+for your name, email address and profile
+([Google: refresh token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)).
+Hunter asks for Gmail, so the limit applies. A week after you connect, Gmail stops answering
+Hunter.
+
+Hunter fails safe when that happens. Nothing is sent without a working sign-in. A failed inbox
+read sends nothing that cycle, and three Gmail failures in a row pause sending with the reason.
+Sending also pauses if your inbox could not be read for over six days. To start again: say
+"Connect Gmail" and sign in, then ask Claude to resume outreach (it shows a preview first).
+
+To avoid it:
+
+- **With a Google Workspace address,** choose **Internal** when you set up the sign-in screen. The limit does not apply.
+- **With an @gmail.com address,** click **Publish app** when you set up the sign-in screen. Google then shows a "Google
+  hasn't verified this app" screen when you sign in. The app is your own: click **Advanced**,
+  then go on to your app. Google's documentation says such an app is limited to 100 new users,
+  which is more than one person needs
+  ([Google: unverified apps](https://support.google.com/cloud/answer/7454865)).
+- **Or stay in Testing** and say "Connect Gmail" once a week.
+
+These are Google's rules as documented when this guide was written. Please check that Gmail is
+still connected eight days after you first connect.
+
 ## If something goes wrong
 
 - **The outreach tools do not appear.** See the box at the top: uv and git must be installed,
   then quit Claude Code and open it again.
-- **"That file is not a Desktop app sign-in client."** The client in step 4 was made with
+- **"That file is not a Desktop app sign-in client."** The client in the advanced path was made with
   another application type. Make a new one of type **Desktop app**.
 - **Google did not confirm the address.** You signed in as a different address from the one in
-  the settings, or took longer than five minutes. Say "Connect Gmail" and try again.
+  the settings, or took longer than five minutes. Connect again from Setup, or say "Connect Gmail" for the advanced path.
 - **Gmail stopped about a week after connecting.** Your client is still in **Testing**. See
   [the 7-day limit](#the-7-day-limit-and-why-it-matters).
 - **Nothing is sending.** Ask "how's outreach going?". Every held email has its reason.

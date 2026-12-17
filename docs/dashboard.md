@@ -93,7 +93,7 @@ approval and who made it.
 | Accounts | The companies found, ranked: fit first, then need evidence ("N of M seen", counting need signals only; a sign that the need may already be met is shown apart). One row of controls: search, the fit chips (a Fit menu in a narrow view), Need and Columns. A thin bar shows the need tiers of the companies in view. A row opens the company: its fit checks and need evidence with quotes and links, its people, emails, replies, pages read and history | Search, filter by fit and need tier, and choose which columns show |
 | People | Everyone found, newest first, 50 a page, with company, title, address grade, and whether they were emailed and replied. Hunter filters (All, Emailed, Replied, Address not checked) and searches (name, company or address) over everyone; each filter's count is over everyone. A row opens the person's company when Hunter has a page for it; a row without one stays plain | — |
 | Opportunities | Open deals with stage, value, close date, and Hunter's estimated chance with its interval, tier and label, or "Not enough data"; how many are open and how many are past their close date. A row opens the deal's company when Hunter has a page for it (a company outreach found); a deal imported from a CRM alone stays a plain row | Show only the overdue deals |
-| Setup | Four tabs. Checklist: the setup steps, how many are done and where to do each, and the cold email checklist. Sending: one status (paused, "Not sending yet" with the first missing step, or "Sending is on"), Gmail, the sending domain's last check, and the sending settings, with the time zone and currency as lists. Need signals. Fit checks | Save sending settings and need signals; pause and resume sending |
+| Setup | Four tabs. Checklist: the setup steps, how many are done and where to do each, and the cold email checklist. Sending, as four cards in order. Connect your mailbox: sign in with Google or Microsoft, or use Other email with an app password; a card named Set up Google sign-in (or Microsoft) shows the steps to make your own sign-in app, about 5 minutes and no approval from Google or Microsoft. Sending details, mostly filled in from the mailbox, with the time zone and currency as lists. The sending domain's check, run on its own. Start sending, with one status (paused, "Not sending yet" with the first missing step, or "Sending is on"). Passwords are typed only in the dashboard window, never in chat. Need signals. Fit checks | Connect or disconnect a mailbox; save sending settings and need signals; pause and resume sending |
 
 The sidebar names the workspace: your sending name from the settings, or "Your workspace" before they are saved.
 The invented company of the demo reads "Demo — invented data". It never shows the workspace id. The bell beside it
@@ -132,8 +132,7 @@ only once something can send: Gmail connected, the settings saved and the sender
 If Hunter does not answer a change in time, the dashboard says it may have gone through, and reads the page again so
 you can check before you try again.
 
-Everything else stays in chat: connecting Gmail (it needs the sign-in file from Google Cloud), checking the sending
-domain, changing the fit checks, making a plan, finding companies and people, drafting, and sorting replies.
+Everything else stays in chat: changing the fit checks, making a plan, finding companies and people, drafting, and sorting replies.
 
 Whoever drives the pane can press **Confirm**. Claude's instructions say never to press **Confirm**, **Approve** or
 **Resume** in the dashboard itself: those clicks are yours. Nothing but that instruction stops it, so check what was

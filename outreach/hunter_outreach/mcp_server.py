@@ -56,7 +56,7 @@ class OutreachServer(MCPServer):
 
 server = OutreachServer(
     "hunter-outreach",
-    version="0.1.2",
+    version="0.2.0",
     extensions=[Apps()],
     instructions=(
         "Hunter's outreach: it finds companies, checks fit from each company's own site, drafts emails with you, and "

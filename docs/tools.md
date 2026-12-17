@@ -467,7 +467,7 @@ Returns what the action will do and a `preview_id`. Show the sentence, and for `
 |---|---|
 | `client_file` | The path of the Desktop app sign-in file downloaded from Google Cloud |
 
-Opens Google's sign-in in the browser and keeps the Gmail permission in this computer's keychain. Needs the settings first.
+The advanced path. The usual way to connect a mailbox is the dashboard's Setup, under Connect your mailbox (Google, Microsoft or any email with an app password). Use this tool only to connect Gmail with your own downloaded sign-in file: it opens Google's sign-in in the browser and keeps the Gmail permission in this computer's keychain. Needs the settings first.
 
 ### `outreach_check_domain`
 

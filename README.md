@@ -52,7 +52,7 @@ Execution acts on it.
 | Intelligence | **Count what separates won from lost** | Hunter compares closed deals with Fisher's exact test, corrects for the number of comparisons it made, and labels each pattern strong, preliminary, no clear difference or insufficient data. | [Patterns and statistics](docs/patterns-and-statistics.md) |
 | Intelligence | **Answer in chat** | "Why are we losing deals?" gets counts with their denominators and the quotes behind them. Three goals: who buys, who books a meeting, who replies. | [Tools](docs/tools.md) |
 | Intelligence | **Write the report** | One HTML page and a text file with the same numbers, saved on your computer. | [The report](docs/how-it-works.md#the-report) |
-| Execution | **Find and email new customers** | Hunter finds companies from a free map search (OpenStreetMap), Wikidata, a paid provider you approve, or your own list. It checks each one's fit from its own website, drafts the emails with you, and sends only what you approved, from your own Gmail. | [Setting up outreach](docs/setup-outreach.md) · [Outreach](docs/outreach.md) |
+| Execution | **Find and email new customers** | Hunter finds companies from a free map search (OpenStreetMap), Wikidata, a paid provider you approve, or your own list. It checks each one's fit from its own website, drafts the emails with you, and sends only what you approved, from your own mailbox. | [Setting up outreach](docs/setup-outreach.md) · [Outreach](docs/outreach.md) |
 | Execution | **Rank leads by need evidence** | Among companies that fit, Hunter puts first the ones whose own website shows signs of the problem you solve, such as "leave a message" or a job ad for the role you replace. Every sign comes with its quote and page. It is a ranking, not a prediction: Hunter shows how each tier replies to your own emails. | [Need ranking](docs/need-ranking.md) |
 | Execution | **A GTM plan that adapts to your results** | Hunter keeps a written plan: who to look for, what to say, and how to split each batch between two or three ways of doing it. Once each person's reply window closes, the next split tilts towards what gets interested replies; every arm keeps at least 20% of a batch, and an arm with too many opt-outs or bounces pauses itself. You approve every change to the plan. At these volumes the plan steers the next batch and catches large failures. It cannot show that one plan beats another: telling a 3% reply rate from 6% takes about 750 emails per approach. | [Outreach](docs/outreach.md#the-gtm-plan) |
 | Execution | **Work beside the outbound tool you already use** | Hunter imports the results you export from Instantly, Smartlead, lemlist, Apollo or HubSpot sequences, and your inbound leads, and counts them in its patterns, apart from its own sends. The plan's split uses only Hunter's own sends. It can export an approved plan's leads and emails as a file for Instantly, Smartlead or lemlist; you upload it. Hunter sends nothing through those tools and never emails anyone it exported. The column names are Hunter's reading of each tool's files and are not confirmed against a real one yet; a column it does not know is reported, never guessed. | [Outreach](docs/outreach.md#using-another-tool-to-send) |
@@ -84,7 +84,7 @@ does the counting.
 |---|---|
 | Model API key | **None.** Hunter calls no model. |
 | CRM key | **None.** A connector you added to Claude pulls the records, and Claude passes them over. |
-| Network | The brain (`hunter-ai`) makes **no network calls** and holds no keys. The outreach package (`hunter-outreach`) reaches company websites (never your own network), the search providers you approve (OpenStreetMap and Wikidata among them), the email-checking providers whose keys you save, Google's sign-in and Gmail, DNS and rdap.org for the domain check, and, unless you turn it off, a small company's own mail server to check an address. [Privacy and data](docs/privacy-and-data.md#what-hunter-outreach-reaches-stores-and-keeps) lists each one. It keeps the Gmail permission in this computer's keychain. |
+| Network | The brain (`hunter-ai`) makes **no network calls** and holds no keys. The outreach package (`hunter-outreach`) reaches company websites (never your own network), the search providers you approve (OpenStreetMap and Wikidata among them), the email-checking providers whose keys you save, Google's and Microsoft's sign-in and mail services, your own mail provider's servers for a password mailbox, Thunderbird's public mail-settings list, DNS and rdap.org for the domain check, and, unless you turn it off, a small company's own mail server to check an address. [Privacy and data](docs/privacy-and-data.md#what-hunter-outreach-reaches-stores-and-keeps) lists each one. It keeps mailbox sign-ins and passwords in this computer's keychain. |
 | Your data | SQLite files in a folder on your computer. |
 | Price | Free and open source. You pay for your Claude plan and nothing for Hunter. A paid search or email-checking provider costs money only if you choose one and approve the spend. |
 
@@ -121,9 +121,10 @@ Show me the Hunter demo.
 Set up outreach.
 ```
 
-Outreach needs your own Google sign-in client, a sending domain with the right records, and a
-postal address. [Setting up outreach](docs/setup-outreach.md) walks through each step, including
-Google's 7-day sign-in limit and how to avoid it.
+Outreach needs a mailbox, a sending domain with the right records, and a postal address. You
+connect your mailbox (Google, Microsoft or any email) in the dashboard.
+[Setting up outreach](docs/setup-outreach.md) walks through each step, including Google's 7-day
+sign-in limit and how to avoid it.
 
 ### Plug in what you have
 
@@ -231,7 +232,7 @@ The outreach server has twenty-one more. Four more tools belong to the dashboard
 | `outreach_status` | Where outreach stands: setup, drafts, waiting, sent, held with reasons, replies, opt-outs, bounces, and the next step. |
 | `outreach_preview` | Says what an outreach action will do and returns its preview id. One action exports an approved plan as a file for another outbound tool. |
 | `outreach_run` | Runs a previewed outreach action, once, after your yes. |
-| `outreach_connect_gmail` | Opens Google's sign-in and keeps the Gmail permission in this computer's keychain. |
+| `outreach_connect_gmail` | The advanced path: connects Gmail with your own downloaded sign-in file. The usual way is the dashboard's Setup. |
 | `outreach_check_domain` | Checks the sending domain's MX, SPF, DKIM and DMARC records, its age and blocklists, each with a plain fix. |
 | `outreach_save_key` | Keeps a paid provider's key in the keychain, read from a file holding only the key. |
 | `outreach_find_options` | What to plan from: the sources (Wikidata among the free ones), your wins, patterns, buyer quotes, your own pages and description, and the plan's rules. Looks up Wikidata industries by name. |
@@ -281,9 +282,9 @@ These screenshots use invented companies on .example domains, not real data.
 Hunter can find and email new customers for you. You stay in chat, and nothing goes out until
 you approve it.
 
-1. You set up once: your sender name, your Gmail address, a postal address for the footer, a
-   daily limit and sending hours. You sign in to Google in your browser, with your own Google
-   sign-in client. Hunter checks your sending domain and explains any fix. Step by step:
+1. You set up once: your sender name, your sending address, a postal address for the footer, a
+   daily limit and sending hours. You connect your mailbox (Google, Microsoft or any email) in the
+   dashboard. Hunter checks your sending domain and explains any fix. Step by step:
    [Setting up outreach](docs/setup-outreach.md).
 2. Hunter proposes a plan from your wins, or, with none yet, from your own website and a few sentences on who you sell to. Every pain and proof in it quotes its source word for word. You edit it and approve it.
 3. Hunter finds companies for each segment of the plan, from a free source first (OpenStreetMap, or Wikidata, which lists mostly larger, well-known companies) or from your own list. A paid search shows its cost first.
@@ -405,7 +406,7 @@ rate, or "not clearly better than your overall rate". Full output:
 ## Not built yet
 
 - Writing anything back to a CRM.
-- Drafted answers to replies, booking meetings, and mailboxes other than Gmail. See
+- Drafted answers to replies and booking meetings. See
   [Roadmap](docs/roadmap.md).
 - Reading other outbound tools' results through their APIs, or sending through those tools.
   Their CSV exports are imported, and approved plans exported as files, today.
@@ -432,7 +433,7 @@ The full list, including what has never been tried: [Roadmap](docs/roadmap.md).
 | [Facts and quotes](docs/facts-and-quotes.md) | The nine fact types, the quote check, the Slack rule, and correcting a fact |
 | [Patterns and statistics](docs/patterns-and-statistics.md) | What is compared, the test, the four labels, and how to read a result |
 | [Estimated chances](docs/prediction.md) | What the estimates answer, the three tiers, the guard, the replay, and how to read a label |
-| [Setting up outreach](docs/setup-outreach.md) | uv and git, the Google sign-in client and its 7-day limit, the sending domain, the postal address and the daily ramp |
+| [Setting up outreach](docs/setup-outreach.md) | uv and git, connecting your mailbox, the Google 7-day limit, the sending domain, the postal address and the daily ramp |
 | [Need ranking](docs/need-ranking.md) | Need signals, the four states, the five tiers, the level that holds email, and the results by tier |
 | [Outreach](docs/outreach.md) | Finding, fit checks, drafts, approval, the sender and its six checks, Gmail, and connecting an existing Sellbird |
 | [Dashboard](docs/dashboard.md) | Opening the dashboard inside Claude or in the browser pane, where each has been checked, each page, sign-in and what it can change |
@@ -473,7 +474,7 @@ the email you approved.
 | Package | Folder | License | Network and keys |
 |---|---|---|---|
 | `hunter-ai`, the brain | `src/hunter` | Apache-2.0 | None |
-| `hunter-outreach` | `outreach/` | AGPL-3.0-only, because it is built on Sellbird's AGPL-3.0-only code | Company websites, approved search providers, email-checking providers with saved keys, Google's sign-in and Gmail, DNS, rdap.org and, unless turned off, a company's mail server; the Gmail permission is kept in the keychain |
+| `hunter-outreach` | `outreach/` | AGPL-3.0-only, because it is built on Sellbird's AGPL-3.0-only code | Company websites, approved search providers, email-checking providers with saved keys, Google's and Microsoft's sign-in and mail services, your own mail provider's servers for a password mailbox, Thunderbird's public mail-settings list, DNS, rdap.org and, unless turned off, a company's mail server; mailbox sign-ins and passwords are kept in the keychain |
 
 A bundle containing both packages is AGPL-3.0-only as a whole. See [outreach/NOTICE](outreach/NOTICE).
 Outreach's free map search uses OpenStreetMap data, © OpenStreetMap contributors, available

@@ -113,9 +113,22 @@ Hunter is unsure. See [Outreach](outreach.md#the-six-send-checks).
   check, and Claude asks you first.
 - **Google's sign-in and Gmail.** To send the emails you approved, and to read your inbox about
   once a minute for replies, bounces and opt-outs. Before each follow-up it also reads who wrote
-  in that email's thread. The permission asked for is `gmail.modify`. The Google client file is
-  your own download; Hunter keeps its id and secret in the keychain, and you can delete the file
-  after connecting.
+  in that email's thread. The permission asked for is `gmail.modify`. Google's endpoints are accounts.google.com, oauth2.googleapis.com and gmail.googleapis.com. The
+  Google client is your own: either its id and secret pasted into the dashboard or a file you
+  downloaded; Hunter keeps its id and secret in the keychain, and you can delete the file after
+  connecting.
+- **Microsoft's sign-in and Microsoft Graph.** login.microsoftonline.com and graph.microsoft.com,
+  only if you connect a Microsoft mailbox, through your own sign-in app. They send the emails you
+  approved and read your inbox for replies, bounces and opt-outs, as Gmail does. Hunter keeps the
+  sign-in in the keychain.
+- **Thunderbird's public mail-settings list.** autoconfig.thunderbird.net, when you connect other
+  email: Hunter sends only the domain of your address (the part after the `@`), never the address,
+  to learn your provider's mail servers.
+- **A DNS lookup of your own email domain.** An MX lookup, to recognise Google or Microsoft mail
+  when you type your address.
+- **Your own mail provider's servers, for a password mailbox.** The SMTP and IMAP servers of the
+  address you connect with an app password, to send and to read replies, with your own login. The
+  password is kept in the keychain and appears in no event, preview or log.
 - **A company's own mail server, from your internet address.** When Hunter grades a person's
   address at a company with its own small mail server, it asks that server over SMTP on port 25
   whether the address exists, and tries a made-up address to spot one that accepts everything.
@@ -135,7 +148,7 @@ Hunter is unsure. See [Outreach](outreach.md#the-six-send-checks).
 - Your own website's pages and your description of who you sell to, as records in the brain under `HUNTER_HOME`, so a plan can quote them.
 - The brain's event log, in the workspace's `hunter.db`: each send, hold, cancel and decision, with its reason.
 
-**What it keeps in the keychain:** the Gmail permission and any paid keys, in the macOS keychain
+**What it keeps in the keychain:** your mailbox sign-in (Google or Microsoft) or app password, your own sign-in app's id and secret, and any paid keys, in the macOS keychain
 under the service name `hunter-outreach`. They are never in a file.
 
 The dashboard listens on 127.0.0.1 only. It answers this computer's browsers, with a one-use sign-in link, and sends nothing anywhere. See [Dashboard](dashboard.md).

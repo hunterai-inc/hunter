@@ -7,6 +7,22 @@ still change behaviour.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
+### Added
+
+- Connect your mailbox in the dashboard's Setup: sign in with Google or Microsoft, or connect any other email with an
+  app password. Hunter finds the mail servers and keeps the password in the keychain.
+- Set up your own Google or Microsoft sign-in app from a guided card in Setup (about 5 minutes, no approval from
+  Google or Microsoft needed).
+- Setup is a guided flow: mailbox, sending details (mostly filled in), an automatic domain check, and Start sending.
+- Sending, reading replies and follow-up thread checks work with Google, Microsoft and password mailboxes.
+
+### Changed
+
+- Reading a password mailbox never marks mail read.
+- Connecting Gmail with your own downloaded Google Cloud client is now the advanced path.
+
 ## [0.1.2] - 2026-12-16
 
 ### Fixed

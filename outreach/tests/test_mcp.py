@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -300,3 +301,11 @@ def test_the_dashboard_view_its_tools_and_in_browser_are_documented():
     assert "dashboard (in Claude)" in guide and "in the browser pane" in guide
     security = (root / "SECURITY.md").read_text()
     assert "dashboard (in Claude)" in security and "app-only" in security
+
+
+def test_the_outreach_skill_sends_the_owner_to_the_dashboard_to_connect_a_mailbox():
+    text = (Path(__file__).resolve().parents[2] / "skills/hunter-outreach/SKILL.md").read_text()
+    setup = text.split("## Set up once", 1)[1].split("## Each batch", 1)[0]
+    assert "Setup → Connect your mailbox" in setup
+    assert "console.cloud.google.com" not in setup.split("Setup → Connect your mailbox", 1)[0]
+    assert "browser pane" in setup and "never types a password" in setup

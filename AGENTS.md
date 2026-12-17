@@ -35,7 +35,15 @@ deals and conversations that an agent queries over MCP. Read `README.md` first, 
      service: no key, one query at a time, the same user agent), and a paid one only after its
      spend is approved;
    - the paid email-checking providers whose keys the owner saved;
-   - Google's sign-in and the Gmail API;
+   - Google's sign-in and the Gmail API (accounts.google.com, oauth2.googleapis.com,
+     gmail.googleapis.com);
+   - Microsoft's sign-in (login.microsoftonline.com) and Microsoft Graph (graph.microsoft.com),
+     only when the owner connects a Microsoft mailbox through their own app;
+   - autoconfig.thunderbird.net, Thunderbird's public mail-settings list: only the domain of the
+     owner's address is sent, never the address;
+   - DNS MX lookups of the owner's own email domain, to recognise Google or Microsoft mail;
+   - the owner's own SMTP and IMAP servers, only for a password mailbox, with the owner's own
+     login;
    - DNS (MX, SPF, DKIM, DMARC and DNS blocklists) and rdap.org, for the sending domain's check;
    - a company's own mail server, over SMTP on port 25, when grading an address there, unless the
      owner saved `smtp_check` false.
