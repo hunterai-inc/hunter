@@ -3,6 +3,10 @@
 Sellbird's SMTP+IMAP reader asks for UNSEEN mail and marks it seen: replies would vanish from the owner's view, and an
 opt-out read just before a crash would be lost. Hunter reads the last 7 days read-only, like its Gmail and Microsoft
 readers, and its reply handling already skips a message it has seen before.
+
+The sender keeps one HunterImap across its cycles, so each message is downloaded once: a read fetches only the UIDs
+it has not fetched before, and they count as fetched once the reply handling confirms it handled them (confirm_read).
+A new UIDVALIDITY means the server renumbered the inbox: everything is fetched again.
 """
 
 from __future__ import annotations
@@ -34,6 +38,11 @@ class HunterImap(sb.SmtpImapProvider):
 
     connect = staticmethod(imaplib.IMAP4_SSL)
 
+    def _fetched_state(self) -> tuple:
+        if not hasattr(self, "_seen"):
+            self._validity, self._seen, self._pending = None, set(), set()
+        return self._validity, self._seen
+
     def _open(self):
         conn = self.connect(self.imap_host, self.imap_port)
         try:
@@ -61,12 +70,18 @@ class HunterImap(sb.SmtpImapProvider):
         return (data[0] or b"").split() if data else []
 
     def _read(self, limit: int) -> list:
+        old, seen = self._fetched_state()
+        self._pending = set()
         conn = self._open()
         try:
-            validity = (conn.response("UIDVALIDITY")[1] or [b"0"])[0] or b"0"
+            validity = ((conn.response("UIDVALIDITY")[1] or [b"0"])[0] or b"0").decode()
+            if validity != old:  # the inbox was renumbered: nothing fetched before counts
+                self._validity, self._seen = validity, set()
+                seen = self._seen
             since = _imap_day(datetime.now(timezone.utc).date() - timedelta(days=READ_DAYS))
-            out = []
-            for uid in self._search(conn, "SINCE", since)[-limit:]:
+            new = [uid for uid in self._search(conn, "SINCE", since) if f"{validity}:{uid.decode()}" not in seen]
+            out, done = [], set()
+            for uid in new[-limit:]:
                 status, parts = conn.uid("FETCH", uid, "(UID BODY.PEEK[])")
                 if status != "OK":
                     raise RuntimeError(f"The mail server refused to read a message ({status}).")
@@ -75,8 +90,10 @@ class HunterImap(sb.SmtpImapProvider):
                         message = self._parse_rfc822(part[1])
                         if message:
                             found = _UID.search(part[0])
-                            message.provider_id = f"{validity.decode()}:{(found.group(1) if found else uid).decode()}"
+                            message.provider_id = f"{validity}:{(found.group(1) if found else uid).decode()}"
                             out.append(message)
+                done.add(f"{validity}:{uid.decode()}")
+            self._pending = done
             return out
         finally:
             self._close(conn)
@@ -85,7 +102,10 @@ class HunterImap(sb.SmtpImapProvider):
         return await asyncio.to_thread(self._read, limit)
 
     def confirm_read(self) -> None:
-        """Nothing to move on from: every read covers the last 7 days."""
+        """The reply handling handled everything the last read returned: those messages are not fetched again."""
+        validity, seen = self._fetched_state()
+        seen |= {key for key in self._pending if key.split(":", 1)[0] == validity}
+        self._pending = set()
 
     def _senders(self, message_id: str, to_email: str, since: date) -> list[str]:
         conn = self._open()
