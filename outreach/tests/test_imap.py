@@ -68,7 +68,7 @@ async def test_the_thread_check_finds_a_reply_by_its_headers_or_its_sender():
     senders = await mailbox_with(fake).thread_senders("<m1@owner.example>", "pat@buyer.example", date(2026, 12, 1))
     assert senders == ["pat@buyer.example"]
     flat = " ".join(" ".join(map(str, c)) for c in fake.commands)
-    assert "m1@owner.example" in flat and "pat@buyer.example" in flat and "01-Dec-2026" in flat
+    assert "m1@owner.example" in flat and "pat@buyer.example" in flat and "30-Nov-2026" in flat
 
 
 async def test_a_thread_check_that_cannot_search_raises():
@@ -107,3 +107,48 @@ async def test_a_new_uidvalidity_fetches_the_inbox_again():
     fake.validity = b"778"
     again = await box.get_replies()
     assert [m.provider_id for m in again] == ["778:41", "778:42"] and fetched(fake) == [b"41", b"42", b"41", b"42"]
+
+
+def test_the_inbox_connection_gives_up_after_30_seconds(monkeypatch):
+    opened = []
+
+    def ssl(host, port, **kwargs):
+        opened.append((host, port, kwargs))
+        return FakeImap()
+
+    monkeypatch.setattr(imap.imaplib, "IMAP4_SSL", ssl)
+    box = imap.HunterImap(SimpleNamespace(), SimpleNamespace(),
+                          identity=sb.MailIdentity(address="sam@owner.example", display_name="Sam"),
+                          smtp=sb.SmtpSettings(host="smtp.mail.example", username="sam@owner.example", password="pw",
+                                               imap_host="imap.mail.example"))
+    box._close(box._open())
+    assert opened == [("imap.mail.example", 993, {"timeout": 30})]
+
+
+async def test_the_thread_check_looks_from_the_day_before_the_first_email():
+    fake = FakeImap()
+    await mailbox_with(fake).thread_senders("<m1@owner.example>", "pat@buyer.example", date(2026, 12, 1))
+    flat = " ".join(" ".join(map(str, c)) for c in fake.commands)
+    assert "SINCE 30-Nov-2026" in flat  # a first email sent late on 1 December in another time zone is still found
+
+
+def test_imap_days_use_english_month_names_whatever_the_locale():
+    import locale
+
+    before = locale.setlocale(locale.LC_TIME)
+    for name in ("de_DE.UTF-8", "fr_FR.UTF-8", "de_DE", "fr_FR"):
+        try:
+            locale.setlocale(locale.LC_TIME, name)
+            break
+        except locale.Error:
+            continue
+    try:
+        assert imap._imap_day(date(2026, 5, 3)) == "03-May-2026"
+        assert imap._imap_day(date(2026, 12, 1)) == "01-Dec-2026"
+        assert imap._imap_day(date(2026, 3, 9)) == "09-Mar-2026"
+    finally:
+        locale.setlocale(locale.LC_TIME, before)
+
+
+def test_a_quoted_search_term_carries_no_line_break():
+    assert imap._quoted('<m1@owner.example>\r\nX DELETE "a"\\') == '"<m1@owner.example>X DELETE a"'

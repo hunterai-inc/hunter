@@ -22,21 +22,25 @@ from . import sb
 
 READ_DAYS = 7
 MAX_READ = 200
+TIMEOUT = 30  # seconds: a server that stops answering must not hold up a sender cycle for ever
 _UID = re.compile(rb"UID (\d+)")
+# IMAP dates use English month names, whatever the computer's language (strftime's %b follows the locale).
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
 def _imap_day(day: date) -> str:
-    return day.strftime("%d-%b-%Y")
+    return f"{day.day:02d}-{_MONTHS[day.month - 1]}-{day.year:04d}"
 
 
 def _quoted(text: str) -> str:
-    return '"' + str(text).replace("\\", "").replace('"', "") + '"'
+    """A quoted IMAP string: no backslash, quote or line break can end it early or start a new command."""
+    return '"' + re.sub(r'[\\"\r\n]', "", str(text)) + '"'
 
 
 class HunterImap(sb.SmtpImapProvider):
     """Sellbird's SMTP+IMAP mailbox, sending as the owner and reading without marking mail read."""
 
-    connect = staticmethod(imaplib.IMAP4_SSL)
+    connect = staticmethod(lambda host, port: imaplib.IMAP4_SSL(host, port, timeout=TIMEOUT))
 
     def _fetched_state(self) -> tuple:
         if not hasattr(self, "_seen"):
@@ -112,7 +116,9 @@ class HunterImap(sb.SmtpImapProvider):
         try:
             mid = _quoted(message_id.strip())
             uids = set(self._search(conn, "OR", "HEADER", "In-Reply-To", mid, "HEADER", "References", mid))
-            uids |= set(self._search(conn, "FROM", _quoted(to_email), "SINCE", _imap_day(since)))
+            # The first email's day is in UTC; the server may file it under the day before in its own time zone.
+            day = _imap_day(since - timedelta(days=1))
+            uids |= set(self._search(conn, "FROM", _quoted(to_email), "SINCE", day))
             senders = []
             for uid in sorted(uids):
                 status, parts = conn.uid("FETCH", uid, "(BODY.PEEK[HEADER.FIELDS (FROM)])")

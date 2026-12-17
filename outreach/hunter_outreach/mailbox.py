@@ -455,10 +455,30 @@ def _hide(text: str, password: str) -> str:
     return text
 
 
-def connect_password(con, address: str, password: str, servers: dict, *, test=None) -> dict:
-    """Test sending and reading, then keep the password in the keychain. Nothing is kept when the test fails.
+def _within(seconds: float, work):
+    """Run the coroutine `work()` in a thread of its own and give up after `seconds`, even when a thread inside it is
+    stuck: Sellbird's IMAP check opens its connection with no timeout, and closing an event loop waits for such a
+    thread. The stuck thread is left to end on its own."""
+    done: dict = {}
 
-    Uses asyncio.run, so it is called from a thread with no running event loop."""
+    def run():
+        try:
+            done["value"] = asyncio.run(asyncio.wait_for(work(), seconds))
+        except BaseException as error:  # noqa: BLE001  (handed to the caller below)
+            done["error"] = error
+
+    thread = threading.Thread(target=run, name="hunter-mail-test", daemon=True)
+    thread.start()
+    thread.join(seconds + 1)
+    if thread.is_alive():
+        raise TimeoutError
+    if "error" in done:
+        raise done["error"]
+    return done["value"]
+
+
+def connect_password(con, address: str, password: str, servers: dict, *, test=None) -> dict:
+    """Test sending and reading, then keep the password in the keychain. Nothing is kept when the test fails."""
     from .imap import HunterImap
 
     address = str(address or "").strip().lower()
@@ -480,7 +500,7 @@ def connect_password(con, address: str, password: str, servers: dict, *, test=No
                                           imap_host=imap_host, imap_port=imap_port))
     run = test or (lambda b: b.test_connection())
     try:
-        ok, detail = asyncio.run(asyncio.wait_for(run(box), TEST_SECONDS))
+        ok, detail = _within(TEST_SECONDS, lambda: run(box))
     except Exception as error:  # noqa: BLE001  (unreachable, timed out or refused: said without the server's words)
         raise ValueError(f"Hunter could not reach the mail servers for {address} ({type(error).__name__}). Check the "
                          "server names and ports, then try again.") from None

@@ -530,3 +530,26 @@ def test_connecting_a_password_mailbox_clears_an_old_sign_in_message(con, apps, 
     wait_for(sign_in, "connected")
     mailbox.connect_password(con, "new@owner.example", "pw-new", SERVERS, test=_ok(None))
     assert sign_in.state() == {"state": "idle", "kind": None, "address": None, "message": ""}
+
+
+def test_a_connection_test_that_hangs_gives_up_at_its_deadline(con, monkeypatch):
+    """Sellbird's IMAP check opens its connection with no timeout, in a thread: a deadline on the coroutine alone
+    would still wait for that thread when the event loop closes."""
+    import asyncio
+    import time
+
+    monkeypatch.setattr(mailbox, "TEST_SECONDS", 0.2)
+    stuck = threading.Event()
+    threading.Timer(6, stuck.set).start()  # frees the stuck thread in the end, whatever happens
+
+    async def hangs(box):
+        await asyncio.get_running_loop().run_in_executor(None, stuck.wait)
+        return True, "fine"
+
+    began = time.monotonic()
+    with pytest.raises(ValueError, match="could not reach the mail servers"):
+        mailbox.connect_password(con, "sam@owner.example", "pw-1", SERVERS, test=hangs)
+    took = time.monotonic() - began
+    stuck.set()
+    assert took < 3, took
+    assert mailbox.record(con) is None and mailbox.secret("smtp", "sam@owner.example").load() is None
