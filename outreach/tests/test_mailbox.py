@@ -95,3 +95,23 @@ async def test_connecting_gmail_with_the_owner_s_file_records_an_own_client(con,
     await setup.connect_gmail(con, str(path), auth=fake_auth)
     assert mailbox.record(con)["client"] == "own"
     assert mailbox.connected(con, save_settings(con))
+
+
+async def test_connecting_gmail_in_chat_forgets_the_previous_mailbox_s_secret(con, tmp_path):
+    async def ok(box):
+        return True, "fine"
+
+    servers = {"smtp_host": "smtp.mail.example", "smtp_port": 587, "imap_host": "imap.mail.example", "imap_port": 993}
+    mailbox.connect_password(con, "sam@owner.example", "app-pass-1", servers, test=ok)
+    save_settings(con)
+    path = tmp_path / "client.json"
+    path.write_text(json.dumps({"installed": {"client_id": "cid.apps.example", "client_secret": "cs"}}))
+
+    def fake_auth(client_id, client_secret, *, save, expected_address):
+        save({"refresh_token": "r1"})
+        return True
+
+    await setup.connect_gmail(con, str(path), auth=fake_auth)
+    assert mailbox.record(con)["kind"] == "google"
+    assert mailbox.secret("smtp", "sam@owner.example").load() is None  # the password mailbox it replaced
+    assert keychain.Tokens("sam@owner.example").load() == {"refresh_token": "r1"}

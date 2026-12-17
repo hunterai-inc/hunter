@@ -65,6 +65,7 @@ async def connect_gmail(con, client_file: str, *, auth=None) -> dict:
     ok = await asyncio.to_thread(run)
     if ok:
         keychain.put("gmail-client", json.dumps(client))
+        mailbox.forget_previous(con, "google", s["address"])  # a mailbox of another kind or address is replaced
         mailbox.log_connected(con, "google", s["address"], client="own", actor="owner")
     log(con, "gmail_connected" if ok else "gmail_not_connected", "chat", address=s["address"])
     con.commit()
