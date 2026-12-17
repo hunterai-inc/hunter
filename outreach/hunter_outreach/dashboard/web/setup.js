@@ -216,13 +216,20 @@ function otherEmailForm() {
   const connect = button({ variant: 'primary', label: 'Connect' });
   let blocked = false;
   let lookup = Promise.resolve();
+  // Each lookup empties the server boxes, so no host from the last address is kept, and only the latest lookup's
+  // answer is used: an earlier one that comes back late is dropped.
+  let lookups = 0;
   const findServers = async () => {
+    const mine = ++lookups;
     const typed = address.value.trim();
     said.say(''); note.say(''); clear(provider).hidden = true;
+    servers.smtp_host.value = ''; servers.imap_host.value = '';
+    servers.smtp_port.value = '587'; servers.imap_port.value = '993';
     blocked = false; connect.disabled = false;
     if (!typed) return;
     let found;
-    try { found = await mailboxCall('servers', { address: typed }); } catch (err) { sayError(said, err); return; }
+    try { found = await mailboxCall('servers', { address: typed }); } catch (err) { if (mine === lookups) sayError(said, err); return; }
+    if (mine !== lookups) return;
     if (found.use === 'password') {
       Object.entries(servers).forEach(([key, input]) => { input.value = String(found[key] === null || found[key] === undefined ? '' : found[key]); });
       serverBox.hidden = true;

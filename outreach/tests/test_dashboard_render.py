@@ -1513,6 +1513,41 @@ def test_other_email_on_microsoft_says_so_and_an_unknown_provider_asks_for_its_s
     assert all(manual.field(i).shown for i in ("f-smtp_host", "f-smtp_port", "f-imap_host", "f-imap_port"))
 
 
+LOOKUPS = """
+      const real = context.authFetch; let n = 0;
+      context.authFetch = async (path, opts) => {
+        if (path === '/api/mailbox/servers') {
+          const mine = ++n;
+          calls.push(['fetch', path, 'POST', JSON.parse(opts.body)]);
+          if (mine === 1) await new Promise(r => setTimeout(r, %FIRST_DELAY%));
+          const body = mine === 1
+            ? { use: 'password', smtp_host: 'smtp.gmail.com', smtp_port: 587, imap_host: 'imap.gmail.com', imap_port: 993,
+                provider_name: 'Gmail', app_password_url: 'https://myaccount.google.com/apppasswords' }
+            : { use: 'manual', message: 'Hunter could not find this provider. Enter them below.' };
+          return { status: 200, ok: true, json: async () => body };
+        }
+        return real(path, opts);
+      };
+      const a = field('f-mail-address');
+      a.value = 'sam@gmail.com'; a.dispatch('change'); await settle(%BETWEEN%);
+      a.value = 'sam@corp.example'; a.dispatch('change'); await settle(120);"""
+
+
+def test_a_new_lookup_clears_the_servers_the_last_one_found(render_setup):
+    page = render_setup(setup_with(), clicks=["Other email"],
+                        then=LOOKUPS.replace("%FIRST_DELAY%", "0").replace("%BETWEEN%", "30"))
+    assert [b["address"] for _, b in page.posts] == ["sam@gmail.com", "sam@corp.example"]
+    assert page.field("f-smtp_host").value == "" and page.field("f-imap_host").value == ""
+    assert page.field("f-smtp_host").shown and "Enter them below" in page.text and "Gmail" not in page.text
+
+
+def test_an_out_of_date_lookup_answer_is_ignored(render_setup):
+    page = render_setup(setup_with(), clicks=["Other email"],
+                        then=LOOKUPS.replace("%FIRST_DELAY%", "60").replace("%BETWEEN%", "5"))
+    assert page.field("f-smtp_host").value == "" and page.field("f-smtp_host").shown
+    assert "Enter them below" in page.text and "Gmail" not in page.text
+
+
 def test_a_connected_mailbox_is_a_done_line_that_reopens_to_use_a_different_one(render_setup):
     d = setup_with(done=("mailbox",), kind="google", address="sam@owner.example", connected=True)
     page = render_setup(d)
