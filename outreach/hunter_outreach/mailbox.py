@@ -144,8 +144,9 @@ def sign_in_ready(con, kind: str) -> bool:
     return False
 
 
-def save_own_app(kind: str, client_id: str, client_secret: str = "", tenant_id: str = "") -> dict:
-    """Keep the pilot's own Google or Microsoft sign-in app in the keychain. The secret is never echoed."""
+def save_own_app(kind: str, client_id: str, client_secret: str = "", tenant_id: str = "", *, con=None) -> dict:
+    """Keep the pilot's own Google or Microsoft sign-in app in the keychain, and log mailbox_app_saved with only its
+    kind and client id, so a running sender builds its mailbox again. The secret is never echoed."""
     client_id, client_secret, tenant_id = (str(v or "").strip() for v in (client_id, client_secret, tenant_id))
     if kind == "google":
         if not GOOGLE_ID.match(client_id):
@@ -166,7 +167,23 @@ def save_own_app(kind: str, client_id: str, client_secret: str = "", tenant_id: 
     if not keychain.available():
         raise keychain.Unavailable()
     keychain.Secret(name).save(value)
+    if con is None:
+        with contextlib.closing(store.connect()) as own:
+            log(own, "mailbox_app_saved", "owner", kind=kind, client_id=value["client_id"])
+            own.commit()
+    else:
+        log(con, "mailbox_app_saved", "owner", kind=kind, client_id=value["client_id"])
+        con.commit()
     return {"saved": kind}
+
+
+def version(con) -> tuple:
+    """What a sender built for the mailbox depends on: the id of the latest mailbox record (connected or
+    disconnected) and of the latest own sign-in app saved. When either changes, the sender is built again."""
+    row = con.execute("SELECT MAX(CASE WHEN type IN ('mailbox_connected', 'mailbox_disconnected') THEN id END),"
+                      " MAX(CASE WHEN type='mailbox_app_saved' THEN id END) FROM event"
+                      " WHERE type IN ('mailbox_connected', 'mailbox_disconnected', 'mailbox_app_saved')").fetchone()
+    return (row[0], row[1])
 
 
 def provider(con, s: dict, transport=None):

@@ -38,21 +38,24 @@ def lock():
     return handle
 
 
-def _gmail(kept, address):
-    """The Gmail sender to reuse, built again only for a new sending address or when it lost its sign-in.
+def _gmail(kept, key):
+    """The mailbox sender to reuse, and what it was built from. It is built again for a new sending address, a new
+    mailbox record (connected again, say with a new app password, or disconnected), a newly saved sign-in app, or
+    when it lost its sign-in.
 
     One sender kept across cycles keeps its access token and its place in the inbox, so a cycle
     reads only what is new rather than a week of mail every minute.
     """
-    from . import settings, setup
+    from . import mailbox, settings, setup
 
     with closing(store.connect()) as con:
         s = settings.current(con)
+        now = (s["address"], mailbox.version(con)) if s else None
     if not s:
         return None, None
-    if kept is not None and address == s["address"] and kept.is_configured():
-        return kept, address
-    return setup.gmail(s), s["address"]
+    if kept is not None and key == now and kept.is_configured():
+        return kept, key
+    return setup.gmail(s), now
 
 
 def send(once: bool = False) -> int:
@@ -63,11 +66,11 @@ def send(once: bool = False) -> int:
         print("Another sender is already running.", file=sys.stderr)
         return 0
     login.record(store.active_workspace())  # so the chat's pause reaches this sender whatever workspace is active
-    gmail, address = None, None
+    gmail, key = None, None
     with held:
         while True:
             try:
-                gmail, address = _gmail(gmail, address)
+                gmail, key = _gmail(gmail, key)
                 print(json.dumps(asyncio.run(sender.cycle(gmail=gmail))), flush=True)
             except Exception as error:  # one failed cycle never stops the sender
                 print(f"cycle failed: {type(error).__name__}: {error}", file=sys.stderr, flush=True)

@@ -79,3 +79,33 @@ def test_the_sender_builds_one_gmail_sender_and_rebuilds_it_only_for_a_new_addre
         cli.send()
     assert built == ["sam@owner.example", "sam@other.example"]
     assert given[0] is given[1] and given[2] is not given[1] and given[2].address == "sam@other.example"
+
+
+def test_the_sender_rebuilds_its_mailbox_when_the_mailbox_record_or_sign_in_app_changes(con):
+    import json as _json
+
+    from conftest import save_settings
+
+    from hunter_outreach import mailbox
+
+    servers = {"smtp_host": "smtp.mail.example", "smtp_port": 587, "imap_host": "imap.mail.example", "imap_port": 993}
+
+    async def ok(box):
+        return True, "fine"
+
+    mailbox.connect_password(con, "sam@owner.example", "pw-1", servers, test=ok)
+    save_settings(con)
+    first, key = cli._gmail(None, None)
+    assert first.smtp_pass == "pw-1"
+    assert cli._gmail(first, key)[0] is first  # nothing changed: the same sender, with its place in the inbox
+    mailbox.connect_password(con, "sam@owner.example", "pw-2", servers, test=ok)  # the app password was changed
+    second, key = cli._gmail(first, key)
+    assert second is not first and second.smtp_pass == "pw-2"
+    mailbox.save_own_app("google", "123456789-abc123def.apps.googleusercontent.com", "GOCSPX-own-secret", con=con)
+    saved = con.execute("SELECT payload FROM event WHERE type='mailbox_app_saved'").fetchall()
+    assert [_json.loads(r["payload"]) for r in saved] == [
+        {"kind": "google", "client_id": "123456789-abc123def.apps.googleusercontent.com"}]
+    third, key = cli._gmail(second, key)
+    assert third is not second
+    mailbox.disconnect(con)
+    assert cli._gmail(third, key)[0] is None

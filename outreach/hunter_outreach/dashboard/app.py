@@ -284,8 +284,9 @@ async def mailbox_own_app(request: Request):
     if refused := _pane_only(request):
         return refused
     given = await body(request)
-    return mailbox.save_own_app(str(given.get("kind") or ""), str(given.get("client_id") or ""),
-                                str(given.get("client_secret") or ""), str(given.get("tenant_id") or ""))
+    with closing(store.connect()) as con:
+        return mailbox.save_own_app(str(given.get("kind") or ""), str(given.get("client_id") or ""),
+                                    str(given.get("client_secret") or ""), str(given.get("tenant_id") or ""), con=con)
 
 
 @answer
