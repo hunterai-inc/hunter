@@ -269,7 +269,14 @@ def test_known_providers_need_no_lookup():
     found = mailbox.find_servers("sam@gmail.com", http=None, mx=lambda d: [])
     assert found["use"] == "password" and found["smtp_host"] == "smtp.gmail.com"
     assert found["app_password_url"].startswith("https://myaccount.google.com/apppasswords")
-    assert mailbox.find_servers("sam@outlook.com", mx=lambda d: [])["use"] == "microsoft"
+
+
+def test_personal_microsoft_addresses_are_told_plainly_they_cannot_connect_yet():
+    for domain in ("outlook.com", "hotmail.com", "live.com", "msn.com"):
+        found = mailbox.find_servers(f"sam@{domain}", mx=lambda d: [])
+        assert found == {"use": "unsupported", "message": (
+            "Personal Outlook, Hotmail and Live addresses can't connect to Hunter yet. Use a work address on "
+            "Microsoft 365 or Google Workspace, or another email.")}, domain
 
 
 def test_other_domains_ask_thunderbird_s_list_with_the_domain_only():
@@ -310,8 +317,10 @@ def test_the_list_s_domain_placeholder_and_encrypted_servers_are_used():
 def test_mx_records_on_google_or_microsoft_are_recognised():
     none = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404)))
     assert mailbox.find_servers("sam@co.example", http=none, mx=lambda d: ["aspmx.l.google.com."])["smtp_host"] == "smtp.gmail.com"
-    assert mailbox.find_servers("sam@co.example", http=none,
-                                mx=lambda d: ["co-example.mail.protection.outlook.com."])["use"] == "microsoft"
+    on_365 = mailbox.find_servers("sam@co.example", http=none, mx=lambda d: ["co-example.mail.protection.outlook.com."])
+    assert on_365 == {"use": "microsoft", "message": (
+        "This address is on Microsoft 365, which no longer accepts app passwords. Use the Microsoft button above to "
+        "set up its sign-in.")}
     assert mailbox.find_servers("sam@co.example", http=none, mx=lambda d: [])["use"] == "manual"
 
 

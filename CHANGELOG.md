@@ -17,6 +17,8 @@ still change behaviour.
   Google or Microsoft needed).
 - Setup is a guided flow: mailbox, sending details (mostly filled in), an automatic domain check, and Start sending.
 - Sending, reading replies and follow-up thread checks work with Google, Microsoft and password mailboxes.
+- Personal Outlook, Hotmail and Live addresses are told plainly that they can't connect yet; a work address on
+  Microsoft 365 uses the Microsoft sign-in.
 
 ### Changed
 

@@ -218,8 +218,11 @@ MAX_AUTOCONFIG = 1_000_000
 SET_UP_FIRST = "Set up your {name} sign-in app first. Setup shows how, in about 5 minutes."
 WAITING = "Waiting for you to sign in in your browser…"
 NAMES = {"google": "Google", "microsoft": "Microsoft"}
-MICROSOFT_ONLY = ("This address is on Microsoft, which no longer accepts passwords for other apps. Use Sign in with "
-                  "Microsoft.")
+MICROSOFT_ONLY = ("This address is on Microsoft 365, which no longer accepts app passwords. Use the Microsoft button "
+                  "above to set up its sign-in.")
+# The guide registers a single-tenant app, which personal Microsoft accounts cannot sign in to.
+PERSONAL_MICROSOFT = ("Personal Outlook, Hotmail and Live addresses can't connect to Hunter yet. Use a work address on "
+                      "Microsoft 365 or Google Workspace, or another email.")
 MANUAL = "Hunter could not find this provider's mail servers. Enter them below: your provider's help pages list them."
 WHOLE_ADDRESS = "Enter the whole email address, like you@company.com."
 SMTP_PORTS = (587, 465)  # Sellbird encrypts on these two only (STARTTLS on 587, TLS on 465); any other sends in clear
@@ -387,7 +390,7 @@ def _domain(address: str) -> str:
 
 def _known(domain: str) -> dict | None:
     if domain in MICROSOFT_DOMAINS:
-        return {"use": "microsoft", "message": MICROSOFT_ONLY}
+        return {"use": "unsupported", "message": PERSONAL_MICROSOFT}
     if domain in KNOWN:
         smtp_host, smtp_port, imap_host, imap_port, name, url = KNOWN[domain]
         return {"use": "password", "smtp_host": smtp_host, "smtp_port": smtp_port, "imap_host": imap_host,

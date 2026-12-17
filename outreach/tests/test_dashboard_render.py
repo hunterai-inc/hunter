@@ -1503,6 +1503,10 @@ def test_other_email_on_microsoft_says_so_and_an_unknown_provider_asks_for_its_s
     ms = render_setup(setup_with(), clicks=["Other email"], then=look, answers={"/api/mailbox/servers": {
         "use": "microsoft", "message": "This address is on Microsoft, which no longer accepts passwords for other apps."}})
     assert "This address is on Microsoft" in ms.text and ms.button("Connect").disabled
+    personal = render_setup(setup_with(), clicks=["Other email"], then=look, answers={"/api/mailbox/servers": {
+        "use": "unsupported", "message": "Personal Outlook, Hotmail and Live addresses can't connect to Hunter yet."}})
+    assert "Personal Outlook, Hotmail and Live addresses can't connect to Hunter yet." in personal.text
+    assert personal.button("Connect").disabled and not personal.field("f-smtp_host").shown
     manual = render_setup(setup_with(), clicks=["Other email"], then=look, answers={"/api/mailbox/servers": {
         "use": "manual", "message": "Hunter could not find this provider's mail servers. Enter them below."}})
     assert "Enter them below" in manual.text and not manual.button("Connect").disabled

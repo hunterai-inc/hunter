@@ -99,6 +99,10 @@ Entra account:
 4. Copy the **Application (client) ID** and the **Directory (tenant) ID** from the Overview page
    into the card's fields, and click **Save**.
 
+This app is for a work address on Microsoft 365. Personal Outlook, Hotmail and Live addresses
+can't connect to Hunter yet: use a work address on Microsoft 365 or Google Workspace, or another
+email.
+
 **Other email.** For any other provider, type the address and an app password. An app password
 is a separate password that gives one program access to your mailbox; your usual password is
 not used. Hunter finds the mail servers from the address, tests the password, and only then

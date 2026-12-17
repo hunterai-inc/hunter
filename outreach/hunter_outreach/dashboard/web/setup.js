@@ -230,7 +230,7 @@ function otherEmailForm() {
         ? ['Use an app password, not your usual password. ', outLink(found.app_password_url, 'Make an app password at ' + found.provider_name)]
         : 'Found the mail servers for ' + found.provider_name + '.');
       provider.hidden = false;
-    } else if (found.use === 'microsoft') {
+    } else if (found.use === 'microsoft' || found.use === 'unsupported') {
       blocked = true;
       connect.disabled = true;
       note.say(found.message);
