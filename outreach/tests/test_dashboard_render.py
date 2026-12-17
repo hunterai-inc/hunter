@@ -825,7 +825,7 @@ async def test_setup_opens_on_the_checklist_with_the_next_step_to_do_in_chat(con
     seen = render_page("setup", [], answers)
     tabs = [href for _, href in seen["links"] if href and href.startswith("#setup/")]
     assert tabs[:4] == ["#setup/checklist", "#setup/sending", "#setup/needs", "#setup/checks"]
-    for words in ("Get ready to send", "steps done", "Sending settings", "Connect Gmail", "Do this in chat",
+    for words in ("Get ready to send", "steps done", "Your sending details", "Connect your mailbox", "Do this in chat",
                   "Before you send cold email"):
         assert words in seen["text"], words
     assert "Pause sending" not in seen["text"]   # nothing can send yet: no Pause to press

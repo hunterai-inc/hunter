@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from .. import registry
+from .. import mailbox, registry, setup
 from . import api, auth, bundle
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -248,6 +248,63 @@ async def run_action(request: Request):
 
 
 @answer
+async def mailbox_sign_in(request: Request):
+    if refused := _pane_only(request):
+        return refused
+    if request.method == "GET":
+        return mailbox.SIGN_IN.state()
+    return mailbox.SIGN_IN.start(str((await body(request)).get("kind") or ""))
+
+
+@answer
+async def mailbox_servers(request: Request):
+    if refused := _pane_only(request):
+        return refused
+    address = str((await body(request)).get("address") or "")
+    return await asyncio.to_thread(mailbox.find_servers, address)
+
+
+@answer
+async def mailbox_password(request: Request):
+    if refused := _pane_only(request):
+        return refused
+    given = await body(request)
+    servers = {k: given.get(k) for k in ("smtp_host", "smtp_port", "imap_host", "imap_port")}
+
+    def job():
+        with closing(store.connect()) as con:
+            return mailbox.connect_password(con, str(given.get("address") or ""), str(given.get("password") or ""),
+                                            servers)
+
+    return await asyncio.to_thread(job)
+
+
+@answer
+async def mailbox_own_app(request: Request):
+    if refused := _pane_only(request):
+        return refused
+    given = await body(request)
+    return mailbox.save_own_app(str(given.get("kind") or ""), str(given.get("client_id") or ""),
+                                str(given.get("client_secret") or ""), str(given.get("tenant_id") or ""))
+
+
+@answer
+async def mailbox_disconnect(request: Request):
+    if refused := _pane_only(request):
+        return refused
+    with closing(store.connect()) as con:
+        return mailbox.disconnect(con)
+
+
+@answer
+async def domain_check(request: Request):
+    if refused := _pane_only(request):
+        return refused
+    with closing(store.connect()) as con:
+        return await setup.check_domain(con)
+
+
+@answer
 async def pause_sending(request: Request):
     return await api.pause(str((await body(request)).get("reason") or ""))
 
@@ -268,6 +325,12 @@ API_ROUTES: list[Route] = [
     Route("/api/preview", preview_action, methods=["POST"]),
     Route("/api/run", run_action, methods=["POST"]),
     Route("/api/pause", pause_sending, methods=["POST"]),
+    Route("/api/mailbox/sign-in", mailbox_sign_in, methods=["GET", "POST"]),
+    Route("/api/mailbox/servers", mailbox_servers, methods=["POST"]),
+    Route("/api/mailbox/password", mailbox_password, methods=["POST"]),
+    Route("/api/mailbox/own-app", mailbox_own_app, methods=["POST"]),
+    Route("/api/mailbox/disconnect", mailbox_disconnect, methods=["POST"]),
+    Route("/api/domain/check", domain_check, methods=["POST"]),
 ]
 
 

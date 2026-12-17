@@ -65,6 +65,14 @@ def log_connected(con, kind: str, address: str, display_name: str = "", client: 
     return payload
 
 
+def forget_previous(con, kind: str, address: str) -> None:
+    """A new mailbox replaces the recorded one: its secret leaves the keychain. The same kind and address keeps the
+    secret, which was just saved. Call before the new record is logged."""
+    old = record(con)
+    if old and (old["kind"], old["address"]) != (kind, str(address).strip().lower()):
+        secret(old["kind"], old["address"]).forget()
+
+
 def _settings_address(con) -> str:
     from . import settings  # settings imports this module for its address check
     return str((settings.current(con) or {}).get("address") or "").strip().lower()
@@ -292,6 +300,12 @@ class SignIn:
         with self._lock:
             self._state = {**self._state, **changes}
 
+    def reset(self) -> None:
+        """Back to idle, unless a sign-in is waiting in the browser."""
+        with self._lock:
+            if self._state["state"] != "waiting":
+                self._state = {"state": "idle", "kind": None, "address": None, "message": ""}
+
     def start(self, kind: str) -> dict:
         if kind not in NAMES:
             raise ValueError("Sign in with Google or Microsoft; other mail connects with a password.")
@@ -324,6 +338,7 @@ class SignIn:
                 return
             secret(kind, address).save(held)
             with contextlib.closing(store.connect()) as con:
+                forget_previous(con, kind, address)
                 log_connected(con, kind, address, display_name=name, client=which)
                 con.commit()
             self._set(state="connected", address=address, message=f"Connected as {address}.")
@@ -472,6 +487,7 @@ def connect_password(con, address: str, password: str, servers: dict, *, test=No
     if not ok:
         raise ValueError(f"Hunter could not sign in to {address}. {_hide(detail, password)[:300]}")
     secret("smtp", address).save({"password": password})
+    forget_previous(con, "smtp", address)
     log_connected(con, "smtp", address, servers=public)
     con.commit()
     return {"connected": True, "address": address}
@@ -485,6 +501,7 @@ def disconnect(con) -> dict:
     secret(r["kind"], r["address"]).forget()
     log(con, "mailbox_disconnected", "owner", kind=r["kind"], address=r["address"])
     con.commit()
+    SIGN_IN.reset()  # its state must not keep saying "Connected as ..."
     return {"disconnected": True, "address": r["address"]}
 
 

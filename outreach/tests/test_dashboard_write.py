@@ -1,4 +1,4 @@
-"""Changes from the dashboard: the same previews as chat, run only on Confirm, as the owner, for four actions only."""
+"""Changes from the dashboard: the same previews as chat, run only on Confirm, as the owner, for five actions only."""
 
 from conftest import SETTINGS, TARGET, drafted, save_settings
 
@@ -64,8 +64,8 @@ async def test_need_signals_are_saved_through_the_same_preview_as_chat(con, dash
     assert actor_of(con, "save_needs") == "dashboard (pane)"
 
 
-async def test_the_dashboard_previews_only_its_four_actions(con, dash):
-    for action in ("save_target", "start_sender", "find_companies", "send_everything"):
+async def test_the_dashboard_previews_only_its_five_actions(con, dash):
+    for action in ("save_target", "find_companies", "send_everything"):
         r = await dash.post("/api/preview", json={"action": action, "inputs": {}})
         assert r.status_code == 400 and "previews only" in r.json()["message"], action
     bad = await dash.post("/api/preview", json={"action": "save_outreach_settings", "inputs": ["not", "an", "object"]})

@@ -421,3 +421,99 @@ def test_disconnecting_google_keeps_the_own_app(con):
     mailbox.disconnect(con)
     assert keychain.Tokens("sam@owner.example").load() is None
     assert keychain.gmail_client()["client_id"] == OWN_GOOGLE_ID
+
+
+# A new mailbox replaces the old one's secret; disconnecting resets the sign-in's words
+
+
+def test_a_sign_in_to_another_mailbox_forgets_the_previous_one_s_secret(con, apps):
+    mailbox.secret("smtp", "old@owner.example").save({"password": "old-pw"})
+    mailbox.log_connected(con, "smtp", "old@owner.example", servers={**SERVERS, "username": "old@owner.example"})
+    con.commit()
+
+    def flow(*a, save, **k):
+        save({"refresh_token": "r-new"})
+        return True
+
+    sign_in = mailbox.SignIn(flows={"google": flow}, whoami=lambda kind, rec, client: ("new@owner.example", ""))
+    sign_in.start("google")
+    wait_for(sign_in, "connected")
+    assert mailbox.secret("smtp", "old@owner.example").load() is None
+    assert mailbox.secret("google", "new@owner.example").load() == {"refresh_token": "r-new"}
+
+
+def test_a_sign_in_to_the_same_mailbox_keeps_its_new_secret(con, apps):
+    mailbox.secret("google", "sam@owner.example").save({"refresh_token": "r-old"})
+    mailbox.log_connected(con, "google", "sam@owner.example", client="builtin")
+    con.commit()
+
+    def flow(*a, save, **k):
+        save({"refresh_token": "r-fresh"})
+        return True
+
+    sign_in = mailbox.SignIn(flows={"google": flow}, whoami=lambda kind, rec, client: ("Sam@owner.example", ""))
+    sign_in.start("google")
+    wait_for(sign_in, "connected")
+    assert mailbox.secret("google", "sam@owner.example").load() == {"refresh_token": "r-fresh"}
+
+
+def _ok(box):
+    async def fine(b):
+        return True, "fine"
+    return fine
+
+
+def test_connecting_a_password_mailbox_forgets_the_previous_mailbox_s_secret(con):
+    mailbox.secret("google", "old@owner.example").save({"refresh_token": "r-old"})
+    mailbox.log_connected(con, "google", "old@owner.example", client="builtin")
+    con.commit()
+    mailbox.connect_password(con, "new@owner.example", "pw-new", SERVERS, test=_ok(None))
+    assert mailbox.secret("google", "old@owner.example").load() is None
+    assert mailbox.secret("smtp", "new@owner.example").load() == {"password": "pw-new"}
+
+
+def test_connecting_the_same_password_mailbox_again_keeps_the_new_password(con):
+    mailbox.connect_password(con, "sam@owner.example", "pw-1", SERVERS, test=_ok(None))
+    mailbox.connect_password(con, "sam@owner.example", "pw-2", SERVERS, test=_ok(None))
+    assert mailbox.secret("smtp", "sam@owner.example").load() == {"password": "pw-2"}
+
+
+def test_a_failed_connection_keeps_the_previous_mailbox_s_secret(con):
+    mailbox.secret("google", "old@owner.example").save({"refresh_token": "r-old"})
+    mailbox.log_connected(con, "google", "old@owner.example", client="builtin")
+    con.commit()
+
+    async def bad(box):
+        return False, "no"
+
+    with pytest.raises(ValueError):
+        mailbox.connect_password(con, "new@owner.example", "pw-new", SERVERS, test=bad)
+    assert mailbox.secret("google", "old@owner.example").load() == {"refresh_token": "r-old"}
+
+
+def test_disconnecting_resets_the_sign_in_s_state(con, apps):
+    def flow(*a, save, **k):
+        save({"refresh_token": "r-1"})
+        return True
+
+    sign_in = mailbox.SignIn(flows={"google": flow}, whoami=lambda kind, rec, client: ("sam@owner.example", ""))
+    sign_in.start("google")
+    wait_for(sign_in, "connected")
+    sign_in.reset()
+    assert sign_in.state() == {"state": "idle", "kind": None, "address": None, "message": ""}
+
+
+def test_a_reset_never_cuts_off_a_waiting_sign_in(con, apps):
+    gate = threading.Event()
+
+    def slow(*a, save, **k):
+        gate.wait(5)
+        save({"refresh_token": "r"})
+        return True
+
+    sign_in = mailbox.SignIn(flows={"google": slow}, whoami=lambda kind, rec, client: ("sam@owner.example", ""))
+    sign_in.start("google")
+    sign_in.reset()
+    assert sign_in.state()["state"] == "waiting"
+    gate.set()
+    wait_for(sign_in, "connected")

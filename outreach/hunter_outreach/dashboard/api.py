@@ -14,7 +14,7 @@ from datetime import date, datetime, timezone
 
 from hunter import actions, analyze, checks, ingest, needs, predict, store
 
-from .. import batch, login, plan, registry, replies, report, sb, sender, sendcheck, settings, setup, target
+from .. import batch, login, mailbox, plan, registry, replies, report, sb, sender, sendcheck, settings, setup, target
 
 DEMO_LABEL = "Demo — invented data"
 YOUR_WORKSPACE = "Your workspace"
@@ -36,15 +36,16 @@ ASK_CLAUDE = (
     "How is the plan doing?",
 )
 SETUP_STEPS = (
-    ("settings", "Sending settings", "Here, under Sending settings."),
-    ("gmail", "Connect Gmail", "In chat: say “connect Gmail”. It needs the sign-in file you download from Google Cloud."),
-    ("domain", "Check the sending domain", "In chat: say “check my sending domain”."),
+    ("mailbox", "Connect your mailbox", "Here, under Connect your mailbox."),
+    ("settings", "Your sending details", "Here, under Your sending details."),
+    ("domain", "Sending domain", "Here: it is checked on its own once your details are saved."),
+    ("sender_started", "Start sending", "Here, under Start sending."),
     ("checks", "Fit checks", "In chat: say “set up my fit checks”."),
     ("target", "A plan or a target", "In chat: say “make a plan”."),
-    ("sender_started", "Start the sender", "In chat: say “start the sender”."),
 )
-GMAIL_HOW = ("Connecting Gmail stays in chat: it needs the sign-in file you download from Google Cloud and a Google "
-             "sign-in in your browser. Say “connect Gmail” to Claude.")
+# The old Setup page still shows this until Task 6 replaces it with the mailbox card.
+OLD_GMAIL_HOW = ("Connecting Gmail stays in chat: it needs the sign-in file you download from Google Cloud and a Google "
+                 "sign-in in your browser. Say “connect Gmail” to Claude.")
 REPLIES_NOTE = "Sorting replies stays in chat in this version. Ask Claude to sort replies."
 PATTERN_KEYS = ("dimension", "value", "won", "lost", "n", "win_rate", "rest_win_rate", "label")
 SEARCH_KEYS = ("provider", "segment", "found", "new_companies", "known_companies", "added", "known", "skipped", "file",
@@ -521,6 +522,15 @@ def _domain(con, s: dict | None) -> dict | None:
             "results": (json.loads(row["payload"]).get("results") or []) if row else []}
 
 
+def _mailbox(con, status: dict) -> dict:
+    r = mailbox.record(con) or {}
+    return {"kind": r.get("kind"), "address": r.get("address"), "display_name": r.get("display_name") or None,
+            "connected": bool(status["setup"]["mailbox"]), "google_available": mailbox.google_available(),
+            "microsoft_available": mailbox.microsoft_available(),
+            "google_ready": mailbox.sign_in_ready(con, "google"),
+            "microsoft_ready": mailbox.sign_in_ready(con, "microsoft"), "sign_in": mailbox.SIGN_IN.state()}
+
+
 async def setup_page(con) -> dict:
     status = await report.status(con)
     s = settings.current(con)
@@ -528,7 +538,9 @@ async def setup_page(con) -> dict:
                       for key, label, where in SETUP_STEPS],
             "next": report.owner_next(con, status), "checklist": status["checklist"], "settings": s, "defaults": settings.DEFAULTS,
             "max_daily": settings.MAX_DAILY,
-            "gmail": {"connected": bool(status["setup"]["gmail"]), "address": (s or {}).get("address"), "how": GMAIL_HOW},
+            "mailbox": _mailbox(con, status),
+            # The old key, kept until the Setup page (Task 6) reads `mailbox`.
+            "gmail": {"connected": bool(status["setup"]["mailbox"]), "address": (s or {}).get("address"), "how": OLD_GMAIL_HOW},
             "domain": _domain(con, s), "needs": needs.active_set(con),
             "tiers": [{"key": t, "label": TIER_LABELS[t]} for t in TIERS],
             "min_tiers": [{"key": k, "label": label} for k, label in MIN_TIERS],
@@ -537,7 +549,7 @@ async def setup_page(con) -> dict:
 
 # --- Changes: preview, Confirm, run, and pause ---------------------------------------------------------------
 
-ALLOWED = ("approve_emails", "save_outreach_settings", "save_needs", "resume_outreach")
+ALLOWED = ("approve_emails", "save_outreach_settings", "save_needs", "resume_outreach", "start_sender")
 # Whoever drives the signed-in pane: the owner, or Claude if it ignored its instructions. Hunter cannot tell which, so
 # it never records the click as the owner's ('you'); batch.after_run marks approved emails with this too.
 ACTOR = batch.PANE_ACTOR

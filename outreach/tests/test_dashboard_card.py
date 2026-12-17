@@ -10,7 +10,7 @@ from hunter_outreach.dashboard import app, cards
 async def test_the_card_counts_what_waits_and_names_the_top_leads(con):
     await drafted(con)
     card = await cards.today(con)
-    assert card["needs_you"] == {"approve": 3, "replies": 0, "held": 0, "setup": "Connect Gmail"}
+    assert card["needs_you"] == {"approve": 3, "replies": 0, "held": 0, "setup": "Connect your mailbox"}
     assert card["sent_today"] == 0 and card["limit"] >= 1 and card["paused"] is None and card["page"] == "home"
     (lead,) = card["top_leads"]
     assert lead["name"] == "Lakeview Dental" and lead["tier_label"] == "Not checked enough"

@@ -18,7 +18,7 @@ PAGES = {
                       "tiers"},
     "/api/people": {"people", "total", "shown", "counts"},
     "/api/opportunities": {"deals", "open", "overdue", "label", "said", "words", "question"},
-    "/api/setup": {"steps", "next", "checklist", "settings", "defaults", "max_daily", "gmail", "domain", "needs", "tiers",
+    "/api/setup": {"steps", "next", "checklist", "settings", "defaults", "max_daily", "mailbox", "domain", "needs", "tiers",
                    "min_tiers", "checks", "paused", "sender"},
 }
 
@@ -41,7 +41,7 @@ async def test_every_page_answers_on_an_empty_workspace(con, dash):
     home = await get(dash, "/api/home")
     assert home["workspace"] == {"name": "default", "demo": False, "label": ""}
     assert home["tiles"]["win_rate"] == {"won": 0, "decided": 0, "rate": None}
-    assert home["needs_you"]["setup"]["key"] == "settings" and home["top_leads"] == []
+    assert home["needs_you"]["setup"]["key"] == "mailbox" and home["top_leads"] == []
     assert home["today"]["sent"] is None and home["today"]["limit"] is None
 
 
@@ -53,7 +53,8 @@ async def test_every_page_route_carries_its_workspace_for_the_sidebar(con, dash)
     account_id, ids = await drafted(con)
     one = ids[0]
     pages = [r.path.replace("{account_id:int}", str(account_id)) + (f"?id={one}" if r.path == "/api/email" else "")
-             for r in app.API_ROUTES if isinstance(r, Route) and "GET" in (r.methods or ())]
+             for r in app.API_ROUTES if isinstance(r, Route) and "GET" in (r.methods or ())
+                 and r.path != "/api/mailbox/sign-in"]  # the sign-in's state, polled; not a page
     assert "/api/home" in pages and f"/api/accounts/{account_id}" in pages and "/api/setup" in pages
     for path in pages:
         body = await get(dash, path)
@@ -81,7 +82,7 @@ async def test_every_page_answers_on_the_demo_company_and_its_numbers_match_the_
 async def test_home_counts_what_waits_and_shows_the_top_lead_with_a_quote(con, dash):
     account, _ = await drafted(con)
     home = await get(dash, "/api/home")
-    assert home["needs_you"]["approve"] == 3 and home["needs_you"]["setup"]["key"] == "gmail"
+    assert home["needs_you"]["approve"] == 3 and home["needs_you"]["setup"]["key"] == "mailbox"
     assert home["today"]["sent"] == 0 and home["today"]["daily_limit"] == 20 and home["today"]["limit"] >= 1
     (lead,) = home["top_leads"]
     assert lead["account_id"] == account
@@ -193,13 +194,13 @@ async def test_people_show_each_person_found_with_the_grade_and_whether_they_wer
 
 async def test_setup_shows_the_checklist_and_the_settings_once_saved(con, dash):
     first = await get(dash, "/api/setup")
-    assert first["steps"][0] == {"key": "settings", "label": "Sending settings", "done": False,
-                                 "where": "Here, under Sending settings."}
+    assert first["steps"][0] == {"key": "mailbox", "label": "Connect your mailbox", "done": False,
+                                 "where": "Here, under Connect your mailbox."}
     assert first["settings"] is None and first["domain"] is None and first["checklist"]["items"]
     save_settings(con)
     body = await get(dash, "/api/setup")
-    assert body["steps"][0]["done"] and body["settings"]["address"] == "sam@owner.example"
-    assert body["gmail"] == {"connected": False, "address": "sam@owner.example", "how": body["gmail"]["how"]}
+    assert body["steps"][1]["key"] == "settings" and body["steps"][1]["done"] and body["settings"]["address"] == "sam@owner.example"
+    assert body["mailbox"]["connected"] is False and body["mailbox"]["address"] is None
     assert body["domain"]["domain"] == "owner.example" and body["domain"]["checked_at"] is None
     assert [t["key"] for t in body["min_tiers"]] == ["any", "some", "strong"]
 
