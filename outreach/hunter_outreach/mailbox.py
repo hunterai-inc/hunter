@@ -455,6 +455,25 @@ def _hide(text: str, password: str) -> str:
     return text
 
 
+SMTP_REFUSED = "The mail server refused the login. Use an app password, not your usual password."
+_SMTP_AUTH = re.compile(r"\b53[45]\b|authentication|username and password|credentials|password", re.I)
+_SMTP_FAILED, _IMAP_FAILED = "SMTP login failed:", "SMTP OK but IMAP login failed:"
+
+
+def _login_problem(address: str, detail: str) -> str:
+    """Sellbird's test result in plain words: a refused sending login asks for an app password, and a failed reading
+    login goes through Sellbird's own reasons (imap_problem). The password is hidden by the caller."""
+    detail = str(detail or "").strip()
+    if detail.startswith(_IMAP_FAILED):
+        return sb.imap_problem(address, RuntimeError(detail[len(_IMAP_FAILED):].strip()))
+    if detail.startswith(_SMTP_FAILED):
+        words = detail[len(_SMTP_FAILED):].strip()
+        if _SMTP_AUTH.search(words):
+            return SMTP_REFUSED
+        return f"The sending server did not accept the connection: {words}"
+    return detail
+
+
 def _within(seconds: float, work):
     """Run the coroutine `work()` in a thread of its own and give up after `seconds`, even when a thread inside it is
     stuck: Sellbird's IMAP check opens its connection with no timeout, and closing an event loop waits for such a
@@ -505,7 +524,8 @@ def connect_password(con, address: str, password: str, servers: dict, *, test=No
         raise ValueError(f"Hunter could not reach the mail servers for {address} ({type(error).__name__}). Check the "
                          "server names and ports, then try again.") from None
     if not ok:
-        raise ValueError(f"Hunter could not sign in to {address}. {_hide(detail, password)[:300]}")
+        said = _hide(_login_problem(address, detail), password)[:300]
+        raise ValueError(f"Hunter could not sign in to {address}. {said}")
     secret("smtp", address).save({"password": password})
     forget_previous(con, "smtp", address)
     log_connected(con, "smtp", address, servers=public)

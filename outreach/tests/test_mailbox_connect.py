@@ -553,3 +553,23 @@ def test_a_connection_test_that_hangs_gives_up_at_its_deadline(con, monkeypatch)
     stuck.set()
     assert took < 3, took
     assert mailbox.record(con) is None and mailbox.secret("smtp", "sam@owner.example").load() is None
+
+
+@pytest.mark.parametrize("detail, said, never", [
+    ("SMTP login failed: (535, '5.7.8 Username and Password not accepted. For more information, go to x')",
+     "The mail server refused the login. Use an app password, not your usual password.", "(535"),
+    ("SMTP login failed: (534, b'5.7.9 Application-specific password required.')",
+     "The mail server refused the login. Use an app password, not your usual password.", "534"),
+    ("SMTP OK but IMAP login failed: b'[AUTHENTICATIONFAILED] Invalid credentials (Failure)'",
+     "IMAP login for sam@owner.example was refused (invalid credentials).", "AUTHENTICATIONFAILED"),
+    ("SMTP OK but IMAP login failed: b'[ALERT] Application-specific password required: https://x'",
+     "IMAP login for sam@owner.example needs an app password", "[ALERT]"),
+])
+def test_a_refused_login_is_said_in_plain_words(con, detail, said, never):
+    async def bad(box):
+        return False, detail
+
+    with pytest.raises(ValueError) as refused:
+        mailbox.connect_password(con, "sam@owner.example", "pw-secret-1", SERVERS, test=bad)
+    assert said in str(refused.value) and never not in str(refused.value)
+    assert "SMTP login failed" not in str(refused.value) and "pw-secret-1" not in str(refused.value)
