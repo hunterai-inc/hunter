@@ -7,6 +7,11 @@ still change behaviour.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-16
+
+The plugin's version is raised so that updating Hunter in Claude installs everything below. With the version
+unchanged, an update kept the copy installed before.
+
 ### Added
 
 - Hunter's dashboard: a local web app on 127.0.0.1 with Home, Outbound, Sequences (outgoing, held, replies,
