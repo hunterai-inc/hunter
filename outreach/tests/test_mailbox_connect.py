@@ -582,3 +582,13 @@ def test_a_refused_login_is_said_in_plain_words(con, detail, said, never):
         mailbox.connect_password(con, "sam@owner.example", "pw-secret-1", SERVERS, test=bad)
     assert said in str(refused.value) and never not in str(refused.value)
     assert "SMTP login failed" not in str(refused.value) and "pw-secret-1" not in str(refused.value)
+
+
+def test_the_mx_lookup_s_library_is_a_declared_dependency():
+    """mailbox imports dns.resolver itself, so outreach declares dnspython rather than borrowing Sellbird's."""
+    import tomllib
+    from pathlib import Path
+
+    project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+    declared = [d.replace(" ", "") for d in project["project"]["dependencies"]]
+    assert "dnspython>=2.4.2,<3" in declared
