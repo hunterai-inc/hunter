@@ -216,17 +216,17 @@ def owner_words(text):
 
 async def test_home_and_setup_give_the_owner_a_next_step_in_plain_words(con, dash):
     first = await get(dash, "/api/home")
-    assert "sending settings" in owner_words(first["needs_you"]["next"]).lower()
+    assert "sending details" in owner_words(first["needs_you"]["next"]).lower()
     assert owner_words((await get(dash, "/api/setup"))["next"]) == first["needs_you"]["next"]
     await drafted(con)
     home = await get(dash, "/api/home")
-    assert "connect Gmail" in owner_words(home["needs_you"]["next"])
+    assert "connect your mailbox" in owner_words(home["needs_you"]["next"])
 
 
 def test_every_next_step_has_owner_words_and_chat_keeps_its_own():
     from hunter_outreach import report
 
-    steps = report._steps(Counter(), {k: False for k in ("settings", "gmail", "domain", "target", "checks",
+    steps = report._steps(Counter(), {k: False for k in ("settings", "mailbox", "domain", "target", "checks",
                                                          "sender_started", "sender_stale")}, has_leads=False)
     assert len(steps) == 9
     for done, for_claude, for_owner in steps:

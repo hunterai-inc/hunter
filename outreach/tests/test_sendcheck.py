@@ -134,7 +134,8 @@ async def test_check_5_holds_an_email_without_its_opt_out_line_or_postal_address
 
 async def test_check_6_holds_when_the_sending_address_changed_after_approval(con):
     _, ids = await sendable(con)
-    save_settings(con, address="other@owner.example")
+    from hunter.store import log
+    log(con, "outreach_settings", "owner", **{**settings.current(con), "address": "other@owner.example"})  # as saved before the mailbox check existed
     verdict, reason = await sendcheck.check_all(await ctx_for(con), item(ids[0]))
     assert verdict == "hold" and "another sending address" in reason
 
@@ -143,7 +144,7 @@ async def test_check_6_holds_every_send_when_the_gmail_token_is_missing(con):
     _, ids = await sendable(con)
     keychain.forget("gmail-token:sam@owner.example")
     verdict, reason = await sendcheck.check_all(await ctx_for(con), item(ids[0]))
-    assert verdict == "hold" and "Gmail is not connected" in reason
+    assert verdict == "hold" and "The mailbox is not connected" in reason
 
 
 async def test_check_6_holds_when_the_domain_needs_fixing(con):

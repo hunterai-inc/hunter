@@ -27,7 +27,7 @@ async def test_signing_in_keeps_the_token_in_the_keychain_and_never_in_hunter_s_
     out = await setup.connect_gmail(con, client_file(tmp_path), auth=fake_auth)
     assert out["connected"] and seen == {"client_id": "cid.apps.example", "expected": "sam@owner.example"}
     assert keychain.Tokens("sam@owner.example").load() == {"refresh_token": "secret-token-123"}
-    assert setup.connected(save_settings(con))
+    assert setup.connected(con, save_settings(con))
     home = tmp_path / "hunter"
     for file in home.rglob("*"):
         if file.is_file():
@@ -44,7 +44,7 @@ async def test_signing_in_as_another_google_account_connects_nothing(con, tmp_pa
     out = await setup.connect_gmail(con, client_file(tmp_path), auth=wrong_account)
     assert not out["connected"] and "sam@owner.example" in out["next"]
     assert keychain.Tokens("sam@owner.example").load() is None
-    assert not setup.connected(save_settings(con))
+    assert not setup.connected(con, save_settings(con))
     assert setup.gmail(save_settings(con)) is None
 
 
@@ -137,7 +137,7 @@ async def test_a_failed_re_sign_in_with_another_client_keeps_the_working_sign_in
     assert not out["connected"]
     assert keychain.gmail_client()["client_id"] == "client-a"
     assert keychain.Tokens("sam@owner.example").load() == {"refresh_token": "r-a"}
-    assert setup.connected(s)
+    assert setup.connected(con, s)
 
 
 async def test_the_sign_in_s_progress_lines_go_to_stderr_not_the_protocol_stream(con, tmp_path, capsys):

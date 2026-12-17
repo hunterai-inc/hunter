@@ -21,13 +21,13 @@ def no_keychain():
     keyring.set_keyring(keyring.backends.fail.Keyring())
 
 
-def test_reads_say_nothing_is_stored_instead_of_crashing(no_keychain):
+def test_reads_say_nothing_is_stored_instead_of_crashing(no_keychain, con):
     assert not keychain.available()
     assert keychain.get("gmail-client") is None and keychain.gmail_client() is None
     assert keychain.Tokens("sam@owner.example").load() is None
     assert keychain.keys() == {}
     keychain.forget("anything")
-    assert not setup.connected({"address": "sam@owner.example"})
+    assert not setup.connected(con, {"address": "sam@owner.example"})
 
 
 def test_writes_refuse_in_plain_words(no_keychain, tmp_path):

@@ -49,7 +49,7 @@ def test_the_outreach_server_speaks_mcp_over_stdio(tmp_path):
 
     probe = subprocess.run([sys.executable, "-c", "from hunter_outreach import keychain; print(keychain.available())"],
                            env={**env, "HUNTER_HOME": str(tmp_path / "probe")}, capture_output=True, text=True, check=True)
-    expected = "Connect Gmail" if probe.stdout.strip() == "True" else keychain.UNAVAILABLE
+    expected = "Connect the mailbox" if probe.stdout.strip() == "True" else keychain.UNAVAILABLE
     assert body(out["after"])["setup"]["settings"] and expected in body(out["after"])["next"]
     assert body(out["paused"])["paused"]
 

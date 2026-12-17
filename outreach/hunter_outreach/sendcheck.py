@@ -63,7 +63,7 @@ async def context(con, st, s: dict, now: datetime) -> Context:
     return Context(con=con, st=st, settings=s, approvals=batch.approvals(con), now=now,
                    sent_today=await st.count_outbox_sent_today(kind="sequence", since=since)
                    + (unknown[0]["n"] if unknown else 0),
-                   cap=settings.daily_cap(s, today), gmail_ok=setup.connected(s))
+                   cap=settings.daily_cap(s, today), gmail_ok=setup.connected(con, s))
 
 
 async def approved(ctx: Context, item: dict) -> tuple[str, str]:
@@ -300,7 +300,7 @@ async def mailbox(ctx: Context, item: dict) -> tuple[str, str]:
     if (ctx.approvals.get(item["id"]) or {}).get("from") != ctx.settings["address"]:
         return "hold", "It was approved for another sending address"
     if not ctx.gmail_ok:
-        return "hold", "Gmail is not connected as the approved address"
+        return "hold", "The mailbox is not connected as the approved address"
     ready, why = setup.domain_ready(ctx.con, ctx.settings, ctx.now)
     return ("send", "") if ready else ("hold", why)
 

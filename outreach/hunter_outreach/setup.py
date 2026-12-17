@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 from hunter.store import log
 
-from . import keychain, sb, settings
+from . import keychain, mailbox, sb, settings
 
 CHECKLIST = (
     "Email businesses at their work addresses, about something that matters to their work.",
@@ -65,6 +65,7 @@ async def connect_gmail(con, client_file: str, *, auth=None) -> dict:
     ok = await asyncio.to_thread(run)
     if ok:
         keychain.put("gmail-client", json.dumps(client))
+        mailbox.log_connected(con, "google", s["address"], client="own", actor="owner")
     log(con, "gmail_connected" if ok else "gmail_not_connected", "chat", address=s["address"])
     con.commit()
     if not ok:
@@ -75,19 +76,17 @@ async def connect_gmail(con, client_file: str, *, auth=None) -> dict:
             "next": "Check the sending domain with outreach_check_domain."}
 
 
-def connected(s: dict | None) -> bool:
-    return bool(s) and keychain.gmail_client() is not None and keychain.Tokens(s["address"]).load() is not None
+def connected(con, s: dict | None) -> bool:
+    return mailbox.connected(con, s)
 
 
-def gmail(s: dict, transport=None):
-    """Sellbird's Gmail sender for the owner's address, or None when the sign-in is missing."""
-    client = keychain.gmail_client()
-    if not client or keychain.Tokens(s["address"]).load() is None:
-        return None
-    env = SimpleNamespace(gmail_client_id=client["client_id"], gmail_client_secret=client["client_secret"])
-    return sb.GmailProvider(SimpleNamespace(), env, transport,
-                            identity=sb.MailIdentity(address=s["address"], display_name=s["sender_name"]),
-                            tokens=keychain.Tokens(s["address"]))
+def gmail(s: dict, transport=None, con=None):
+    """The sender for the connected mailbox (Gmail, for the command line), or None when it is not connected."""
+    if con is None:
+        from hunter import store
+        with contextlib.closing(store.connect()) as own:
+            return mailbox.provider(own, s, transport)
+    return mailbox.provider(con, s, transport)
 
 
 def _checks(domain: str) -> list:

@@ -167,5 +167,5 @@ async def test_a_login_item_that_points_at_another_python_reads_as_not_started_a
 async def test_the_gmail_step_names_the_consent_screen_choice_and_the_7_day_limit(con):
     save_settings(con)
     out = await report.status(con)
-    assert out["next"].startswith("Connect Gmail") and "Internal" in out["next"] and "7 days" in out["next"]
-    assert "docs/setup-outreach.md" in out["next"]
+    assert out["next"].startswith("Connect the mailbox") and "outreach_dashboard" in out["next"]
+    assert "Own Google client" in out["next"]

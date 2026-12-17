@@ -83,7 +83,12 @@ def validate(con, inputs: dict) -> dict:
     if not name:
         raise ValueError("Give the sender's name, as it should appear on each email.")
     if not EMAIL.match(address):
-        raise ValueError("Give the Gmail or Google Workspace address the emails are sent from.")
+        raise ValueError("Give the email address the emails are sent from.")
+    from . import mailbox
+    linked = mailbox.record(con)
+    if linked and linked["address"] != address:
+        raise ValueError(f"Hunter is connected to {linked['address']}, not {address}. Connect that mailbox first, in "
+                         "the dashboard's Setup, or keep the connected address.")
     if len(postal) < 10:
         raise ValueError("Give a postal address for the footer of every email. Cold email law in many places requires one.")
     try:

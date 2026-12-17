@@ -65,18 +65,31 @@ def forget(name: str) -> None:
         pass  # PasswordDeleteError is a KeyringError: nothing stored, or no keychain, so nothing to forget
 
 
-class Tokens:
-    """Sellbird's token source for one Gmail address, kept in the keychain."""
+class Secret:
+    """One JSON secret in the keychain under a fixed name: a sign-in token or a mailbox password."""
 
-    def __init__(self, address: str):
-        self.name = f"gmail-token:{address.strip().lower()}"
+    def __init__(self, name: str):
+        self.name = name
 
     def load(self) -> dict | None:
         raw = get(self.name)
-        return json.loads(raw) if raw else None
+        try:
+            return json.loads(raw) if raw else None
+        except ValueError:
+            return None
 
     def save(self, data: dict) -> None:
         put(self.name, json.dumps(data))
+
+    def forget(self) -> None:
+        forget(self.name)
+
+
+class Tokens(Secret):
+    """Sellbird's token source for one Gmail address, kept in the keychain."""
+
+    def __init__(self, address: str):
+        super().__init__(f"gmail-token:{address.strip().lower()}")
 
 
 def gmail_client() -> dict | None:

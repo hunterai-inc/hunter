@@ -46,18 +46,17 @@ def _steps(counts: Counter, ready: dict, has_leads: bool) -> list[tuple[bool, st
     """Each step of getting outreach going: (done, what Claude does next, the same step in the owner's words for the
     dashboard: no tool names, no file paths)."""
     return [
-        (ready["settings"], "Set up outreach: ask for the sender's name, Gmail address, postal address, daily limit, "
-                            "sending hours and time zone, then preview save_outreach_settings.",
-         "Next, fill in your sending settings: your name, Gmail address, postal address, daily limit, sending hours and "
-         "time zone. You can do it here, under Setup."),
-        (ready["gmail"], "Connect Gmail: walk the owner through making a Desktop app sign-in client in Google Cloud "
-                         "(docs/setup-outreach.md step 2). Consent screen: Internal for a Workspace address; for "
-                         "@gmail.com, External and Publish app, or Testing with a weekly sign-in, because in Testing "
-                         "Google ends the sign-in after 7 days. Then outreach_connect_gmail with the downloaded file.",
-         "Next, connect Gmail: in chat, say “connect Gmail”. Claude walks you through the sign-in file you download "
-         "from Google Cloud."),
+        (ready["settings"], "Save the sender's details: preview save_outreach_settings with their name, the connected "
+                            "address, postal address, daily limit, sending hours and time zone.",
+         "Next, fill in your sending details under Setup: most are filled in from your mailbox."),
+        (ready["mailbox"], "Connect the mailbox: send the owner to the dashboard's Setup (outreach_dashboard), where "
+                           "they sign in with Google or Microsoft, or connect another email with an app password. "
+                           "Only if the owner asks to do it in chat: outreach_connect_gmail with their own Google "
+                           "client file (docs/setup-outreach.md, Own Google client).",
+         "Next, connect your mailbox: open the dashboard (say “open the Hunter dashboard”) and use Setup → Connect "
+         "your mailbox."),
         (ready["domain"], "Check the sending domain with outreach_check_domain.",
-         "Next, check your sending domain: in chat, say “check my sending domain”."),
+         "Next, check your sending domain under Setup → Sending domain."),
         (ready["checks"], "Propose 3 to 8 fit checks and save them with hunter_preview_action save_checks.",
          "Next, set up your fit checks: in chat, say “set up my fit checks”."),
         (ready["target"], "Make a plan: with no wins yet, read the owner's site and description "
@@ -75,8 +74,8 @@ def _steps(counts: Counter, ready: dict, has_leads: bool) -> list[tuple[bool, st
         (ready["sender_started"], "Start the sender again: its login item points at an older copy of Hunter, so it "
                                   "is not running. Preview start_sender." if ready.get("sender_stale")
                                   else "Start the sender: preview start_sender.",
-         "Next, start the sender again: it is not running after an update. In chat, say “start the sender”."
-         if ready.get("sender_stale") else "Next, start the sender: in chat, say “start the sender”."),
+         "Next, start the sender again under Setup → Start sending: it is not running after an update."
+         if ready.get("sender_stale") else "Next, start sending under Setup → Start sending."),
     ]
 
 
@@ -102,10 +101,11 @@ async def status(con) -> dict:
     items = sb.rows("SELECT id, status FROM outbox WHERE campaign_id LIKE 'hunter:%'")
     counts = Counter(i["status"] for i in items)
     held = Counter(h["reason"] for h in held_emails(con, items))
-    ready = {"settings": bool(s), "gmail": setup.connected(s), "domain": bool(s) and setup.domain_ready(con, s)[0],
+    ready = {"settings": bool(s), "mailbox": setup.connected(con, s), "domain": bool(s) and setup.domain_ready(con, s)[0],
              "target": target.current(con) is not None or plan.current(con) is not None,
              "checks": checks.active_set(con) is not None,
              "sender_started": (sender_state := login.state()) == "current", "sender_stale": sender_state == "stale"}
+    ready["gmail"] = ready["mailbox"]  # the old name, kept for anything that still reads it
     no_keychain = bool(s) and not keychain.available()  # settings come first; then Gmail needs a keychain
     return {
         "setup": ready, "keychain": keychain.UNAVAILABLE if no_keychain else None,
@@ -118,7 +118,7 @@ async def status(con) -> dict:
         "unsubscribes_unmatched": [json.loads(r["payload"]) for r in con.execute(
             "SELECT payload FROM event WHERE type='outreach_unsubscribe_unmatched' ORDER BY id DESC LIMIT 20")],
         # shown until Gmail is connected, so it is still there when Claude reads the status after saving settings
-        "checklist": None if ready["gmail"] else {"items": list(setup.CHECKLIST), "note": setup.NOT_ADVICE},
+        "checklist": None if ready["mailbox"] else {"items": list(setup.CHECKLIST), "note": setup.NOT_ADVICE},
         "next": keychain.UNAVAILABLE if no_keychain else _next(con, s, ready, counts),
     }
 

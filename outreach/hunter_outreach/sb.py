@@ -41,6 +41,14 @@ from sellbird.integrations.email_finder import (  # noqa: E402
 )
 from sellbird.integrations import email_finder as _email_finder  # noqa: E402
 from sellbird.integrations.gmail import GmailProvider, run_auth_flow  # noqa: E402
+from sellbird.integrations.gmail import authorized_address as google_address  # noqa: E402
+from sellbird.integrations.gmail import API_BASE as GMAIL_API, TOKEN_URL as GOOGLE_TOKEN_URL  # noqa: E402
+from sellbird.integrations.microsoft import MicrosoftProvider  # noqa: E402
+from sellbird.integrations.microsoft import GRAPH, authorized_address as microsoft_address  # noqa: E402
+from sellbird.integrations.microsoft import _token_url as microsoft_token_url  # noqa: E402
+from sellbird.integrations.microsoft import run_auth_flow as microsoft_auth_flow  # noqa: E402
+from sellbird.integrations.smtp_mail import SmtpImapProvider, SmtpSettings, imap_problem  # noqa: E402
+from sellbird.integrations.mail_provider import InboundMessage as _Inbound, looks_like_bounce  # noqa: E402,F401
 from sellbird.integrations.mail_provider import InboundMessage, MailIdentity, strip_quoted_reply  # noqa: E402
 from sellbird.models.company import Company  # noqa: E402
 from sellbird.models.conversation import Conversation, Message  # noqa: E402
