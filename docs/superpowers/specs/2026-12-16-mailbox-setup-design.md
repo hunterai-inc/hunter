@@ -255,3 +255,127 @@ Then bump the version and push, on the owner's go-ahead.
 Two of these steps need things outside the code:
 - Google's consent screen in Production needs a privacy policy page on the website. Writing it is part of the walkthrough.
 - A Google Workspace or Microsoft 365 admin can block unverified apps for their organization. Pilots in such organizations use Other email, or ask their admin.
+
+## Amendment (2026-12-16, mid-build): pilots' own sign-in apps, the Sellbird way, guided
+
+The owner chose "Sellbird way, guided". Each pilot makes their own Google or Microsoft sign-in app; nobody applies to Google or Microsoft for anything. Hunter's built-in app constants (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `MICROSOFT_CLIENT_ID`) stay empty and dormant. Turning them on later is two IDs and a version bump. This amendment overrides the spec and plan wherever they disagree.
+
+### A. mailbox.py (Task 3 adds these and changes Task 1's code to match)
+
+**Keychain**
+- `gmail-client` already exists and holds `{"client_id", "client_secret"}`.
+- New: `microsoft-client` holds `{"client_id", "tenant_id"}`.
+
+**`save_own_app(kind, client_id, client_secret="", tenant_id="") -> dict`** saves the pilot's own app to the keychain and returns `{"saved": kind}`. It never echoes the secret.
+- Google:
+  - The ID must match `^\d+-[0-9a-z]+\.apps\.googleusercontent\.com$`. Otherwise it refuses with: "That is not a Google Client ID. It looks like 123456789-abc123.apps.googleusercontent.com."
+  - The secret must be 1 to 200 characters with no spaces. Otherwise it refuses with: "Paste the Client secret shown next to the Client ID."
+- Microsoft:
+  - The client ID must be a GUID (`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, case-insensitive). Otherwise it refuses with: "That is not an Application (client) ID. It looks like 1b2c3d4e-5f60-7182-93a4-b5c6d7e8f901."
+  - The tenant must be a GUID or a domain (`^[a-z0-9-]+(\.[a-z0-9-]+)+$`). Otherwise it refuses with: "Paste the Directory (tenant) ID from the app's Overview page."
+- Values are stripped of surrounding spaces first.
+- With no keychain it raises `keychain.Unavailable`.
+
+**`microsoft_client(con) -> dict | None`**: the pilot's own `microsoft-client` when saved. Otherwise the built-in `{"client_id": MICROSOFT_CLIENT_ID, "tenant_id": MICROSOFT_TENANT}` when `microsoft_available()`. Otherwise None.
+
+**`google_client(con)`** follows the record:
+- record `client == "own"`: the keychain's `gmail-client`;
+- record `client == "builtin"`: the constants, when available;
+- no record: the pilot's own `gmail-client` when saved, else the constants when available, else None.
+
+**`sign_in_ready(con, kind) -> bool`**: `google_client(con) is not None` or `microsoft_client(con) is not None`. While no record exists, this reflects the app that a new sign-in would use.
+
+**`connected()`** for microsoft checks `microsoft_client(con) is not None`, replacing `microsoft_available()`.
+
+**`provider()`** for microsoft builds `env = SimpleNamespace(m365_client_id=c["client_id"], m365_tenant_id=c["tenant_id"])` from `microsoft_client(con)`.
+
+**`SignIn.start(kind)`** opens `store.connect()` to work out which app to use:
+- the pilot's own app when saved, giving the record `client="own"`;
+- else the built-in app when available, giving `client="builtin"`;
+- else it refuses with: "Set up your {Google|Microsoft} sign-in app first. Setup shows how, in about 5 minutes."
+
+It runs the flow with that app's `(client_id, client_secret)` for Google, or `(client_id, tenant_id)` for Microsoft. It never forgets `gmail-client`; the plan's `keychain.forget("gmail-client")` line is removed.
+
+**`whoami(kind, refresh, client: dict, transport=None)`** refreshes the token with the same app that signed in:
+- Google: `client_id` and `client_secret`.
+- Microsoft: `client_id`, with the token URL for `client["tenant_id"]`.
+
+In SignIn, the injected test `whoami` is called as `whoami(kind, held, client)`. Change the tests' lambdas to `lambda kind, rec, client: (...)`.
+
+**New tests** (in `test_mailbox_connect.py`):
+- A saved own Google app is used by sign-in. The record says `client="own"`, and `gmail-client` is still in the keychain afterwards.
+- A bad Google client ID is refused, and so is a bad Microsoft GUID.
+- An own Microsoft app's tenant reaches the flow; the fake flow records its second argument.
+- With no app at all, the refusal says "Set up your Google sign-in app first".
+- `sign_in_ready` is False, then True after `save_own_app`.
+- The secret is never in `save_own_app`'s return value or in any event.
+
+### B. Dashboard routes (Task 5 adds)
+
+- **`POST /api/mailbox/own-app`** `{kind, client_id, client_secret, tenant_id}` calls `mailbox.save_own_app`. It is pane only, and the response never holds the secret.
+- **`setup_page()["mailbox"]`** also has `google_ready` and `microsoft_ready`, both from `sign_in_ready`. It keeps `google_available` and `microsoft_available`, which only describe the built-in apps.
+- **Test:** the route saves, its response does not contain the secret, and `/api/setup` then shows `google_ready: true`. A token-only client gets 403.
+
+### C. The Setup page (Task 6)
+
+**The mailbox card's Google button**
+- When `google_ready`, it reads **Sign in with Google** and starts the sign-in.
+- Otherwise it reads **Set up Google sign-in** and opens a guided panel. Microsoft works the same way.
+- Other email is unchanged.
+- A muted line under the buttons reads: "Tip: send cold email from a second domain (like getacme.com), not your main one, so a complaint never touches your main email."
+
+**The Google panel**
+- A two-choice toggle:
+  - "Company email on Google Workspace": Internal.
+  - "An @gmail.com address": External, then Publish.
+- Numbered steps. Every link opens in a new tab in pane mode, or through `openLink` in app mode. The URLs are kept in one JS constant, `OWN_APP_LINKS`.
+  1. Create a Google Cloud project named Hunter: https://console.cloud.google.com/projectcreate
+  2. Turn on the Gmail API (click Enable): https://console.cloud.google.com/apis/library/gmail.googleapis.com
+  3. Set up the sign-in screen: https://console.cloud.google.com/auth/overview (Get started). App name Hunter, your email, then the audience:
+     - Workspace: **Internal**.
+     - Gmail: **External**, then on https://console.cloud.google.com/auth/audience click **Publish app**, because an app left in Testing signs you out every 7 days.
+  4. Create the sign-in client: https://console.cloud.google.com/auth/clients/create. Choose **Desktop app**, then Create, then copy the Client ID and Client secret.
+  5. Paste the **Client ID** and **Client secret** fields, then click **Save**. The card then shows **Sign in with Google**.
+- For @gmail.com, a muted note: "Google will warn that the app isn't verified: it is your own app, so choose Advanced → Go to Hunter."
+- A ghost button **Have Claude walk me through it**. It calls `askClaude('Help me set up my Google sign-in app for Hunter, step by step, in the browser pane.')`. Microsoft's version names Microsoft.
+
+**The Microsoft panel**
+1. Register an app named Hunter at https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/CreateApplicationBlade:
+   - choose "Accounts in this organizational directory only";
+   - set the Redirect URI platform to "Public client/native (mobile & desktop)" with the value `http://localhost:8766`;
+   - click Register.
+2. On the app's **Authentication** page, set "Allow public client flows" to **Yes**, then Save.
+3. Under **API permissions**, add Microsoft Graph delegated permissions: Mail.ReadWrite, Mail.Send, User.Read and offline_access. If your company needs an admin to approve them, ask IT.
+4. On the **Overview** page, copy the **Application (client) ID** and the **Directory (tenant) ID**, paste them into the fields, and click **Save**.
+
+**Fields**
+- Google: `id="f-google-client-id"` and `id="f-google-client-secret"` (`type=password`, `autocomplete=off`).
+- Microsoft: `id="f-ms-client-id"` and `id="f-ms-tenant-id"`.
+- Save posts `/api/mailbox/own-app`, clears the secret field whatever the answer, and then calls `route()`.
+
+**Render tests**
+- Not ready: the button reads "Set up Google sign-in", and the panel shows the five steps with the `auth/clients/create` link.
+- Ready: the button reads "Sign in with Google".
+- App mode is unchanged: the card says to connect in the dashboard window.
+
+### D. Words (Task 7)
+
+**`SKILL.md`**
+- Setup → Connect your mailbox is still the path.
+- When the owner's Google or Microsoft sign-in app is not set up, Claude can walk them through the card's steps in the browser pane. The owner signs in and accepts each terms screen themselves. Claude never types a password, and Claude pastes nothing secret into chat.
+
+**`docs/setup-outreach.md`**
+- It describes the guided card: Workspace Internal versus @gmail.com External + Publish, the Microsoft steps, and Other email.
+- It says that no application to Google or Microsoft is needed, because the app is the pilot's own.
+
+**`CHANGELOG`**
+- "Set up your own Google or Microsoft sign-in app from a guided card in Setup (about 5 minutes, no approval from Google or Microsoft needed)" replaces the one-click wording.
+
+### E. Spec rulings added
+
+- **R8. Pilots' own apps are the main path; Hunter's built-in apps stay dormant.**
+  - Why: the owner's choice. No verification, cap or warning applies on Workspace Internal.
+  - Cost if wrong: about 5 minutes per pilot. The built-in path is two IDs away.
+- **R9. Pasting the Client ID and secret replaces downloading the JSON file.**
+  - Why: fewer steps, and no file is left in Downloads.
+  - Cost if wrong: none. `outreach_connect_gmail` still takes a file.
