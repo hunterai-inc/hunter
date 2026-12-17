@@ -486,3 +486,40 @@ def disconnect(con) -> dict:
     log(con, "mailbox_disconnected", "owner", kind=r["kind"], address=r["address"])
     con.commit()
     return {"disconnected": True, "address": r["address"]}
+
+
+async def thread_senders(box, first: dict, to_email: str) -> list[str]:
+    """Who has written in the first email's thread, lower-cased, or raise when it cannot be read in full."""
+    from datetime import date as _date
+
+    from .imap import HunterImap
+
+    if isinstance(box, HunterImap):
+        mid = str(first.get("message_id") or first.get("thread_ref") or "")
+        sent = str(first.get("sent_at") or "")[:10]
+        if not mid or not sent:
+            raise ValueError("The first email's message id or day is missing")
+        return await box.thread_senders(mid, to_email, _date.fromisoformat(sent))
+    if isinstance(box, sb.MicrosoftProvider):
+        ref = str(first.get("thread_ref") or "")
+        if not ref:
+            raise ValueError("The first email has no conversation id")
+        quoted = ref.replace("'", "''")
+        url = f"{sb.GRAPH}/me/messages"
+        params = {"$filter": f"conversationId eq '{quoted}'", "$select": "from", "$top": "50"}
+        senders, pages = set(), 0
+        token = await box._token()
+        async with httpx.AsyncClient(timeout=30, transport=box._transport) as client:
+            while url and pages < 10:
+                answer = await client.get(url, params=params, headers={"Authorization": f"Bearer {token}"})
+                answer.raise_for_status()
+                data = answer.json()
+                for message in data.get("value") or []:
+                    address = (((message or {}).get("from") or {}).get("emailAddress") or {}).get("address") or ""
+                    if address:
+                        senders.add(str(address).strip().lower())
+                url, params, pages = data.get("@odata.nextLink"), None, pages + 1
+        if url:
+            raise RuntimeError("The conversation is longer than Hunter reads")
+        return sorted(senders)
+    return await sb.thread_senders(box, str(first.get("thread_ref") or ""))

@@ -2,7 +2,7 @@
 
 A cycle reads the inbox first, so a reply, bounce or opt-out cancels follow-ups before any send,
 then sends the approved emails whose time has come, each only after its six send checks pass.
-A follow-up also waits until its Gmail thread is read and holds no message from anyone but the
+A follow-up also waits until its thread is read and holds no message from anyone but the
 owner, so a reply that never came through the inbox still stops it. If the inbox went unread for
 over six days, sending pauses itself until the owner has looked.
 """
@@ -20,10 +20,12 @@ from datetime import datetime, timedelta, timezone
 from hunter import actions, checks, store
 from hunter.store import log
 
-from . import batch, find, plan, sb, sendcheck, settings, setup
+from . import batch, find, mailbox, plan, sb, sendcheck, settings
 
 PAUSED = "sending_paused"   # Sellbird's own kill-switch setting
 ERRORS = "gmail_errors"
+PROVIDER_NAMES = {"gmail": "gmail", "microsoft": "microsoft", "smtp": "smtp"}
+NOT_CONNECTED = "The mailbox is not connected, or its sign-in was lost. Connect it again in the dashboard's Setup."
 GUARD_ERRORS = "gtm_guard_errors"
 MAX_PER_CYCLE = 8
 GAP_SECONDS = (4.0, 15.0)
@@ -109,11 +111,11 @@ async def cycle(*, gmail=None, now: datetime | None = None, clock=None, sleep=as
         st = await sb.state()
         await _inbox_gap(con, st, now)
         paused = await st.get_setting(PAUSED)
-        gmail = gmail or setup.gmail(s)
+        gmail = gmail or mailbox.provider(con, s)
         if gmail is None or not gmail.is_configured():
             if not paused:
-                await pause(con, st, "Gmail is not connected, or its sign-in was lost. Connect it again.")
-            return {"paused": paused or "Gmail is not connected"}
+                await pause(con, st, NOT_CONNECTED)
+            return {"paused": paused or "The mailbox is not connected"}
         try:
             # The inbox is read even while paused: an opt-out must not be missed, and Gmail only looks back 7 days.
             inbox = await read_inbox(con, st, gmail, s, clock())
@@ -361,18 +363,17 @@ def _subject_opt_out(subject: str | None, sent: list[dict]) -> dict | None:
 
 
 async def _thread_hold(con, st, gmail, s: dict, item: dict, first: dict) -> str:
-    """Why a follow-up waits after reading its Gmail thread, or "" when only the owner has written in it.
+    """Why a follow-up waits after reading its thread, or "" when only the owner has written in it.
 
     Replies are found by reading the inbox, which misses one archived before a cycle read it, or one
     over a week old. The thread holds it either way. A reply found here cancels the follow-ups.
     """
-    ref = str(first.get("thread_ref") or "")
-    if not ref:
-        return "Hunter has no Gmail thread for the first email, so it cannot check for a reply"
+    if not (first.get("thread_ref") or first.get("message_id")):
+        return "Hunter has no thread for the first email, so it cannot check for a reply"
     try:
-        senders = await sb.thread_senders(gmail, ref)
+        senders = await mailbox.thread_senders(gmail, first, item["to_email"])
     except Exception as error:  # an unread thread may hold a reply: the follow-up waits
-        return f"Gmail's thread could not be read ({type(error).__name__}), so the follow-up waits"
+        return f"The thread could not be read ({type(error).__name__}), so the follow-up waits"
     owner = str(s["address"]).strip().lower()
     others = sorted({a for a in senders if a != owner})
     if not others:
@@ -413,7 +414,7 @@ async def send_due(con, st, gmail, s: dict, now: datetime, sleep, rng, clock=Non
             break
         thread = {}
         if item["step"] > 1:
-            first = sb.rows("SELECT message_id, thread_ref FROM outbox WHERE campaign_id=? AND prospect_id=? AND step=1",
+            first = sb.rows("SELECT message_id, thread_ref, sent_at FROM outbox WHERE campaign_id=? AND prospect_id=? AND step=1",
                             (item["campaign_id"], item["prospect_id"]))
             thread = first[0] if first else {}
             why = await _thread_hold(con, st, gmail, s, item, thread)
@@ -463,7 +464,7 @@ async def send_due(con, st, gmail, s: dict, now: datetime, sleep, rng, clock=Non
         p = await st.get_prospect(item["prospect_id"])
         if p and p.status in ("new", "queued"):
             await st.update_prospect_status(p.id, "contacted")
-        await st.log_action("email_sent", "hunter", {"to": item["to_email"], "step": item["step"], "provider": "gmail"})
+        await st.log_action("email_sent", "hunter", {"to": item["to_email"], "step": item["step"], "provider": PROVIDER_NAMES.get(getattr(gmail, "name", ""), "gmail")})
         log(con, "outreach_sent", "hunter", target=target, step=item["step"], prospect=item["prospect_id"],
             fingerprint=batch.fingerprint(item), preview=ctx.approvals[item["id"]]["preview_id"])
         con.commit()

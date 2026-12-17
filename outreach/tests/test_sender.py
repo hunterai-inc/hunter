@@ -146,7 +146,7 @@ async def test_a_lost_gmail_sign_in_pauses_sending_and_holds_everything(con):
     await sendable(con)
     keychain.forget("gmail-token:sam@owner.example")
     out = await sender.cycle(now=NOW, sleep=no_sleep)
-    assert out["paused"] == "Gmail is not connected" and statuses()[1] == "approved"
+    assert out["paused"] == "The mailbox is not connected" and statuses()[1] == "approved"
 
 
 async def test_every_hold_is_logged_once_with_its_reason(con):
