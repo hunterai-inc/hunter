@@ -16,7 +16,7 @@ FAR_EAST = "Pacific/Kiritimati"   # UTC+14: its calendar day is often not UTC's
 
 def setup_answer(zone):
     return {"workspace": WS, "settings": {"timezone": zone} if zone else None,
-            "gmail": {"connected": True, "address": "sam@owner.example", "how": "h"}}
+            "mailbox": {"connected": True, "address": "sam@owner.example", "kind": "google"}}
 
 
 def email(n, send_at, **changes):

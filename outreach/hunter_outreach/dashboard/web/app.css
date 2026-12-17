@@ -583,6 +583,29 @@ ul.plain { margin: 0; padding-left: 18px; color: var(--text-2); }
 .setup-stack .kv dd { text-align: left; }
 .setup-stack .table-wrap { border: 1px solid var(--line); border-radius: var(--r-md); }
 .domain-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* Setup: the Get ready to send steps. A step not open is one line; the mailbox card's choices open a panel under them. */
+.ready-flow { display: flex; flex-direction: column; gap: 12px; }
+.step-card > .widget-head:last-child { border-bottom: 0; }
+.step-done { display: flex; align-items: center; gap: 8px; }
+.step-card.done > .step-done > .i:first-child { color: var(--dot-green); }
+.step-card.waiting > .step-done > .i:first-child { color: var(--icon); }
+.step-card.waiting .widget-title { color: var(--text-3); }
+.step-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 12px/16px var(--sans); color: var(--text-3); }
+.mail-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.mail-form { display: grid; gap: 8px; max-width: 420px; margin-top: 4px; }
+.mail-servers { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 8px; }
+.stack-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.out-link { display: inline-flex; align-items: center; gap: 2px; color: var(--accent-text); }
+.out-link:hover { text-decoration: underline; }
+.own-app { max-width: 640px; margin-top: 4px; display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-raised); }
+.own-app .field { background: var(--bg-sunken); }
+.own-app-choice { flex-wrap: wrap; }
+.own-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; color: var(--text-2); }
+.own-steps strong { font-weight: 500; color: var(--text-1); }
+.own-steps code { font: 400 12px/16px var(--mono); color: var(--text-1); }
+.own-app-fields { display: grid; gap: 8px; max-width: 420px; }
+.own-app-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.own-app > .help, .mail-form > .help, .setup-stack > .help { margin: 0; }
 .settings-card, .settings-card > .widget-body { overflow: visible; }
 .form-grid { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px 16px; padding: 16px; align-items: start; }
 .form-grid > label, .form-label { padding-top: 7px; font: 400 13px/18px var(--sans); color: var(--text-2); }

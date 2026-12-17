@@ -43,9 +43,6 @@ SETUP_STEPS = (
     ("checks", "Fit checks", "In chat: say “set up my fit checks”."),
     ("target", "A plan or a target", "In chat: say “make a plan”."),
 )
-# The old Setup page still shows this until Task 6 replaces it with the mailbox card.
-OLD_GMAIL_HOW = ("Connecting Gmail stays in chat: it needs the sign-in file you download from Google Cloud and a Google "
-                 "sign-in in your browser. Say “connect Gmail” to Claude.")
 REPLIES_NOTE = "Sorting replies stays in chat in this version. Ask Claude to sort replies."
 PATTERN_KEYS = ("dimension", "value", "won", "lost", "n", "win_rate", "rest_win_rate", "label")
 SEARCH_KEYS = ("provider", "segment", "found", "new_companies", "known_companies", "added", "known", "skipped", "file",
@@ -539,8 +536,6 @@ async def setup_page(con) -> dict:
             "next": report.owner_next(con, status), "checklist": status["checklist"], "settings": s, "defaults": settings.DEFAULTS,
             "max_daily": settings.MAX_DAILY,
             "mailbox": _mailbox(con, status),
-            # The old key, kept until the Setup page (Task 6) reads `mailbox`.
-            "gmail": {"connected": bool(status["setup"]["mailbox"]), "address": (s or {}).get("address"), "how": OLD_GMAIL_HOW},
             "domain": _domain(con, s), "needs": needs.active_set(con),
             "tiers": [{"key": t, "label": TIER_LABELS[t]} for t in TIERS],
             "min_tiers": [{"key": k, "label": label} for k, label in MIN_TIERS],

@@ -490,6 +490,7 @@ def connect_password(con, address: str, password: str, servers: dict, *, test=No
     forget_previous(con, "smtp", address)
     log_connected(con, "smtp", address, servers=public)
     con.commit()
+    SIGN_IN.reset()  # an earlier sign-in's "Connected as ..." must not show beside this mailbox
     return {"connected": True, "address": address}
 
 

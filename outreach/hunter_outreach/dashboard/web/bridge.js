@@ -18,7 +18,7 @@ const HUNTER = {
   unreachable: false,  // the last tool call got no answer or an error from the host; the next one that works clears it
   hostSaid: '',        // what the host answered that call, shown on the "cannot reach Hunter" view
   started: false,      // the host answered ui/initialize and was told we are initialized
-  timeouts: { read: 10000, change: 45000, host: 8000, initial: 1500 },
+  timeouts: { read: 10000, change: 45000, host: 8000, initial: 1500, poll: 2000 },   // poll: a sign-in's state
   label: '',           // the workspace as the owner knows it (workspace_label: their sending name or company)
   currency: '',        // the owner's currency (settings.currency), '' when not set
 };
@@ -74,6 +74,21 @@ function viaFetch(name, p) {
   if (name === 'hunter_app_run') return postJson('/api/run', { preview_id: p.preview_id, action: p.action });
   if (name === 'hunter_app_pause') return postJson('/api/pause', { reason: p.reason || '' });
   return Promise.reject(new Error('The dashboard has no call named ' + name + '.'));
+}
+
+// The mailbox's own calls, made from the dashboard window only: inside Claude a view never carries a password or a
+// secret, so there each one is refused before anything is sent. A call with no data reads; with data it changes.
+const IN_DASHBOARD = 'Connect your mailbox in the dashboard window.';
+const MAILBOX_PATHS = {
+  sign_in: '/api/mailbox/sign-in', servers: '/api/mailbox/servers', password: '/api/mailbox/password',
+  own_app: '/api/mailbox/own-app', disconnect: '/api/mailbox/disconnect', domain_check: '/api/domain/check',
+};
+
+function mailboxCall(name, data) {
+  if (HUNTER.mode === 'app') return Promise.reject(new Error(IN_DASHBOARD));
+  const path = MAILBOX_PATHS[name];
+  if (!path) return Promise.reject(new Error('The dashboard has no call named ' + name + '.'));
+  return data === undefined ? fetchJson(path) : postJson(path, data);
 }
 
 // ── Inside Claude: JSON-RPC over postMessage with the host ──

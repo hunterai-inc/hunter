@@ -168,7 +168,7 @@ async def test_outgoing_groups_the_waiting_emails_by_company_with_their_need_tie
     answers, _ = await real_answers(con, tmp_path)
     seen = render_page("sequences", ["outgoing"], answers)
     for words in ("Approve selected", "Lakeview Dental", "Not checked enough", "3 emails", "Email 1",
-                  "Email 3", "3 emails waiting for your approval", "Gmail not connected", "sent today", "0 held"):
+                  "Email 3", "3 emails waiting for your approval", "Mailbox not connected", "sent today", "0 held"):
         assert words in seen["text"], words
     assert "Pause sending" not in seen["text"]   # nothing can send before Gmail is connected
     assert any(href == "#sequences/outgoing" and words == "Outgoing3" for words, href in seen["links"])
@@ -825,11 +825,11 @@ async def test_setup_opens_on_the_checklist_with_the_next_step_to_do_in_chat(con
     seen = render_page("setup", [], answers)
     tabs = [href for _, href in seen["links"] if href and href.startswith("#setup/")]
     assert tabs[:4] == ["#setup/checklist", "#setup/sending", "#setup/needs", "#setup/checks"]
-    for words in ("Get ready to send", "steps done", "Your sending details", "Connect your mailbox", "Do this in chat",
+    for words in ("Get ready to send", "steps done", "Your sending details", "Connect your mailbox", "Ask Claude",
                   "Before you send cold email"):
         assert words in seen["text"], words
     assert "Pause sending" not in seen["text"]   # nothing can send yet: no Pause to press
-    assert seen["prompts"] == ["Connect Gmail", "Check my sending domain", "Set up my fit checks", "Make a plan"]
+    assert seen["prompts"] == ["Check my sending domain", "Set up my fit checks", "Make a plan"]
 
 
 async def test_saving_the_sending_settings_previews_then_runs_on_confirm(con, tmp_path):
@@ -892,22 +892,24 @@ async def test_an_empty_daily_limit_asks_for_one_and_previews_nothing(con, tmp_p
     assert got["posts"] == 0 and got["dialogs"] == 0
 
 
-async def test_the_sending_tab_shows_gmail_the_domain_and_the_do_not_contact_list(con, tmp_path):
+async def test_the_sending_tab_shows_the_mailbox_the_domain_and_the_do_not_contact_list(con, tmp_path):
     answers, _ = await real_answers(con, tmp_path)
     setup = answers["/api/setup"]
-    setup["gmail"]["connected"] = False
+    setup["mailbox"]["connected"] = False
     setup["settings"]["do_not_contact"] = ["rival.example", "no@one.example"]
     seen = render_page("setup", ["sending"], answers)
-    for words in ("Not sending yet: connect Gmail", "Not connected", "Connect Gmail in chat", "Connecting Gmail stays in chat",
+    for words in ("Not sending yet: connect your mailbox", "Mailbox", "Not connected", "Connect your mailbox",
                   "rival.example", "no@one.example", "Goes at the foot of every email",
-                  "The list only grows unless you name an entry here", "Sending domain", "Check it in chat"):
+                  "The list only grows unless you name an entry here", "Sending domain"):
         assert words in seen["text"], words
+    assert ["Connect your mailbox", "#setup/checklist"] in seen["links"]
+    assert "Gmail" not in seen["text"]
     asked = run_scripts("""
       await js('startBridge()');
       const view = await js('PAGES').setup(['sending']);
-      view.body.find(e => e.tagName === 'BUTTON' && e.textContent === 'Connect Gmail in chat').click(); await settle(20);
+      view.body.find(e => e.tagName === 'BUTTON' && e.textContent === 'Check it in chat').click(); await settle(20);
       return sent.filter(m => m.method === 'ui/message').map(m => m.params.content[0].text);""", answers, transport="app")
-    assert asked == ["Connect Gmail."]
+    assert asked == ["Check my sending domain."]
 
 
 def signal(**changes):
@@ -1246,7 +1248,7 @@ def test_reports_with_nobody_contacted_are_one_empty_state():
 
 async def test_setup_says_one_sending_status_and_offers_pause_only_when_something_can_send(con, tmp_path):
     answers, _ = await real_answers(con, tmp_path)
-    answers["/api/setup"]["gmail"]["connected"] = False
+    answers["/api/setup"]["mailbox"]["connected"] = False
     seen = render_page("setup", ["sending"], answers)
     assert "Not sending yet" in seen["text"] and "Sending is on" not in seen["text"]
     assert "Pause sending" not in seen["text"]
@@ -1271,3 +1273,338 @@ async def test_a_need_signal_s_short_name_is_made_from_its_question_not_typed(co
     slugs = [s["slug"] for s in got["sent"][0]["inputs"]["signals"]]
     assert slugs[0] == "does_the_site_ask_callers_to_leave_a" or slugs[0].startswith("does_the_site_ask_callers"), slugs
     assert len(set(slugs)) == 3
+
+
+# --- Setup: the guided Get ready to send flow ---------------------------------------------------------------------
+
+from copy import deepcopy  # noqa: E402
+
+from hunter_outreach import settings as outreach_settings  # noqa: E402
+
+SETUP_BASE = {
+    "steps": [{"key": k, "label": l, "done": False, "where": ""} for k, l in (
+        ("mailbox", "Connect your mailbox"), ("settings", "Your sending details"), ("domain", "Sending domain"),
+        ("sender_started", "Start sending"), ("checks", "Fit checks"), ("target", "A plan or a target"))],
+    "mailbox": {"kind": None, "address": None, "display_name": None, "connected": False, "google_available": False,
+                "microsoft_available": False, "google_ready": False, "microsoft_ready": False,
+                "sign_in": {"state": "idle", "kind": None, "address": None, "message": ""}},
+    "workspace": WS, "next": "Next, connect your mailbox.", "settings": None,
+    "checklist": {"items": ["Say who you are and where you are."], "note": "Not legal advice."},
+    "defaults": outreach_settings.DEFAULTS, "max_daily": outreach_settings.MAX_DAILY, "domain": None, "needs": None,
+    "tiers": [], "min_tiers": [{"key": "any", "label": "Any tier"}], "checks": None, "paused": None, "sender": "missing",
+}
+
+# Draws #setup with the given /api/setup answer, clicks the named buttons in turn, then runs `then` (JS), and reports
+# what the owner can see: hidden parts are left out of the text.
+SETUP_DRAW = r"""
+  if (window.HUNTER_TRANSPORT === 'app') await js('startBridge()');
+  js('HUNTER').timeouts.poll = 5;
+  js("route = async () => { globalThis.routed = (globalThis.routed || 0) + 1; }");
+  const view = await js('PAGES').setup(%PARTS%);
+  const root = document.createElement('div');
+  [].concat(view.body || []).forEach(n => root.appendChild(n));
+  const byText = words => root.find(e => e.tagName === 'BUTTON' && e.textContent === words);
+  const byTextAll = words => root.all('button').filter(e => e.textContent === words);
+  const field = id => root.find(e => e.getAttribute && e.getAttribute('id') === id);
+  for (const words of %CLICKS%) { const b = byText(words); if (!b) throw new Error('no button ' + words); b.click(); await settle(20); }
+  await (async () => { %THEN% })();
+  const shown = n => (n.hidden ? '' : (n instanceof FakeText ? n.data : n.childNodes.map(shown).join('')));
+  const hiddenUp = n => { while (n) { if (n.hidden) return true; n = n.parentNode; } return false; };
+  return { text: shown(root),
+    buttons: root.all('button').filter(b => !hiddenUp(b)).map(b => ({ text: b.textContent, disabled: !!b.disabled })),
+    fields: root.all('input').concat(root.all('textarea')).map(i => ({ id: i.getAttribute('id'), name: i.getAttribute('name'),
+      type: i.getAttribute('type'), value: i.value, readonly: i.hasAttribute('readonly'), autocomplete: i.getAttribute('autocomplete'),
+      shown: !hiddenUp(i) })),
+    links: root.all('a').filter(a => !hiddenUp(a)).map(a => ({ text: a.textContent, href: a.getAttribute('href'),
+      target: a.getAttribute('target'), rel: a.getAttribute('rel') })),
+    alerts: root.all('p').filter(p => p.getAttribute('role') === 'alert' && !hiddenUp(p)).map(p => p.textContent),
+    prompts: view.prompts, routed: js('globalThis.routed') || 0, calls: calls.map(c => [c[1], c[2], c[3]]),
+    messages: sent.filter(m => m.method === 'ui/message').map(m => m.params.content[0].text), copied: copied };
+"""
+
+
+class SetupPage:
+    def __init__(self, got: dict):
+        self.got = got
+        self.text = got["text"]
+        self.prompts = got["prompts"]
+        self.links = got["links"]
+        self.alerts = got["alerts"]
+        self.routed = got["routed"]
+        self.messages = got["messages"]
+        self.copied = got["copied"]
+        self.posts = [(path, body) for path, method, body in got["calls"] if method == "POST"]
+        self.gets = [path for path, method, _ in got["calls"] if method == "GET"]
+
+    def button(self, words):
+        found = [b for b in self.got["buttons"] if b["text"] == words]
+        assert found, (words, [b["text"] for b in self.got["buttons"]])
+        return type("Button", (), found[0])
+
+    def has_button(self, words):
+        return any(b["text"] == words for b in self.got["buttons"])
+
+    def field(self, id_):
+        found = [f for f in self.got["fields"] if f["id"] == id_]
+        assert found, (id_, [f["id"] for f in self.got["fields"]])
+        return type("Field", (), found[0])
+
+    def has_field(self, name):
+        return any(name in (f["id"] or "") or name in (f["name"] or "") or f["type"] == name for f in self.got["fields"])
+
+    def link(self, part):
+        found = [a for a in self.links if part in (a["href"] or "")]
+        assert found, (part, self.links)
+        return found[0]
+
+
+def _draw_setup(data, transport, parts=(), clicks=(), then="", answers=None):
+    code = (SETUP_DRAW.replace("%PARTS%", json.dumps(list(parts))).replace("%CLICKS%", json.dumps(list(clicks)))
+            .replace("%THEN%", then))
+    return SetupPage(run_scripts(code, {"/api/setup": data, **(answers or {})}, transport=transport))
+
+
+@pytest.fixture
+def render_setup():
+    return lambda data, **kw: _draw_setup(data, "fetch", **kw)
+
+
+@pytest.fixture
+def render_setup_in_app():
+    return lambda data, **kw: _draw_setup(data, "app", **kw)
+
+
+def setup_with(done=(), **mailbox):
+    d = deepcopy(SETUP_BASE)
+    for step in d["steps"]:
+        step["done"] = step["key"] in done
+    d["mailbox"].update(mailbox)
+    return d
+
+
+def test_the_first_card_offers_google_microsoft_and_other_email(render_setup):
+    page = render_setup(setup_with())
+    assert "Connect your mailbox" in page.text
+    for words in ("Set up Google sign-in", "Set up Microsoft sign-in", "Other email"):
+        assert not page.button(words).disabled, words
+    assert not page.has_button("Sign in with Google")
+    assert ("Tip: send cold email from a second domain (like getacme.com), not your main one, so a complaint never "
+            "touches your main email.") in page.text
+    assert not page.has_field("password")   # nothing to type until a choice is made
+
+
+def test_a_ready_sign_in_app_offers_sign_in_with_google(render_setup):
+    page = render_setup(setup_with(google_ready=True))
+    assert not page.button("Sign in with Google").disabled
+    assert page.has_button("Set up Microsoft sign-in") and not page.has_button("Set up Google sign-in")
+
+
+def test_setting_up_google_sign_in_shows_five_steps_with_links_and_two_paste_fields(render_setup):
+    page = render_setup(setup_with(), clicks=["Set up Google sign-in"])
+    assert page.link("console.cloud.google.com/auth/clients/create")["target"] == "_blank"
+    for part in ("projectcreate", "gmail.googleapis.com", "auth/overview", "auth/clients/create"):
+        link = page.link(part)
+        assert link["target"] == "_blank" and "noopener" in link["rel"], link
+    for words in ("Company email on Google Workspace", "An @gmail.com address", "Desktop app", "Internal",
+                  "Client ID", "Client secret", "Have Claude walk me through it"):
+        assert words in page.text, words
+    assert "Publish app" not in page.text and "isn’t verified" not in page.text   # Workspace is the first choice
+    secret = page.field("f-google-client-secret")
+    assert secret.type == "password" and secret.autocomplete == "off" and page.field("f-google-client-id").shown
+    gmail = render_setup(setup_with(), clicks=["Set up Google sign-in", "An @gmail.com address"])
+    for words in ("External", "Publish app", "Advanced → Go to Hunter"):
+        assert words in gmail.text, words
+    assert "auth/audience" in gmail.link("auth/audience")["href"]
+
+
+def test_setting_up_microsoft_sign_in_shows_its_steps_and_two_id_fields(render_setup):
+    page = render_setup(setup_with(), clicks=["Set up Microsoft sign-in"])
+    assert "entra.microsoft.com" in page.link("entra.microsoft.com")["href"]
+    for words in ("Accounts in this organizational directory only", "http://localhost:8766", "Allow public client flows",
+                  "Mail.ReadWrite", "Mail.Send", "User.Read", "offline_access", "Application (client) ID",
+                  "Directory (tenant) ID"):
+        assert words in page.text, words
+    assert page.field("f-ms-client-id").shown and page.field("f-ms-tenant-id").shown
+    assert not page.has_field("f-google-client-id")
+
+
+def test_saving_the_own_google_app_posts_it_clears_the_secret_and_reads_the_page_again(render_setup):
+    fill = """
+      field('f-google-client-id').value = '123-abc.apps.googleusercontent.com';
+      field('f-google-client-secret').value = 'GOCSPX-shh';
+      byText('Save').click(); await settle(30);"""
+    page = render_setup(setup_with(), clicks=["Set up Google sign-in"], then=fill,
+                        answers={"/api/mailbox/own-app": {"saved": "google"}})
+    assert page.posts == [("/api/mailbox/own-app", {"kind": "google", "client_id": "123-abc.apps.googleusercontent.com",
+                                                    "client_secret": "GOCSPX-shh"})]
+    assert page.field("f-google-client-secret").value == "" and page.routed == 1
+    refused = render_setup(setup_with(), clicks=["Set up Google sign-in"], then=fill)   # no answer: the save fails
+    assert refused.field("f-google-client-secret").value == "" and refused.routed == 0
+    assert refused.alerts == ["no /api/mailbox/own-app"]
+
+
+def test_the_walk_through_button_asks_claude_for_the_right_provider(render_setup):
+    ask = "byText('Have Claude walk me through it').click(); await settle(20);"
+    page = render_setup(setup_with(), clicks=["Set up Microsoft sign-in"], then=ask)
+    assert page.copied == ["Help me set up my Microsoft sign-in app for Hunter, step by step, in the browser pane."]
+    google = render_setup(setup_with(), clicks=["Set up Google sign-in"], then=ask)
+    assert google.copied == ["Help me set up my Google sign-in app for Hunter, step by step, in the browser pane."]
+
+
+def test_sign_in_with_google_waits_for_the_browser_then_reads_the_page_again(render_setup):
+    poll = """
+      const real = context.authFetch; let gets = 0;
+      context.authFetch = async (path, opts) => {
+        if (path === '/api/mailbox/sign-in' && !(opts && opts.method)) {
+          gets++; calls.push(['fetch', path, 'GET', null]);
+          const st = gets < 2 ? { state: 'waiting', message: 'Waiting for you to sign in in your browser…' }
+            : { state: %END%, address: 'sam@owner.example', message: %SAID% };
+          return { status: 200, ok: true, json: async () => st };
+        }
+        return real(path, opts);
+      };
+      byText('Sign in with Google').click(); await settle(80);"""
+    started = {"/api/mailbox/sign-in": {"state": "waiting", "kind": "google", "message": "Waiting for you to sign in in your browser…"}}
+    done = render_setup(setup_with(google_ready=True), answers=started,
+                        then=poll.replace("%END%", "'connected'").replace("%SAID%", "'Connected as sam@owner.example.'"))
+    assert done.posts == [("/api/mailbox/sign-in", {"kind": "google"})]
+    assert done.gets.count("/api/mailbox/sign-in") == 2 and done.routed == 1
+    failed = render_setup(setup_with(google_ready=True), answers=started,
+                          then=poll.replace("%END%", "'failed'").replace("%SAID%", "'The Google sign-in did not finish. Try again.'"))
+    assert failed.alerts == ["The Google sign-in did not finish. Try again."] and failed.routed == 0
+
+
+def test_other_email_finds_the_servers_and_connects_with_an_app_password(render_setup):
+    found = {"use": "password", "smtp_host": "smtp.gmail.com", "smtp_port": 587, "imap_host": "imap.gmail.com",
+             "imap_port": 993, "provider_name": "Gmail", "app_password_url": "https://myaccount.google.com/apppasswords"}
+    fill = """
+      const address = field('f-mail-address'); address.value = 'sam@gmail.com'; address.dispatch('change'); await settle(30);
+      field('f-mail-password').value = 'abcd efgh';
+      byText('Connect').click(); await settle(30);"""
+    page = render_setup(setup_with(), clicks=["Other email"], then=fill,
+                        answers={"/api/mailbox/servers": found, "/api/mailbox/password": {"connected": True, "address": "sam@gmail.com"}})
+    password = page.field("f-mail-password")
+    assert password.type == "password" and password.autocomplete == "new-password" and password.value == ""
+    assert page.field("f-mail-address").type == "email"
+    assert page.link("myaccount.google.com/apppasswords")["text"] == "Make an app password at Gmail"
+    assert not page.field("f-smtp_host").shown and page.field("f-smtp_host").value == "smtp.gmail.com"
+    assert page.posts == [("/api/mailbox/servers", {"address": "sam@gmail.com"}),
+                          ("/api/mailbox/password", {"address": "sam@gmail.com", "password": "abcd efgh",
+                                                     "smtp_host": "smtp.gmail.com", "smtp_port": "587",
+                                                     "imap_host": "imap.gmail.com", "imap_port": "993"})]
+    assert page.routed == 1
+    wrong = render_setup(setup_with(), clicks=["Other email"], then=fill, answers={"/api/mailbox/servers": found})
+    assert wrong.field("f-mail-password").value == "" and wrong.routed == 0
+    assert wrong.alerts == ["no /api/mailbox/password"]
+
+
+def test_other_email_on_microsoft_says_so_and_an_unknown_provider_asks_for_its_servers(render_setup):
+    look = "const a = field('f-mail-address'); a.value = 'sam@corp.example'; a.dispatch('change'); await settle(30);"
+    ms = render_setup(setup_with(), clicks=["Other email"], then=look, answers={"/api/mailbox/servers": {
+        "use": "microsoft", "message": "This address is on Microsoft, which no longer accepts passwords for other apps."}})
+    assert "This address is on Microsoft" in ms.text and ms.button("Connect").disabled
+    manual = render_setup(setup_with(), clicks=["Other email"], then=look, answers={"/api/mailbox/servers": {
+        "use": "manual", "message": "Hunter could not find this provider's mail servers. Enter them below."}})
+    assert "Enter them below" in manual.text and not manual.button("Connect").disabled
+    assert all(manual.field(i).shown for i in ("f-smtp_host", "f-smtp_port", "f-imap_host", "f-imap_port"))
+
+
+def test_a_connected_mailbox_is_a_done_line_that_reopens_to_use_a_different_one(render_setup):
+    d = setup_with(done=("mailbox",), kind="google", address="sam@owner.example", connected=True)
+    page = render_setup(d)
+    assert "sam@owner.example" in page.text and "Done" in page.text and page.has_button("Change")
+    assert not page.has_button("Use a different mailbox")
+    opened = render_setup(d, clicks=["Change"], answers={"/api/mailbox/disconnect": {"disconnected": True}},
+                          then="byText('Use a different mailbox').click(); await settle(30);")
+    assert "Connected as sam@owner.example" in opened.text
+    assert opened.posts == [("/api/mailbox/disconnect", {})] and opened.routed == 1
+
+
+def test_once_connected_the_details_card_is_prefilled_and_the_address_is_fixed(render_setup):
+    d = setup_with(done=("mailbox",), kind="microsoft", address="sam@owner.example", display_name="Sam Rivera")
+    page = render_setup(d)
+    # The stand-in DOM keeps attributes, not the readonly property: `readonly` is the attribute in the markup.
+    assert page.field("f-address").value == "sam@owner.example" and page.field("f-address").readonly
+    assert page.field("f-sender_name").value == "Sam Rivera"
+    assert page.field("f-daily_limit").value == "20"
+    assert "Sending address" in page.text and "Gmail or Workspace address" not in page.text
+
+
+def test_saving_the_details_checks_the_domain_then_reads_the_page_again(render_setup):
+    d = setup_with(done=("mailbox",), kind="smtp", address="sam@owner.example", connected=True)
+    then = """
+      field('f-postal_address').value = '1 Main St, Springfield';
+      byText('Preview and save').click(); await settle(30);
+      document.body.find(e => e.tagName === 'BUTTON' && e.textContent === 'Confirm').click(); await settle(40);"""
+    page = render_setup(d, then=then, answers={
+        "/api/preview": {"preview_id": "4-a", "action": "save_outreach_settings", "will_happen": "Saves.", "data_note": "n"},
+        "/api/run": {"done": "save_outreach_settings"}, "/api/domain/check": {"domain": "owner.example", "ready": True}})
+    assert [p for p, _ in page.posts] == ["/api/preview", "/api/run", "/api/domain/check"]
+    assert page.posts[0][1]["inputs"]["address"] == "sam@owner.example" and page.routed >= 1
+
+
+def test_the_domain_and_start_cards_act_from_the_page(render_setup):
+    d = setup_with(done=("mailbox", "settings"), kind="smtp", address="sam@owner.example", connected=True)
+    d["settings"] = {"address": "sam@owner.example", "sender_name": "Sam", "postal_address": "1 Main St"}
+    d["domain"] = {"domain": "owner.example", "ready": False, "checked_at": None, "results": [], "why": None}
+    page = render_setup(d, answers={"/api/domain/check": {"ready": True}}, then="byText('Check now').click(); await settle(30);")
+    assert "owner.example" in page.text and page.posts == [("/api/domain/check", {})] and page.routed == 1
+    d["steps"][2]["done"] = True
+    start = render_setup(d, answers={"/api/preview": {"preview_id": "5-s", "action": "start_sender", "will_happen": "Starts.",
+                                                      "data_note": "n"}},
+                         then="byText('Start sending').click(); await settle(30);")
+    assert start.posts[0] == ("/api/preview", {"action": "start_sender", "inputs": {}})
+    d["steps"][3]["done"] = True
+    d["sender"] = "current"
+    on = render_setup(d)
+    assert "Sending is on" not in on.text   # every step is done: each is one line
+    opened = _draw_setup(d, "fetch", then="byTextAll('Change').pop().click(); await settle(20);")
+    assert "Sending is on" in opened.text
+
+
+def test_the_flow_shows_the_steps_left_with_claude_and_the_checklist(render_setup):
+    page = render_setup(setup_with())
+    for words in ("Get ready to send", "0 of 6 steps done", "Fit checks", "A plan or a target", "Ask Claude",
+                  "Before you send cold email", "Say who you are and where you are."):
+        assert words in page.text, words
+    assert page.prompts == ["Check my sending domain", "Set up my fit checks", "Make a plan"]
+
+
+def test_inside_claude_the_mailbox_card_sends_the_owner_to_the_dashboard_window(render_setup_in_app):
+    page = render_setup_in_app(setup_with(), then="byText('Open the dashboard window').click(); await settle(20);")
+    assert "Connect your mailbox in the dashboard window" in page.text
+    assert not page.has_field("password") and not page.has_button("Other email")
+    assert page.messages == ["Open the Hunter dashboard."]
+
+
+def test_the_sign_in_links_live_in_one_constant():
+    source = (WEB / "setup.js").read_text()
+    start = source.index("const OWN_APP_LINKS")
+    block = source[start:source.index("};", start)]
+    for url in ("https://console.cloud.google.com/projectcreate", "https://console.cloud.google.com/auth/clients/create",
+                "https://entra.microsoft.com/"):
+        assert url in block and source.count(url) == 1, url
+
+
+def test_a_first_sign_in_leads_on_to_the_details_even_before_hunter_counts_the_mailbox(render_setup):
+    """Hunter counts the mailbox step only once saved settings carry its address; the page moves on at sign-in."""
+    page = render_setup(setup_with(kind="google", address="sam@owner.example", display_name="Sam Rivera"))
+    assert "1 of 6 steps done" in page.text and page.has_button("Change") and "Sam Rivera" == page.field("f-sender_name").value
+    assert page.field("f-address").readonly and not page.has_button("Set up Google sign-in")
+
+
+def test_signing_in_as_another_mailbox_asks_for_the_details_again(render_setup):
+    d = setup_with(done=("settings",), kind="google", address="new@owner.example")
+    d["settings"] = {"address": "old@owner.example", "sender_name": "Sam", "postal_address": "1 Main St"}
+    page = render_setup(d)
+    assert page.field("f-address").value == "new@owner.example" and page.field("f-address").readonly
+    assert page.field("f-sender_name").value == "Sam"
+    assert render_setup(d, parts=["sending"]).text.count("Not sending yet: save your sending details") == 1
+
+
+def test_a_lost_sign_in_reopens_the_mailbox_card_and_says_so(render_setup):
+    d = setup_with(done=("settings",), kind="google", address="sam@owner.example", google_ready=True)
+    d["settings"] = {"address": "sam@owner.example", "sender_name": "Sam", "postal_address": "1 Main St"}
+    page = render_setup(d)
+    assert "The sign-in for sam@owner.example no longer works. Connect it again." in page.text
+    assert page.has_button("Sign in with Google") and not page.has_field("f-address")

@@ -517,3 +517,16 @@ def test_a_reset_never_cuts_off_a_waiting_sign_in(con, apps):
     assert sign_in.state()["state"] == "waiting"
     gate.set()
     wait_for(sign_in, "connected")
+
+
+def test_connecting_a_password_mailbox_clears_an_old_sign_in_message(con, apps, monkeypatch):
+    def flow(*a, save, **k):
+        save({"refresh_token": "r-1"})
+        return True
+
+    sign_in = mailbox.SignIn(flows={"google": flow}, whoami=lambda kind, rec, client: ("old@owner.example", ""))
+    monkeypatch.setattr(mailbox, "SIGN_IN", sign_in)
+    sign_in.start("google")
+    wait_for(sign_in, "connected")
+    mailbox.connect_password(con, "new@owner.example", "pw-new", SERVERS, test=_ok(None))
+    assert sign_in.state() == {"state": "idle", "kind": None, "address": None, "message": ""}

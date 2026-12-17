@@ -176,7 +176,6 @@ const SEQUENCE_TABS = [['outgoing', 'Outgoing'], ['held', 'Held'], ['replies', '
 const SEQUENCE_PROMPTS = ['Draft the emails for the companies that fit.', 'Sort the new replies.', 'Why is an email held?'];
 const DRAFT_PROMPT = 'Draft the emails for the companies that fit.';
 const SORT_PROMPT = 'Sort the new replies.';
-const GMAIL_PROMPT = 'Connect Gmail.';
 const MIN_N = 5;   // hunter.analyze.MIN_N: a rate is shown from five
 const MAX_BATCH = 50;   // one approval in the view covers at most this many emails (the batch preview refuses more)
 const SORT_DOTS = { interested: 'green', no: 'red', 'not interested': 'red' };
@@ -251,7 +250,7 @@ function heldCount(home) {
 // Whether anything could be sent now: Gmail connected, the settings saved and the sender started. Pause is offered only
 // then; when Hunter cannot tell (no Setup answer), it is offered.
 function canSend(home, setup) {
-  if (setup) return !!(setup.gmail && setup.gmail.connected && setup.settings && setup.sender !== 'missing');
+  if (setup) return !!(setup.mailbox && setup.mailbox.connected && setup.settings && setup.sender !== 'missing');
   if (home) return home.today.sender !== 'missing' && home.today.sent !== null && home.today.sent !== undefined;
   return true;
 }
@@ -276,14 +275,14 @@ function pauseResume(paused) {
 function statStrip(home, setup) {
   if (!home) return null;
   const td = home.today;
-  const gmail = setup && setup.gmail;
+  const mailbox = setup && setup.mailbox;
   const cell = (name, main, sub, extra) => h('div', { class: 'strip-cell' }, h('span', { class: 'strip-icon' }, icon(name, 16)),
     h('div', { class: 'strip-text grow' }, h('span', { class: 'strip-main num', text: main }), h('span', { class: 'strip-sub', text: sub })), extra || null);
   const sentToday = td.sent === null || td.sent === undefined ? 'Nothing sent today' : fmt.num(td.sent) + ' sent today';
   const limit = td.limit === null || td.limit === undefined ? 'no daily limit yet' : 'of ' + fmt.num(td.limit) + ' allowed';
   return h('div', { class: 'stat-strip' },
-    gmail ? (gmail.connected ? cell('mail', 'Gmail connected', gmail.address || '')
-      : cell('mail', 'Gmail not connected', 'Connect it in chat', button({ label: 'Connect', size: 'xs', title: 'Ask Claude to connect Gmail', onclick: () => askClaude(GMAIL_PROMPT) }))) : null,
+    mailbox ? (mailbox.connected ? cell('mail', 'Mailbox connected', mailbox.address || '')
+      : cell('mail', 'Mailbox not connected', 'Connect it in Setup', h('a', { class: 'btn secondary xs', href: '#setup/checklist' }, h('span', { class: 'btn-label', text: 'Connect' })))) : null,
     cell('send', sentToday, limit),
     cell('clock-alert', fmt.num(heldCount(home)) + ' held', 'approved, not sent yet'));
 }
