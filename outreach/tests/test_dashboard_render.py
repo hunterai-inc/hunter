@@ -1451,6 +1451,29 @@ def test_the_walk_through_button_asks_claude_for_the_right_provider(render_setup
     assert google.copied == ["Help me set up my Google sign-in app for Hunter, step by step, in the browser pane."]
 
 
+def test_a_ready_sign_in_app_can_be_changed_from_the_card(render_setup):
+    page = render_setup(setup_with(google_ready=True))
+    assert page.has_button("Sign in with Google") and page.has_button("Change sign-in app")
+    assert not page.has_field("f-google-client-id")
+    opened = render_setup(setup_with(google_ready=True), clicks=["Change sign-in app"])
+    assert opened.field("f-google-client-id").shown and opened.field("f-google-client-secret").shown
+    assert "Set up your own Google sign-in" in opened.text and opened.has_button("Sign in with Google")
+    microsoft = render_setup(setup_with(microsoft_ready=True), clicks=["Change sign-in app"])
+    assert microsoft.field("f-ms-client-id").shown and not microsoft.has_field("f-google-client-id")
+
+
+def test_a_failed_sign_in_offers_to_change_the_sign_in_app_beside_its_message(render_setup):
+    failed = {"state": "failed", "kind": "google", "message": "The Google sign-in failed (HTTPStatusError). Try again."}
+    page = render_setup(setup_with(google_ready=True, sign_in=failed))
+    assert page.alerts == ["The Google sign-in failed (HTTPStatusError). Try again."]
+    assert [b["text"] for b in page.got["buttons"]].count("Change sign-in app") == 2  # beside the button and the message
+    opened = render_setup(setup_with(google_ready=True, sign_in=failed),
+                          then="byTextAll('Change sign-in app').pop().click(); await settle(20);")
+    assert opened.field("f-google-client-id").shown
+    fine = render_setup(setup_with(google_ready=True))
+    assert [b["text"] for b in fine.got["buttons"]].count("Change sign-in app") == 1
+
+
 def test_sign_in_with_google_waits_for_the_browser_then_reads_the_page_again(render_setup):
     poll = """
       const real = context.authFetch; let gets = 0;
@@ -1472,6 +1495,7 @@ def test_sign_in_with_google_waits_for_the_browser_then_reads_the_page_again(ren
     failed = render_setup(setup_with(google_ready=True), answers=started,
                           then=poll.replace("%END%", "'failed'").replace("%SAID%", "'The Google sign-in did not finish. Try again.'"))
     assert failed.alerts == ["The Google sign-in did not finish. Try again."] and failed.routed == 0
+    assert [b["text"] for b in failed.got["buttons"]].count("Change sign-in app") == 2
 
 
 def test_other_email_finds_the_servers_and_connects_with_an_app_password(render_setup):

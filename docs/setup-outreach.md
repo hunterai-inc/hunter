@@ -73,7 +73,8 @@ Passwords are typed only in the dashboard window, never in chat.
 **Google.** Hunter uses a sign-in app that you make in your own Google account. It is your own
 app, so nobody at Google approves anything: the card, **Set up Google sign-in**, shows the steps
 and takes about 5 minutes. After that it reads **Sign in with Google**, and Google's own sign-in
-page opens.
+page opens. If the app is wrong, or a sign-in fails, **Change sign-in app** beside the button
+opens the same steps again.
 
 1. Make a Google Cloud project named Hunter, and turn on the Gmail API.
 2. Set up the sign-in screen with the app name Hunter and your email, then choose the audience:

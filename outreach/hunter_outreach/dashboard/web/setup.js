@@ -103,8 +103,10 @@ function followSignIn() {
   return signingIn;
 }
 
-async function signIn(kind, said, status) {
+// `failed(kind)` is called when the sign-in does not connect, so the card can offer to change the sign-in app.
+async function signIn(kind, said, status, failed) {
   said.say('');
+  failed(null);
   let st;
   try {
     st = await mailboxCall('sign_in', { kind: kind });
@@ -113,11 +115,13 @@ async function signIn(kind, said, status) {
   } catch (err) {
     status.say('');
     sayError(said, err);
+    failed(kind);
     return;
   }
   status.say('');
   if (st.state === 'connected') { toast(st.message || 'Connected.', 'good'); route(); return; }
   said.say(st.message || 'The ' + SIGN_IN_NAMES[kind] + ' sign-in did not finish. Try again.');
+  failed(kind);
 }
 
 // The owner's own sign-in app: the steps, two boxes to paste into, and Save. The secret box is emptied after every
@@ -302,14 +306,24 @@ function mailboxCard(d, step) {
     if (showing) slot.appendChild(make());
     Object.entries(toggles).forEach(([k, b]) => b.setAttribute('aria-expanded', k === showing ? 'true' : 'false'));
   };
+  const panel = kind => (kind === 'google' ? googlePanel : microsoftPanel);
+  // A wrong sign-in app is put right here: the same guided panel opens from beside the sign-in button, and from
+  // beside a failed sign-in's message.
+  const changeApp = kind => {
+    const b = button({ variant: 'ghost', size: 'xs', label: 'Change sign-in app', onclick: () => show(kind, panel(kind)) });
+    b.setAttribute('aria-label', 'Change the ' + SIGN_IN_NAMES[kind] + ' sign-in app');
+    return b;
+  };
+  const fix = h('span', { class: 'mail-fix' });
+  const failed = kind => { clear(fix); if (kind && SIGN_IN_NAMES[kind]) fix.appendChild(changeApp(kind)); };
   const choice = kind => {
     const name = SIGN_IN_NAMES[kind];
     if (!m[kind + '_ready']) {
-      return (toggles[kind] = button({ label: 'Set up ' + name + ' sign-in', onclick: () => show(kind, kind === 'google' ? googlePanel : microsoftPanel) }));
+      return (toggles[kind] = button({ label: 'Set up ' + name + ' sign-in', onclick: () => show(kind, panel(kind)) }));
     }
     const b = button({ label: 'Sign in with ' + name });
-    b.addEventListener('click', () => busy(b, () => signIn(kind, said, status)));
-    return b;
+    b.addEventListener('click', () => busy(b, () => signIn(kind, said, status, failed)));
+    return h('span', { class: 'mail-choice' }, b, (toggles[kind] = changeApp(kind)));
   };
   const buttons = [choice('google'), choice('microsoft'), (toggles.smtp = button({ label: 'Other email', onclick: () => show('smtp', otherEmailForm) }))];
   Object.values(toggles).forEach(b => b.setAttribute('aria-expanded', 'false'));
@@ -318,11 +332,14 @@ function mailboxCard(d, step) {
   if (sign.state === 'waiting') {
     status.say(sign.message);
     if (!signingIn) followSignIn().then(() => route(), () => route());
-  } else if (sign.state === 'failed') said.say(sign.message);
+  } else if (sign.state === 'failed') {
+    said.say(sign.message);
+    if (m[sign.kind + '_ready']) failed(sign.kind);
+  }
   return widgetCard(Object.assign(title, { body: h('div', { class: 'setup-stack' },
     state === 'lost' ? caveat('The sign-in for ' + m.address + ' no longer works. Connect it again.') : null,
     h('p', { class: 'muted', text: 'Hunter sends from your own mailbox and reads its replies there.' }),
-    h('div', { class: 'mail-choices' }, buttons), status, said,
+    h('div', { class: 'mail-choices' }, buttons), status, h('div', { class: 'mail-failed' }, said, fix),
     h('p', { class: 'help', text: SECOND_DOMAIN_TIP }), slot) }));
 }
 

@@ -592,6 +592,10 @@ ul.plain { margin: 0; padding-left: 18px; color: var(--text-2); }
 .step-card.waiting .widget-title { color: var(--text-3); }
 .step-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 12px/16px var(--sans); color: var(--text-3); }
 .mail-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.mail-choice { display: inline-flex; align-items: center; gap: 4px; }
+.mail-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mail-failed > p { margin: 0; overflow-wrap: anywhere; }
+.mail-failed:has(> p[hidden]) { display: none; }  /* no failed sign-in: no empty row in the stack */
 .mail-form { display: grid; gap: 8px; max-width: 420px; margin-top: 4px; }
 .mail-servers { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 8px; }
 .stack-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
