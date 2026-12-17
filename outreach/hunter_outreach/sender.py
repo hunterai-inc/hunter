@@ -71,7 +71,7 @@ async def _error(con, st, what: str) -> bool:
     log(con, "gmail_error", "hunter", what=what, count=count)
     con.commit()
     if count >= ERRORS_TO_PAUSE and not await st.get_setting(PAUSED):  # never overwrite the reason it is already paused
-        await pause(con, st, f"Gmail failed {count} times in a row ({what}). Sending paused itself.")
+        await pause(con, st, f"The mailbox failed {count} times in a row ({what}). Sending paused itself.")
         return True
     return False
 
@@ -448,11 +448,11 @@ async def send_due(con, st, gmail, s: dict, now: datetime, sleep, rng, clock=Non
             await st.update_outbox_item(item["id"], status="failed", error=f"may have gone out: {type(error).__name__}")
             log(con, "outreach_send_unknown", "hunter", target=target, error=f"{type(error).__name__}: {error}")
             con.commit()
-            await pause(con, st, "Gmail did not say whether an email went out. Sending paused itself; check the Sent "
-                                 "folder, then resume.")
+            await pause(con, st, "The mailbox did not say whether an email went out. Sending paused itself; check the "
+                                 "Sent folder, then resume.")
             break
         if not result.ok:
-            await st.update_outbox_item(item["id"], status="failed", error=result.error or "Gmail refused it")
+            await st.update_outbox_item(item["id"], status="failed", error=result.error or "The mailbox refused it")
             log(con, "outreach_send_failed", "hunter", target=target, error=result.error)
             con.commit()
             if await _error(con, st, "sending"):

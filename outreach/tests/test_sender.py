@@ -102,7 +102,8 @@ async def test_repeated_gmail_errors_pause_sending_with_the_reason(con):
     for minute in range(3):
         await sender.cycle(gmail=gmail, now=NOW + timedelta(minutes=minute), sleep=no_sleep)
     out = await sender.cycle(gmail=gmail, now=NOW + timedelta(minutes=4), sleep=no_sleep)
-    assert "failed 3 times" in out["paused"] and gmail.sent == []
+    assert out["paused"].startswith("The mailbox failed 3 times in a row (") and gmail.sent == []
+    assert "Gmail" not in out["paused"]
 
 
 async def test_a_send_with_an_unknown_outcome_is_never_sent_again_and_pauses_sending(con):
@@ -110,7 +111,8 @@ async def test_a_send_with_an_unknown_outcome_is_never_sent_again_and_pauses_sen
     out = await sender.cycle(gmail=StandInGmail(fail="raise"), now=NOW, sleep=no_sleep)
     assert statuses()[1] == "failed" and events(con, "outreach_send_unknown") == 1
     st = await sb.state()
-    assert await st.get_setting(sender.PAUSED)
+    assert await st.get_setting(sender.PAUSED) == ("The mailbox did not say whether an email went out. Sending paused "
+                                                   "itself; check the Sent folder, then resume.")
     await st.delete_setting(sender.PAUSED)
     gmail = StandInGmail()
     await sender.cycle(gmail=gmail, now=NOW + timedelta(minutes=1), sleep=no_sleep)
@@ -722,3 +724,13 @@ async def test_a_reply_in_the_thread_from_someone_else_at_the_owner_s_own_domain
     gmail.threads["t1"].append("pat@owner.example")  # a prospect who shares the owner's mail domain
     out = await sender.cycle(gmail=gmail, now=NOW + timedelta(days=3), sleep=no_sleep)
     assert len(gmail.sent) == 1 and out["sent"] == 0 and statuses()[2] == "cancelled"
+
+
+async def test_a_send_the_mailbox_refuses_says_the_mailbox_refused_it(con):
+    class Refuses(StandInGmail):
+        async def send_email(self, to_email, subject, body, thread_ref="", in_reply_to="", headers=()):
+            return type("Result", (), {"ok": False, "error": "", "message_id": "", "thread_ref": ""})()
+
+    await sendable(con)
+    await sender.cycle(gmail=Refuses(), now=NOW, sleep=no_sleep)
+    assert [r["error"] for r in sb.rows("SELECT error FROM outbox WHERE status='failed'")] == ["The mailbox refused it"]

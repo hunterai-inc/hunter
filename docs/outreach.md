@@ -259,7 +259,7 @@ approved by you. Before every send, all six checks must hold:
    trailing dot taken off the domain. So an opt-out, bounce or reply from `ana@` also stops `ana+news@` under another
    person, whether it came through your inbox, an import, an export or your own do-not-contact list.
 3. It is inside the recipient's working hours on a weekday, and under the day's limit and ramp. An email
-   that may have gone out (Gmail did not say) counts toward the day's limit.
+   that may have gone out (the mailbox did not say) counts toward the day's limit.
 4. The company still fits, from a reading less than 30 days old, and Sellbird's own pre-send check passes. This is the send rule.
 5. The email carries the opt-out line and your postal address.
 6. Gmail is connected as the same address you approved, and the sending domain is ready. It also holds
