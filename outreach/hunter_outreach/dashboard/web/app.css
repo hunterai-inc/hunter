@@ -200,6 +200,7 @@ html[data-mode="app"][data-display="inline"] .shell { height: var(--view-height,
 .unreachable-dot { position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border: 2px solid var(--bg-raised); border-radius: 50%; background: var(--dot-amber); }
 .unreachable-title { margin: 0; font: 500 15px/20px var(--sans); color: var(--text-1); }
 .unreachable-body { max-width: 340px; margin-top: 6px; font: 400 13px/20px var(--sans); color: var(--text-3); }
+.unreachable-said { max-width: 340px; margin-top: 8px; font: 400 12px/18px var(--mono); color: var(--text-3); overflow-wrap: anywhere; }
 .unreachable-card > .btn { margin-top: 18px; }
 
 /* dense tables */

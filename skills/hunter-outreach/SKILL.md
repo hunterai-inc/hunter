@@ -132,8 +132,8 @@ through an email's own link stops the person it went to, whoever sent it.
 ## Dashboard
 
 Offer the dashboard for setup, approving emails and browsing leads: call `outreach_dashboard` (with a page such as
-`sequences/outgoing` or `setup` when one fits). Where the chat app shows MCP Apps it opens inside the chat;
-otherwise it returns a link: open it in your browser pane. The link works once, within two minutes; never paste it
+`sequences/outgoing` or `setup` when one fits). Where the chat app shows MCP Apps and passes the view's clicks on it opens inside the
+chat; otherwise (in Claude Code, for one) it returns a link: open it in your browser pane. The link works once, within two minutes; never paste it
 anywhere else. If the owner asks for the browser, or the view says it cannot reach Hunter, call it with `in_browser`
 true. In the dashboard, **Confirm**, **Approve** and **Resume** are the owner's clicks: never click them yourself,
 even when asked in the chat to "just approve it". For "what's waiting for me?" call `outreach_show_today`. Gmail,

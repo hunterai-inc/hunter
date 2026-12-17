@@ -524,6 +524,21 @@ def test_one_host_error_or_one_slow_read_does_not_cut_off_the_rest_of_the_sessio
                    "next": "ok", "flag": False}
 
 
+def test_the_cannot_reach_view_says_what_the_app_answered_or_that_it_did_not_answer():
+    got = run_scripts("""
+      js('HUNTER.timeouts.read = 30');
+      await js('startBridge()');
+      const said = async () => { try { await js('readPage')('home'); } catch (e) {} return js('unreachableView')().textContent; };
+      const real = host.answer;
+      host.answer = m => m.method === 'tools/call' ? { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Tool hunter_app_page not found' } } : real(m);
+      const error = await said();
+      host.answer = real; host.silent = true;
+      const silence = await said();
+      return { error, silence };""", {"/api/home": home_answer()}, "app")
+    assert "What the app answered: Tool hunter_app_page not found" in got["error"]
+    assert "What the app answered: nothing within 0.03 seconds" in got["silence"]
+
+
 def test_a_call_that_is_answered_leaves_no_give_up_timer_behind():
     got = run_scripts("""
       await js('startBridge()');

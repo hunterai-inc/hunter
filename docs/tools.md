@@ -609,11 +609,15 @@ source id), `unreadable` and `next`. Sends nothing and changes no plan.
 | `page` | `home` (the default), `outbound`, `sequences`, `sequences/outgoing`, `sequences/held`, `sequences/replies`, `sequences/reports`, `accounts`, `accounts/<id>`, `people`, `opportunities` or `setup` |
 | `in_browser` | `true` opens the browser-pane dashboard even where the chat app shows MCP Apps (when the owner asks for the browser, or the view says it cannot reach Hunter). Default `false`. |
 
-Where the client declared MCP Apps support (and `in_browser` is false), the tool's `_meta.ui.resourceUri`
+Where the client declared MCP Apps support (and `in_browser` is false, and Hunter was not started by Claude Code,
+which sets `CLAUDECODE=1`), the tool's `_meta.ui.resourceUri`
 (`ui://hunter/dashboard?v=…`, a `text/html;profile=mcp-app` resource) is shown in the chat with the page open. The
 text answer says what waits for the owner; the structured content holds `view` (`"dashboard"`), `page`, `name` and
 `params` (the page the view reads), `data` (that page, so the view draws it at once) and `version`. Nothing is
 started.
+
+Under Claude Code the browser pane is used even where the view is shown: in the desktop app's Code tab (Claude Code
+2.1.347) the view appeared but its calls never reached Hunter.
 
 Otherwise it starts Hunter's dashboard on this computer (`127.0.0.1`) if it is not running, and returns a one-use
 sign-in link for Claude to open in its browser pane: `url` (`http://127.0.0.1:<port>/#code=…`), `page`, `expires_in`

@@ -16,7 +16,7 @@ Say "open the Hunter dashboard" (or "show me my leads", "let me approve the emai
   app that follows MCP Apps does not show Claude's model). Hunter refuses those calls from a chat app that did not
   say it can show views. Hiding them from the model is the chat app's job, not Hunter's: see "If a chat app shows
   the view's tools to Claude" below.
-- **In the browser pane.** Everywhere else (the Claude Code terminal, for one), or when you ask for the browser,
+- **In the browser pane.** Everywhere else (Claude Code, in the terminal or in the desktop app's Code tab), or when you ask for the browser,
   Claude starts the dashboard on this computer if it is not running and opens a sign-in link in its browser pane. The
   link works once, within two minutes. Opening it signs that pane in for 12 hours. You can also open the link in
   your own browser on this computer.
@@ -42,9 +42,11 @@ dashboard itself, a message asking Claude to open it. A chat app that shows no c
   Ask Claude and approving emails through **Confirm**. It makes no request of any kind. A stand-in host is not a
   Claude app: what follows says where it has, and has not, been seen in one.
 - The Claude Code terminal shows no MCP Apps. There, "open the Hunter dashboard" always opens the browser pane.
-- The desktop app's Code tab loads the plugin and shows MCP App views. Whether it passes the view's clicks on to
-  Hunter has not been confirmed. If it does not, the view says so and offers the browser pane. The same is true of
-  the today card's buttons; the card's text answer always works.
+- The desktop app's Code tab loads the plugin and shows MCP App views, but it did not pass the view's clicks on to
+  Hunter (checked on 2026-12-16 with Claude Code 2.1.347): Hunter's log showed `outreach_dashboard` and no call from
+  the view. So when Claude Code starts Hunter (it sets `CLAUDECODE=1`), "open the Hunter dashboard" opens the
+  browser pane, even where the view could be shown. If a view still says it cannot reach Hunter, it shows what the
+  chat app answered, or that it answered nothing. The today card's text answer always works.
 - Cowork loads the plugin's servers when the session runs on this computer. Whether it shows the view, and passes its
   clicks on, has not been tested.
 - The browser-pane dashboard has been checked on macOS only. Where Python has no POSIX file locks (Windows), Claude
@@ -52,10 +54,10 @@ dashboard itself, a message asking Claude to open it. A chat app that shows no c
 - Claude Desktop's chat does not load a plugin's own servers, and the Hunter desktop extension holds only Hunter's
   brain, not outreach. So the chat in Claude Desktop does not show the dashboard yet: use the Code tab, or the
   browser pane.
-- To check it yourself in the Code tab: say "open the Hunter dashboard". The view should appear in the chat; click
-  **Accounts** in its sidebar (the page should change); open **Sequences**, select an email and press **Approve**,
-  then **Cancel** in the dialog (nothing is approved). If the view says it cannot reach Hunter, the browser pane
-  works the same way. Then ask Claude to list the tools of Hunter's outreach server: none of them may start with
+- To check it yourself in the Code tab: say "open the Hunter dashboard". It should open in the browser pane beside
+  the chat; click **Accounts** in its sidebar (the page should change); open **Sequences**, select an email and press
+  **Approve**, then **Cancel** in the dialog (nothing is approved). In another chat app that shows the view, check
+  the view the same way. Then ask Claude to list the tools of Hunter's outreach server: none of them may start with
   `hunter_app_`. If one does, that chat app shows the view's tools to Claude; read the next section.
 
 ### If a chat app shows the view's tools to Claude

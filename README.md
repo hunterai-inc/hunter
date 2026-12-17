@@ -247,7 +247,7 @@ The outreach server has twenty-one more. Four more tools belong to the dashboard
 | `outreach_report` | Replied (opt-outs left out), opted out and interested, by angle, source, fit check and plan arm, with Hunter's labels, other tools' sends on their own line, and the trial's counts. |
 | `outreach_plan` | The approved plan and each arm's counts, chance of being best from these counts, label and guardrail state, the next split, and the caveat. |
 | `outreach_read_own_site` | Reads your own website and saves it, with your description of who you sell to, for the plan to quote. |
-| `outreach_dashboard` | Opens Hunter's dashboard: inside the chat where your Claude app shows interactive views, else in Claude's browser pane through a one-use link. |
+| `outreach_dashboard` | Opens Hunter's dashboard: inside the chat where your Claude app shows interactive views and passes their clicks on, else (in Claude Code, for one) in Claude's browser pane through a one-use link. |
 | `outreach_show_today` | What waits for you, today's sends and the top leads by need, as a card in the chat. |
 
 Every parameter and return value: [Tools](docs/tools.md).

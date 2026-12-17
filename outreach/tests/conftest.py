@@ -47,6 +47,7 @@ def private_hunter_home(tmp_path_factory, monkeypatch):
     """Every test gets its own HUNTER_HOME, and a test that resolves the owner's real ~/.hunter fails at once."""
     monkeypatch.setenv("HUNTER_HOME", str(tmp_path_factory.mktemp("hunter-home")))
     monkeypatch.delenv("HUNTER_WORKSPACE", raising=False)
+    monkeypatch.delenv("CLAUDECODE", raising=False)  # tests run inside Claude Code too; the dashboard reads it
     real = store.home
 
     def guarded() -> Path:

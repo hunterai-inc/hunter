@@ -470,7 +470,7 @@ wheels = [
 
 [[package]]
 name = "hunter-ai"
-version = "0.1.1"
+version = "0.1.2"
 source = { editable = "../" }
 dependencies = [
     { name = "mcp" },
@@ -484,7 +484,7 @@ dev = [{ name = "pytest", specifier = ">=8" }]
 
 [[package]]
 name = "hunter-outreach"
-version = "0.1.1"
+version = "0.1.2"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },

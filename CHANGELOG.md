@@ -7,6 +7,15 @@ still change behaviour.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-16
+
+### Fixed
+
+- In Claude Code, "open the Hunter dashboard" opens the browser pane. The desktop app's Code tab showed the view
+  inside the chat but did not pass its clicks on to Hunter (Claude Code 2.1.347), so the view only said it could not
+  reach Hunter. Hunter tells Claude Code by the `CLAUDECODE=1` it starts Hunter with. See [Dashboard](docs/dashboard.md).
+- A view that cannot reach Hunter shows what the chat app answered, or that it answered nothing.
+
 ## [0.1.1] - 2026-12-16
 
 The plugin's version is raised so that updating Hunter in Claude installs everything below. With the version

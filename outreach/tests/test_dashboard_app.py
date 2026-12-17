@@ -172,6 +172,20 @@ async def test_without_views_or_with_in_browser_the_dashboard_returns_its_one_us
     assert direct["url"].startswith("http://127.0.0.1:5577/#code=")
 
 
+async def test_in_claude_code_the_dashboard_opens_in_the_browser_pane_even_where_views_are_shown(con, monkeypatch):
+    # The desktop app's Code tab shows the view but never passed its calls to Hunter (checked with Claude Code
+    # 2.1.347): Hunter's log had outreach_dashboard and no hunter_app_page. Claude Code starts Hunter with CLAUDECODE=1.
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setattr(dashboard_run, "ensure",
+                        lambda: {"port": 5577, "pid": 1, "instance": "i", "url": "http://127.0.0.1:5577"})
+    monkeypatch.setattr(dashboard_run, "mint", lambda address: "c" * 43)
+    async with client(True) as c:
+        out = await c.call_tool("outreach_dashboard", {"page": "people"})
+    got = json.loads(out.content[0].text)
+    assert got["url"] == "http://127.0.0.1:5577/#code=" + "c" * 43 + "&page=people"
+    assert out.structured_content is None
+
+
 def test_view_first_page_names_the_page_and_its_params():
     from hunter_outreach.dashboard import view
 

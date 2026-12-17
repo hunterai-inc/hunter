@@ -16,6 +16,7 @@ const HUNTER = {
   initial: null,       // outreach_dashboard's structuredContent: { view, page, name, params, data, version }
   where: '',           // the page shown inside Claude, as '#accounts/12' (a view does not rely on its own URL)
   unreachable: false,  // the last tool call got no answer or an error from the host; the next one that works clears it
+  hostSaid: '',        // what the host answered that call, shown on the "cannot reach Hunter" view
   started: false,      // the host answered ui/initialize and was told we are initialized
   timeouts: { read: 10000, change: 45000, host: 8000, initial: 1500 },
   label: '',           // the workspace as the owner knows it (workspace_label: their sending name or company)
@@ -102,7 +103,12 @@ async function viaBridge(name, p) {
   const wait = name === 'hunter_app_page' ? HUNTER.timeouts.read : HUNTER.timeouts.change;
   const answer = await rpc('tools/call', { name: name, arguments: p }, wait);
   if (answer.timedOut && CHANGES.includes(name)) throw new NoAnswer('no answer in time');
-  if (answer.timedOut || answer.error) { HUNTER.unreachable = true; throw new Unreachable('unreachable'); }
+  if (answer.timedOut || answer.error) {
+    HUNTER.unreachable = true;
+    HUNTER.hostSaid = answer.error ? String(answer.error.message || answer.error.code || 'an error').slice(0, 300)
+      : 'nothing within ' + wait / 1000 + ' seconds';
+    throw new Unreachable('unreachable');
+  }
   HUNTER.unreachable = false;   // the host passed this one on, so it can be reached
   const result = answer.result || {};
   if (result.isError) throw new Error(toolText(result).replace(/^Error executing tool [\w-]+: /, '') || 'Hunter could not do that.');

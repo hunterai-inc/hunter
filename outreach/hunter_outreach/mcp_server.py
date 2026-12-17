@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import functools
+import os
 import sqlite3
 import subprocess
 from collections import Counter
@@ -55,7 +56,7 @@ class OutreachServer(MCPServer):
 
 server = OutreachServer(
     "hunter-outreach",
-    version="0.1.1",
+    version="0.1.2",
     extensions=[Apps()],
     instructions=(
         "Hunter's outreach: it finds companies, checks fit from each company's own site, drafts emails with you, and "
@@ -160,6 +161,13 @@ VIEW_DATA = "Data for Hunter's dashboard view."
 def shows_views(ctx) -> bool:
     """Whether this request's chat app declared MCP Apps support. No request at all (a direct call) is a no."""
     return ctx is not None and client_supports_apps(ctx)
+
+
+def view_reaches_hunter(ctx) -> bool:
+    """Whether the dashboard view shown in this chat app can call Hunter. Claude Code starts Hunter with
+    CLAUDECODE=1; the desktop app's Code tab shows the view but did not pass its calls on (Claude Code 2.1.347), so
+    there the dashboard opens in the browser pane."""
+    return shows_views(ctx) and os.environ.get("CLAUDECODE") != "1"
 
 
 def _view_only(ctx) -> None:
@@ -389,13 +397,13 @@ async def outreach_read_own_site(domain: str = "", description: str = "") -> dic
 async def outreach_dashboard(page: str = "home", in_browser: bool = False, ctx: Context | None = None):
     """Open Hunter's dashboard. Pages: home, outbound, sequences (outgoing, held, replies, reports), accounts (or
     accounts/<id>), people, opportunities, setup. Offer it for setup, approvals and browsing. Where this chat app
-    shows MCP Apps, it opens inside the chat, and the answer says in words what waits for the owner. Otherwise, or
+    shows MCP Apps and passes the view's clicks on (Claude Code does not yet), it opens inside the chat, and the answer says in words what waits for the owner. Otherwise, or
     with in_browser true (when the owner asks for the browser, or the view says it cannot reach Hunter), it starts
     the dashboard on this computer if it is not running and returns a link that works once, within two minutes: open
     it in your browser pane, never paste it anywhere else. Confirm, Approve and Resume in the dashboard are the
     owner's clicks: never click them yourself."""
     screen = dashboard_run.page(page)
-    if shows_views(ctx) and not in_browser:
+    if view_reaches_hunter(ctx) and not in_browser:
         with closing(store.connect()) as con:
             return await view.opened(con, screen)
     address = await asyncio.to_thread(dashboard_run.ensure)

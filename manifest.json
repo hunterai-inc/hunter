@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "hunter",
   "display_name": "Hunter",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "The open-source Revenue Engine's brain. See why you win and lose deals, and who replies, in counts. Every fact about what buyers said carries their own words.",
   "long_description": "Hunter is the open-source Revenue Engine. This extension holds its brain. It turns your CRM exports, call transcripts and Sellbird into a Revenue Ontology on this computer, then you ask Claude why you win, why you lose and who replies. Hunter does all the counting itself, and refuses any claim that has no word-for-word quote behind it. This extension sends no email; outreach is part of the Claude Code plugin.",
   "author": { "name": "Hunter AI", "url": "https://github.com/hunterai-inc/hunter" },
