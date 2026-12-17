@@ -89,14 +89,15 @@ class HunterImap(sb.SmtpImapProvider):
                 status, parts = conn.uid("FETCH", uid, "(UID BODY.PEEK[])")
                 if status != "OK":
                     raise RuntimeError(f"The mail server refused to read a message ({status}).")
-                for part in parts or []:
-                    if isinstance(part, tuple):
-                        message = self._parse_rfc822(part[1])
-                        if message:
-                            found = _UID.search(part[0])
-                            message.provider_id = f"{validity}:{(found.group(1) if found else uid).decode()}"
-                            out.append(message)
-                done.add(f"{validity}:{uid.decode()}")
+                bodies = [part for part in parts or [] if isinstance(part, tuple)]
+                for part in bodies:
+                    message = self._parse_rfc822(part[1])
+                    if message:
+                        found = _UID.search(part[0])
+                        message.provider_id = f"{validity}:{(found.group(1) if found else uid).decode()}"
+                        out.append(message)
+                if bodies:  # an OK with no message is read again: it may hold an opt-out
+                    done.add(f"{validity}:{uid.decode()}")
             self._pending = done
             return out
         finally:

@@ -99,6 +99,22 @@ async def test_a_read_not_confirmed_is_fetched_again():
     assert len(await box.get_replies()) == 2 and fetched(fake) == [b"41", b"42", b"41", b"42"]
 
 
+async def test_a_message_the_server_sent_no_body_for_is_fetched_again():
+    class NoBody(FakeImap):
+        def uid(self, command, *args):
+            if command.upper() == "FETCH" and args[0] == b"42":
+                self.commands.append(("uid", command, *args))
+                return "OK", [b")"]  # OK, but no message: it may hold an opt-out, so it is read again
+            return super().uid(command, *args)
+
+    fake = NoBody()
+    box = mailbox_with(fake)
+    assert [m.provider_id for m in await box.get_replies()] == ["777:41"]
+    box.confirm_read()
+    await box.get_replies()
+    assert fetched(fake) == [b"41", b"42", b"42"]
+
+
 async def test_a_new_uidvalidity_fetches_the_inbox_again():
     fake = FakeImap()
     box = mailbox_with(fake)
